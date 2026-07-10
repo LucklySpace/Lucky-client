@@ -1,4 +1,5 @@
 allowBuilds:
+  '@parcel/watcher': set this to true or false
   '@vue-office/docx': true
   '@vue-office/excel': true
   '@vue-office/pdf': true

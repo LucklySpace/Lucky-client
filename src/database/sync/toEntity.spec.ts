@@ -21,6 +21,7 @@ const canonical = (over: Partial<ChatMessage> = {}): ChatMessage => ({
   sequence: 2,
   readStatus: 0,
   messageType: 1000,
+  sendStatus: "sent",
   isOwner: true,
   name: "",
   avatar: "",

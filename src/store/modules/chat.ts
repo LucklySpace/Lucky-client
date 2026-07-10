@@ -1,3 +1,4 @@
+import { pickPreviewText } from "@/utils/messagePreview";
 import api from "@/api/index";
 import { Events, MessageContentType, MessageType, StoresEnum } from "@/constants";
 import { useMappers } from "@/database";
@@ -356,9 +357,9 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
       return;
     }
 
-    // 预览统一存 originalText（纯文本、保留 @token）；高亮 HTML 由展示层(ItemView)派生。
+    // 预览取值口径收敛到 pickPreviewText（见其 doc：非文本 originalText 为空串，须回退 plainText）
     const preview = buildPreview(message);
-    const text = preview?.originalText ?? preview?.plainText ?? "";
+    const text = pickPreviewText(preview);
     const isCurrent = String(chat.toId) === String(state.currentChat?.toId);
     const isSelf = String(message.fromId) === String(ownerId.value);
 

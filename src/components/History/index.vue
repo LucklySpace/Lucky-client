@@ -1,5 +1,5 @@
 <template>
-  <el-dialog class="history-dialog" :closeOnClickModal="false" :modelValue="visible" :title="title" width="620px"
+  <el-dialog align-center class="history-dialog" :closeOnClickModal="false" :modelValue="visible" :title="title" width="620px"
     @close="handleClose">
     <div class="history-dialog__content">
       <div class="search-container">
@@ -108,8 +108,7 @@ const handleClose = () => {
 :global(.history-dialog.el-dialog) {
   max-width: calc(100vw - 80px);
   min-width: 560px;
-  height: min(72vh, 600px);
-  margin-top: 8vh;
+  height: min(64vh, 520px);
   border-radius: 8px;
   overflow: hidden;
   display: flex;
@@ -122,7 +121,7 @@ const handleClose = () => {
 
 :global(.history-dialog .el-dialog__header) {
   flex: 0 0 auto;
-  padding: 12px 16px 8px;
+  // padding: 12px 16px 8px;
   margin-right: 0;
   border-bottom: 1px solid #edf0f3;
 }
@@ -182,7 +181,6 @@ const handleClose = () => {
   justify-content: center;
   min-height: 34px;
   padding-top: 5px;
-  border-top: 1px solid #edf0f3;
 
   :deep(.el-pagination) {
     --el-pagination-button-width: 30px;

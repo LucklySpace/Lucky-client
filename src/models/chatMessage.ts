@@ -67,6 +67,12 @@ export interface CanonicalMessageBody {
 }
 
 /**
+ * 发送态。仅本端乐观插入的占位条目会经历 sending / failed；
+ * 收到的下行消息与读库的历史消息一律 sent（DB 无此列，不参与持久化）。
+ */
+export type MessageSendStatus = "sending" | "sent" | "failed";
+
+/**
  * 规范消息模型（canonical chat message）。
  *
  * `state.messageList` 的元素类型，贯穿「接收/读库 → 展示 → 落库」。`messageBody` 始终为对象。
@@ -85,6 +91,8 @@ export interface ChatMessage {
   readStatus: number;
   messageType: number;
   messageTempId?: string;
+  /** 发送态；下行/历史消息恒为 sent，见 {@link MessageSendStatus} */
+  sendStatus: MessageSendStatus;
   extra?: Record<string, unknown>;
   // ---- 派生的展示字段 ----
   /** 是否本人发送 */
@@ -191,6 +199,8 @@ export function normalizeMessage(
     readStatus: raw.readStatus != null ? Number(raw.readStatus) : 0,
     messageType,
     messageTempId: raw.messageTempId != null ? String(raw.messageTempId) : undefined,
+    // 只有本端构造的乐观占位会显式带 sending/failed；其余来源（下行回包、DB 行）均无此字段
+    sendStatus: raw.sendStatus === "sending" || raw.sendStatus === "failed" ? raw.sendStatus : "sent",
     extra: (raw.extra as Record<string, unknown> | undefined) ?? undefined,
     isOwner,
     name,

@@ -375,6 +375,8 @@
         "loadMore": "查看更多消息",
         "loadMoreHistory": "查看更多历史消息",
         "multiSelect": "多选",
+        "sending": "发送中",
+        "sendFailed": "发送失败，点击重发",
         "avatar": {
           "mine": "我的头像",
           "user": "{name}的头像"

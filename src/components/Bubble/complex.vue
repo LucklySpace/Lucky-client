@@ -114,6 +114,7 @@ v-else :key="`p-unknown-${idx}`" class="mixed-bubble__part mixed-bubble__part--u
  */
 
 import Avatar from "@/components/Avatar/index.vue";
+import { getPartTypePlaceholder } from "@/utils/messagePreview";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
 import { ElMessage } from "element-plus";
 import { computed } from "vue";
@@ -307,11 +308,9 @@ function buildPlainTextFromParts(parts: any[]) {
   for (const p of parts) {
     if (!p) continue;
     if (p.type === "text") arr.push(String(p.content?.text ?? ""));
-    else if (p.type === "image") arr.push("[图片]");
-    else if (p.type === "video") arr.push("[视频]");
-    else if (p.type === "file") arr.push(`[文件] ${p.content?.name ?? ""}`);
-    else if (p.type === "location") arr.push(`[位置] ${p.content?.title ?? ""} ${p.content?.address ?? ""}`);
-    else arr.push("[附件]");
+    else if (p.type === "file") arr.push(`${getPartTypePlaceholder("file")} ${p.content?.name ?? ""}`.trim());
+    else if (p.type === "location") arr.push(`${getPartTypePlaceholder("location")} ${p.content?.title ?? ""} ${p.content?.address ?? ""}`.trim());
+    else arr.push(getPartTypePlaceholder(p.type));
   }
   return arr.join(" ");
 }

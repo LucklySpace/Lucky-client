@@ -37,7 +37,6 @@ import type {
 import type {
   MessageActionPayload,
   MessageHistoryQueryPayload,
-  MessageReplayPayload,
   MessageSendPayload,
 } from "@/types/message";
 import type { OssFileInitPayload, OssIdentifierQuery } from "@/types/oss";
@@ -273,15 +272,13 @@ export default {
   RecallMessage: (data: MessageActionPayload) =>
     Http.post("/message/api/v1/message/recall", data),
 
-  /** 消息送达确认（MessageAckApiDto） */
-  AcknowledgeMessage: (data: { messageId: string; userId: string | number }) =>
+  /** 消息送达确认；确认人由网关注入的 X-User-Id 决定，不随请求体上送 */
+  AcknowledgeMessage: (data: { messageId: string }) =>
     Http.post("/message/api/v1/message/ack", normalizeMessageAck(data)),
 
-  /** 离线补发（MessageReplayApiDto，服务端通过 WS 推送，HTTP 仅触发） */
-  ReplayOfflineMessages: (data: MessageReplayPayload) =>
-    Http.post<void>("/message/api/v1/message/offline/replay", {
-      userId: String(data.userId ?? "").trim(),
-    }),
+  /** 离线补发（服务端通过 WS 推送，HTTP 仅触发）；补发对象取自网关鉴权，无需请求体 */
+  ReplayOfflineMessages: () =>
+    Http.post<void>("/message/api/v1/message/offline/replay", {}),
 
   /** 增量拉取私聊历史（返回 items 列表） */
   GetSingleMessageList: async (data: MessageHistoryQueryPayload) =>

@@ -34,6 +34,9 @@ const displayText = computed(() => {
     const name = props.message?.alias ?? props.message?.name ?? "";
     return t("components.bubble.tip.recall.user", { name });
   }
+  // 群操作消息体是 description（"X 将 Y 取消管理员"）；普通 TIP 是 text。后续可按 operationType 本地化。
+  const desc = props.message?.messageBody?.description;
+  if (typeof desc === "string" && desc) return desc;
   const text = props.message?.messageBody?.text;
   return typeof text === "string" ? text : "";
 });

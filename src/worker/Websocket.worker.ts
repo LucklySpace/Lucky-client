@@ -162,7 +162,8 @@ class WebSocketWorker {
   }
 
   private handleError(evt: Event) {
-    this.log("error", "WebSocket Error", evt);
+    // 只记可克隆的摘要，切勿把原始 DOM Event 交给 postMessage（不可结构化克隆 → DataCloneError → worker 崩溃）
+    this.log("error", "WebSocket Error", { type: evt?.type });
     this.emit("error", { error: "WebSocket connection error" });
   }
 
@@ -319,7 +320,18 @@ class WebSocketWorker {
   }
 
   private emit(event: WorkerEvent["event"], payload: Omit<WorkerEvent, "event">) {
-    this.ctx.postMessage({ event, ...payload });
+    try {
+      this.ctx.postMessage({ event, ...payload });
+    } catch {
+      // 结构化克隆失败（DataCloneError）：payload 里含不可克隆对象（DOM Event / protobuf 实例等）。
+      // 绝不能让它冒泡——未捕获会杀死 worker 并断开 WebSocket，表现为「发/收消息即掉线」。
+      // 降级为 JSON 安全副本；再失败则只报告一个占位错误，保证 worker 存活。
+      try {
+        this.ctx.postMessage(JSON.parse(JSON.stringify({ event, ...payload })));
+      } catch {
+        this.ctx.postMessage({ event: "error", error: "worker payload 无法序列化" });
+      }
+    }
   }
 
   private log(level: LogLevel, ...args: any[]) {
@@ -365,10 +377,13 @@ const Codec = {
       try {
         const decoded = (IMConnectMessage as any).decode(data);
         const anyObj = decoded.payload ?? decoded.data;
+        // 不回传 _rawPayload / 原始 payload 字段：它们是 protobuf 实例（含 Any 等），
+        // 跨 worker→主线程 postMessage 时可能无法结构化克隆而抛 DataCloneError，
+        // 使 worker 崩溃并断开连接。主线程只消费 data 与标量字段，这里产出纯 JS 对象。
+        const { data: _d, payload: _p, ...scalars } = decoded;
         return {
-          ...decoded,
+          ...scalars,
           data: Codec.anyToJs(anyObj),
-          _rawPayload: anyObj
         };
       } catch {
         const text = new TextDecoder().decode(data);

@@ -1,6 +1,7 @@
 import { MessageContentType } from "@/constants";
 import type Chats from "@/database/entity/Chats";
 import { globalI18n } from "@/i18n";
+import { getContentTypePlaceholder, getPartTypePlaceholder } from "@/utils/messagePreview";
 import { draftHtmlHasContent } from "@/hooks/useInputEditor";
 import { logger } from "@/hooks/useLogger";
 
@@ -150,30 +151,7 @@ const isAllMention = (part: MessagePart, t: TFunction): boolean => {
 export function useChatInput() {
   const t = getT();
 
-  // ==================== 占位符映射 ====================
-
-  const placeholderMap: Readonly<Record<string, string>> = {
-    image: t("pages.chat.preview.image"),
-    sticker: t("pages.chat.preview.sticker"),
-    video: t("pages.chat.preview.video"),
-    audio: t("pages.chat.preview.audio")
-  } as const;
-
-  const codePlaceholderMap: Readonly<Record<number, string>> = {
-    [MessageContentType.IMAGE.code]: t("pages.chat.preview.image"),
-    [MessageContentType.STICKER.code]: t("pages.chat.preview.sticker"),
-    [MessageContentType.VIDEO.code]: t("pages.chat.preview.video"),
-    [MessageContentType.AUDIO.code]: t("pages.chat.preview.audio"),
-    [MessageContentType.FILE.code]: t("pages.chat.preview.file"),
-    [MessageContentType.LOCATION.code]: t("pages.chat.preview.location"),
-    [MessageContentType.INVITE_TO_GROUP.code]: t("pages.chat.preview.groupInvite")
-  } as const;
-
-  /** 根据消息类型获取占位符文本 */
-  const getPlaceholder = (type: string): string => placeholderMap[type] ?? t("pages.chat.preview.file");
-
-  /** 根据消息类型码获取占位符文本 */
-  const getCodePlaceholder = (code: number): string => codePlaceholderMap[code] ?? t("pages.chat.preview.unknown");
+  // 占位符映射统一走 @/utils/messagePreview（getPartTypePlaceholder / getContentTypePlaceholder）。
 
   // ==================== Parts 处理 ====================
 
@@ -186,7 +164,7 @@ export function useChatInput() {
       .map((p) => {
         if (p.type === "text") return p.content ?? "";
         if (p.type === "at") return p.content ?? `@${p.name ?? ""}`;
-        return getPlaceholder(p.type);
+        return getPartTypePlaceholder(p.type);
       })
       .join("");
   };
@@ -263,7 +241,7 @@ export function useChatInput() {
           html += escapeHtml(content);
           plain += content;
         } else {
-          const placeholder = getPlaceholder(p.type);
+          const placeholder = getPartTypePlaceholder(p.type);
           html += escapeHtml(placeholder);
           plain += placeholder;
         }
@@ -317,7 +295,7 @@ export function useChatInput() {
 
     const badges = buildMentionBadges(mentionYou, mentionAll, highlightClass);
     const prefix = badges.length > 0 ? badges.map((b) => b.text).join("") + " " : "";
-    const placeholder = getCodePlaceholder(code);
+    const placeholder = getContentTypePlaceholder(code);
 
     const html = asHtml
       ? escapeHtml(prefix) + escapeHtml(placeholder)

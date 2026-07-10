@@ -112,7 +112,19 @@ export default defineConfig(({ mode: _mode }: ConfigEnv): UserConfig => {
         output: {
           chunkFileNames: "js/[name]-[hash].js",
           entryFileNames: "js/[name]-[hash].js",
-          assetFileNames: "static/[ext]/[name]-[hash].[ext]"
+          assetFileNames: "static/[ext]/[name]-[hash].[ext]",
+          // 只把「几乎每屏都要用」的大依赖固定成独立 vendor chunk：业务代码变更时其 hash 不变，
+          // 可持续命中缓存。其余 node_modules 一律返回 undefined，交回 rollup 默认分包——
+          // 切勿加 catch-all `return "vendor"`：那会把 ffmpeg-wasm 等按需动态 import 的重依赖
+          // 也拖进一个 eager 巨包（实测 6.3MB），反而破坏懒加载。
+          // 顺序敏感：vue-virtual-scroller 必须先于 vue 规则判断，否则会被 /vue/ 规则吞掉。
+          manualChunks(id: string) {
+            if (!id.includes("node_modules")) return;
+            if (id.includes("element-plus") || id.includes("@element-plus")) return "vendor-element-plus";
+            if (id.includes("vue-virtual-scroller")) return "vendor-virtual-scroller";
+            if (/node_modules[\\/](vue|@vue|pinia|vue-router|vue-i18n)[\\/]/.test(id)) return "vendor-vue";
+            return undefined;
+          }
         }
       },
       terserOptions: {

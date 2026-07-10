@@ -17,7 +17,7 @@ import { logger } from "@/hooks/useLogger";
 import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
 import { useWsRequest } from "@/hooks/useWsRequest";
 import type { IMessage, IMessageAction, IMessagePart, IMGroupMessage, IMSingleMessage, RecallMessageBody } from "@/models";
-import type { CanonicalMessageBody, ChatMessage, ForwardRecord, NormalizeChat } from "@/models/chatMessage";
+import type { CanonicalMessageBody, ChatMessage, ForwardRecord, MessageSendStatus, NormalizeChat } from "@/models/chatMessage";
 import { normalizeMessage, serializeMessageBody } from "@/models/chatMessage";
 import type { IMessageEnvelope } from "@/types/ws";
 import { toApiIdString } from "@/utils/apiIds";
@@ -109,6 +109,13 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
   const normalize = (raw: Record<string, unknown> | IMessage, chat?: Chats | null): ChatMessage =>
     normalizeMessage(raw as Record<string, unknown>, chat as NormalizeChat | null | undefined, buildNormalizeCtx());
 
+  /** 批量规范化：ctx 只构建一次（含 getMember 闭包），避免每行都新建上下文对象 */
+  const normalizeMany = (rows: Record<string, unknown>[], chat?: Chats | null): ChatMessage[] => {
+    const ctx = buildNormalizeCtx();
+    const target = chat as NormalizeChat | null | undefined;
+    return rows.map(row => normalizeMessage(row, target, ctx));
+  };
+
   /**
    * 构建消息发送参数
    */
@@ -134,9 +141,12 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
 
   /**
    * 规范消息 → DB 记录
+   * 群消息与群操作(GROUP_OPERATION 信封 1005，但语义属群，带 groupId)都落群消息表。
    */
   const toRecord = (msg: ChatMessage) =>
     Number(msg.messageType) === MessageType.GROUP_MESSAGE.code
+      || Number(msg.messageType) === MessageType.GROUP_OPERATION.code
+      || msg.groupId != null
       ? groupEntityFromCanonical(msg)
       : singleEntityFromCanonical(msg);
 
@@ -300,12 +310,16 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
   };
 
   /**
-   * 发送消息到服务端（WebSocket 上行），本地列表由服务端回发的 WS 回包经 handleCreateMessage 写入。
+   * 发送消息到服务端（WebSocket 上行），并立即在本地列表插入乐观占位。
    *
    * 上行封装为 IMessageWrap 信封：{ code, requestId, deviceType, data:<消息体> }。
    * - fromId 由服务端按鉴权身份填充（客户端 data 里的 fromId 会被覆盖，防伪造）。
    * - requestId 由客户端生成（复用 messageTempId），服务端受理后回送 ACK_RESP(301) 关联；
    *   连接断开时消息进入 worker 发送缓冲、重连后补发；超时或业务失败则 reject 上抛供 UI 提示。
+   *
+   * 占位条目的生命周期：sending → 收到 ACK_RESP 转 sent → 收到自己的下行回包时，
+   * 由 upsertOrderedWindowed 按 messageTempId 认领并替换为带真实 messageId/sequence 的消息。
+   * 失败（业务 SEND_FAILED / 回执超时）则标记 failed，可经 resendMessage 重发。
    */
   const send = async (payload: any, chat: Chats) => {
     const requestId: string = payload?.messageTempId
@@ -314,15 +328,95 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
       ? MessageType.SINGLE_MESSAGE.code
       : MessageType.GROUP_MESSAGE.code;
 
+    // messageTempId 同时是 requestId 与占位认领键，必须随消息上行：缺失时服务端会回填
+    // messageTempId=messageId，回包便认领不到本地占位，占位将永远停在 sending。
+    const outgoing = { ...payload, messageTempId: requestId };
+
     const pending = wsRequest.track(requestId);
     const envelope: IMessageEnvelope = {
       code,
       requestId,
       deviceType: import.meta.env.VITE_DEVICE_TYPE,
-      data: withStringIds(payload),
+      data: withStringIds(outgoing),
     };
+    insertOptimisticMessage(outgoing, chat, code, requestId);
     wsSend(envelope);
-    return pending;
+    try {
+      const result = await pending;
+      markSendStatus(requestId, "sent");
+      return result;
+    } catch (err) {
+      markSendStatus(requestId, "failed");
+      throw err;
+    }
+  };
+
+  /**
+   * 乐观插入：消息一提交就以占位条目出现在列表里，不等服务端回包，发送方立刻看到自己的消息。
+   *
+   * 占位只进内存列表、不落库——它的 messageId 是临时值（复用 messageTempId 保证列表 key 唯一），
+   * 落库会与随后到达的真实回包产生两行。真实消息由 handleCreateMessage 正常持久化。
+   * 只有发往当前会话的消息才需要占位（其余会话未渲染，回包时自会落库）。
+   */
+  const insertOptimisticMessage = (payload: any, chat: Chats, code: number, tempId: string) => {
+    if (!chat || String(chat.toId ?? "") !== String(chatStore.currentChat?.toId ?? "")) return;
+    insertIntoMessageList(normalize({
+      ...payload,
+      messageId: tempId,
+      messageTempId: tempId,
+      messageType: code,
+      sequence: 0,
+      readStatus: 0,
+      sendStatus: "sending",
+    }, chat));
+  };
+
+  /**
+   * 推进占位条目的发送态。
+   *
+   * 仅当条目仍是占位（messageId 未被真实回包替换）时才改写：下行回包可能早于 ACK_RESP 到达，
+   * 此时消息确已送达，迟到的回执超时不得把它改回 failed。
+   */
+  const markSendStatus = (tempId: string, status: MessageSendStatus) => {
+    const idx = state.messageList.findIndex(m => m.messageTempId === tempId);
+    if (idx === -1) return;
+    const current = state.messageList[idx];
+    if (current.messageId !== tempId) return;
+    state.messageList[idx] = { ...current, sendStatus: status };
+  };
+
+  /**
+   * 重发一条失败的占位消息。沿用原 messageTempId，占位认领语义不变。
+   *
+   * 注意这是 at-least-once：若上次失败其实是「已入队但回执丢失」，重发会在服务端产生第二条消息
+   * （服务端按 messageId 幂等，而 messageId 由服务端生成）。因此只在用户显式点击时调用。
+   */
+  const resendMessage = async (messageTempId: string) => {
+    const chat = chatStore.currentChat;
+    if (!chat || !messageTempId) return;
+    const idx = state.messageList.findIndex(
+      m => m.messageTempId === messageTempId && m.sendStatus === "failed"
+    );
+    if (idx === -1) return;
+    const [failed] = state.messageList.splice(idx, 1);
+    const payload = {
+      ...buildPayload(failed.messageBody, chat, failed.messageContentType, {}),
+      messageTempId,
+    };
+    await exec(() => send(payload, chat), { op: "resendMessage" });
+  };
+
+  /**
+   * 恢复本会话消息列表（sessionStorage）后调用：进程重启后 sending 的在途请求已不存在，
+   * 其占位永远等不到回执，统一降级为 failed 供用户重发。
+   */
+  const recoverPendingSends = () => {
+    for (let i = 0; i < state.messageList.length; i++) {
+      const m = state.messageList[i];
+      if (m.sendStatus === "sending") {
+        state.messageList[i] = { ...m, sendStatus: "failed" };
+      }
+    }
   };
 
   /**
@@ -392,7 +486,7 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     if (!page.total) await getMessageCount();
     const offset = (page.num - 1) * page.size;
     const msgs = await exec(() => mapper(chat.chatType).findMessage(ownerId.value, chat.toId, offset, page.size), { fallback: [] }) || [];
-    const normalized = msgs.map((m: Record<string, unknown>) => normalize(m, chat));
+    const normalized = normalizeMany(msgs as Record<string, unknown>[], chat);
     // 就地前插，避免每次翻页整体重建数组带来的 GC 抖动
     if (normalized.length) state.messageList.unshift(...normalized);
   };
@@ -760,6 +854,8 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     handleResetMessage: resetMessages,
     handleSendMessage: sendMessage,
     handleSendMessageToSomeone: sendMessageToSomeone,
+    handleResendMessage: resendMessage,
+    handleRecoverPendingSends: recoverPendingSends,
     sendSingle: send,
     uploadAndSendFile: uploadAndSend,
     handleMoreMessage: loadMore,

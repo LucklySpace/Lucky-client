@@ -251,7 +251,10 @@ const VirtualList = defineComponent({
       if (rafId) cancelAnimationFrame(rafId);
     });
 
-    watch(() => props.items, async () => { await nextTick(); recomputeRange(); }, { deep: true });
+    // 可视区间只由「条目数」决定（slice 按索引取），故只监听长度。
+    // 原先对整个 items 做 deep watch，会在联系人数组任意深层字段变更时全量遍历，属无谓开销；
+    // 同长度换数组时渲染函数本就会因 props.items 的响应式而重跑，range 无需重算。
+    watch(() => props.items?.length ?? 0, async () => { await nextTick(); recomputeRange(); });
 
     return () => {
       const slice = (props.items ?? []).slice(startIndex.value, endIndex.value);

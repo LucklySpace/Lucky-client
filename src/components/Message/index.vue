@@ -73,12 +73,31 @@ v-show="!message.isOwner" ref="leftAvatarRef" class="msg__avatar msg__avatar--le
           {{ message.name }}
         </header>
 
-        <div class="msg__bubble">
-          <Suspense>
-            <template #default>
-              <component :is="currentComponent" v-if="currentComponent" :key="message.messageId" :message="message" />
-            </template>
-          </Suspense>
+        <div class="msg__bubble-row">
+          <!-- 发送态指示（仅本人未送达的消息）：sending 转圈，failed 可点击重发 -->
+          <span
+            v-if="isSending"
+            :aria-label="$t('components.message.sending')"
+            :title="$t('components.message.sending')"
+            class="msg__status msg__status--sending"
+            role="status"></span>
+          <button
+            v-else-if="isSendFailed"
+            :aria-label="$t('components.message.sendFailed')"
+            :title="$t('components.message.sendFailed')"
+            class="msg__status msg__status--failed"
+            type="button"
+            @click.stop="handleResend">
+            !
+          </button>
+
+          <div class="msg__bubble">
+            <Suspense>
+              <template #default>
+                <component :is="currentComponent" v-if="currentComponent" :key="message.messageId" :message="message" />
+              </template>
+            </Suspense>
+          </div>
         </div>
       </div>
 
@@ -122,6 +141,7 @@ import { MessageContentType } from "@/constants";
 import { useMessageSelection } from "@/hooks/useMessageSelection";
 import { useTimeFormat } from "@/hooks/useTimeFormat";
 import { useFriendsStore } from "@/store/modules/friends";
+import { useMessageStore } from "@/store/modules/message";
 import { useUserStore } from "@/store/modules/user";
 const FileBubble = defineAsyncComponent(() => import("@/components/Bubble/file.vue"));
 const AudioBubble = defineAsyncComponent(() => import("@/components/Bubble/audio.vue"));
@@ -176,6 +196,16 @@ function onRowClick(e: MouseEvent) {
   toggleSelect(props.message as never);
 }
 
+// 发送态：只有本人乐观插入、尚未被下行回包认领的消息才是 sending/failed（见 chatMessage.MessageSendStatus）
+const isSending = computed(() => Boolean(message.value?.isOwner) && message.value?.sendStatus === "sending");
+const isSendFailed = computed(() => Boolean(message.value?.isOwner) && message.value?.sendStatus === "failed");
+
+const messageStore = useMessageStore();
+function handleResend() {
+  const tempId = message.value?.messageTempId;
+  if (tempId) void messageStore.handleResendMessage(String(tempId));
+}
+
 const emit = defineEmits(["handleMoreMessage"]);
 
 const componentMap: any = {
@@ -189,13 +219,16 @@ const componentMap: any = {
   [MessageContentType.FORWARD.code]: ForwardCardBubble,
   [MessageContentType.TIP.code]: TipBubble,
   [MessageContentType.RECALL_MESSAGE.code]: TipBubble,
+  [MessageContentType.GROUP_OPERATION.code]: TipBubble,
 };
 
 const currentComponent = computed(() => componentMap[props.message?.messageContentType]);
 
 const isSystem = computed(() => {
   const code = props.message?.messageContentType;
-  return code === MessageContentType.TIP.code || code === MessageContentType.RECALL_MESSAGE.code;
+  return code === MessageContentType.TIP.code
+    || code === MessageContentType.RECALL_MESSAGE.code
+    || code === MessageContentType.GROUP_OPERATION.code;
 });
 
 const handleMoreMessage = () => emit("handleMoreMessage");
@@ -386,7 +419,60 @@ $transition-fast: 0.2s;
         position: relative;
         word-break: break-word;
         overflow-wrap: anywhere;
+        min-width: 0;
       }
+
+      // 气泡与发送态指示同排。本人消息整体靠右（父级 align-items: flex-end），
+      // 指示器落在气泡左侧，与主流 IM 一致。
+      .msg__bubble-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 100%;
+        min-width: 0;
+      }
+
+      .msg__status {
+        flex: 0 0 auto;
+        width: 16px;
+        height: 16px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+
+        &--sending {
+          border: 1.5px solid var(--content-message-font-color, #909399);
+          border-top-color: transparent;
+          opacity: 0.6;
+          animation: msg-status-spin 0.8s linear infinite;
+        }
+
+        &--failed {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          color: #fff;
+          font-size: 12px;
+          font-weight: 700;
+          line-height: 1;
+          cursor: pointer;
+          background: var(--el-color-danger, #f56c6c);
+        }
+      }
+    }
+  }
+
+  @keyframes msg-status-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  // 尊重系统「减少动态效果」偏好
+  @media (prefers-reduced-motion: reduce) {
+    .msg__status--sending {
+      animation: none;
     }
   }
 

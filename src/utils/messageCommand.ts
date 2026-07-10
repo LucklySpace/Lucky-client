@@ -24,10 +24,8 @@ export function normalizeMessageHistoryQuery(
 /** MessageAckApiDto（userId、messageId 均为字符串） */
 export function normalizeMessageAck(data: {
   messageId: string;
-  userId: string | number;
 }): MessageAckPayload {
   return {
     messageId: String(data.messageId),
-    userId: String(data.userId),
   };
 }

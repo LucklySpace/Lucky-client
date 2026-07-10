@@ -12,15 +12,9 @@ export interface MessageActionPayload {
   action: IMessageAction | Record<string, unknown>;
 }
 
-/** MessageAckApiDto */
+/** MessageAckApiDto；确认人由网关注入的 X-User-Id 决定，不在请求体里 */
 export interface MessageAckPayload {
   messageId: string;
-  userId: string | number;
-}
-
-/** MessageReplayApiDto */
-export interface MessageReplayPayload {
-  userId: string | number;
 }
 
 /**

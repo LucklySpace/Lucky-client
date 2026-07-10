@@ -185,12 +185,11 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
    */
   const loadNewFriends = async (): Promise<void> => {
     try {
-      const newList = (await api.GetNewFriends({
-        userId: getOwnerId.value
-      })) || [];
+      const newList = await api.GetNewFriends({ userId: getOwnerId.value });
 
-      // 全量快照：非数组视为异常跳过；空数组是权威的“无申请”，需清空本地
-      // （否则处理完最后一条申请后，实时通知触发的刷新无法清除旧列表）
+      // 全量快照：只有「真正的数组」才是权威快照——空数组表示“无申请”，需清空本地
+      // （否则处理完最后一条申请后，实时通知触发的刷新无法清除旧列表）。
+      // null/undefined 属响应异常，必须跳过：若先 ?? [] 再判断，会把异常当成“无申请”而误清空。
       if (!Array.isArray(newList)) {
         logger.debug("friends", "好友申请列表响应非数组，跳过");
         return;
@@ -222,10 +221,11 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
     if (!ownerId) return;
 
     try {
-      const newList = (await api.GetGroups({ userId: ownerId })) ?? [];
+      const newList = await api.GetGroups({ userId: ownerId });
 
-      // 服务端 groups() 返回全量快照：非数组视为异常跳过；数组即权威集合，
-      // 需以之为准对账——upsert 现存群 + 删除本地多余群（退群/解散/被踢的被动方也能即时消失，空数组则清空）
+      // 服务端 groups() 返回全量快照：只有「真正的数组」才是权威集合，据此对账——
+      // upsert 现存群 + 删除本地多余群（退群/解散/被踢的被动方也能即时消失；空数组则清空）。
+      // null/undefined 属响应异常，必须跳过：若先 ?? [] 再判断，会把异常当成“无群”而删光本地全部群。
       if (!Array.isArray(newList)) {
         logger.debug("friends", "群列表响应非数组，跳过");
         return;

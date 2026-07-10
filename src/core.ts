@@ -1,7 +1,7 @@
 // ==================== 导入 ====================
 
 // 常量和类型
-import { Events, MessageContentType, MessageType } from "@/constants";
+import { Events, MessageType } from "@/constants";
 import type { MessageRecordVo } from "@/types/apiVo";
 import type { BusinessNotificationEvent } from "@/types/message";
 import { sendNativeNotification } from "@/utils/nativeNotify";
@@ -24,7 +24,7 @@ import type { IMessageEnvelope } from "@/types/ws";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
 
 // i18n
-import { globalI18n } from "@/i18n";
+import { getMessagePreviewText } from "@/utils/messagePreview";
 
 // Store
 import { useCallStore } from "@/store/modules/call";
@@ -62,28 +62,6 @@ import { downloadDir } from "@tauri-apps/api/path";
 import { exit } from "@tauri-apps/plugin-process";
 
 // ==================== 工具函数 ====================
-
-/** 获取翻译函数 */
-const getT = () => globalI18n.global.t as (key: string) => string;
-
-/** 获取消息内容类型的显示文本 */
-const getMessageDisplayText = (code: number, msg?: any): string => {
-  const t = getT();
-
-  if (code === MessageContentType.TEXT.code) {
-    return msg.message ?? msg.text ?? "";
-  }
-
-  const previewMap: Record<number, string> = {
-    [MessageContentType.IMAGE.code]: t("pages.chat.preview.image"),
-    [MessageContentType.VIDEO.code]: t("pages.chat.preview.video"),
-    [MessageContentType.AUDIO.code]: t("pages.chat.preview.audio"),
-    [MessageContentType.FILE.code]: t("pages.chat.preview.file"),
-    [MessageContentType.LOCATION.code]: t("pages.chat.preview.location"),
-  };
-
-  return previewMap[code] ?? t("pages.chat.preview.unknown");
-};
 
 /** 安全调度空闲任务 */
 const scheduleIdleTask = (fn: () => void, delay = 50) => {
@@ -131,6 +109,8 @@ class MainManager {
   private static readonly IDLE_TASK_DELAY_THIRD = 500;
   /** 离线消息同步最大并发数 */
   private static readonly MAX_CONCURRENT_SYNC = 5;
+  /** 离线补发最小触发间隔：重连风暴下避免把补发接口打穿 */
+  private static readonly OFFLINE_REPLAY_MIN_INTERVAL = 30_000;
 
   // ====== 消息处理器分发表 ======
   private static readonly MESSAGE_HANDLERS: Record<number, (data: any, code: number, ctx: MainManager, msg: IMessageEnvelope) => Promise<void> | void> = {
@@ -162,7 +142,11 @@ class MainManager {
     [MessageType.SINGLE_MESSAGE.code]: (data, code, ctx) => ctx.handleChatMessage(code, data),
     [MessageType.GROUP_MESSAGE.code]: (data, code, ctx) => ctx.handleChatMessage(code, data),
     [MessageType.VIDEO_MESSAGE.code]: (data, __, ctx) => ctx.stores.call.handleCallMessage(data),
-    [MessageType.GROUP_OPERATION.code]: (data, code, ctx) => ctx.stores.group.applyGroupOperation(code, data),
+    [MessageType.GROUP_OPERATION.code]: (data, code, ctx) => {
+      // 1005 群操作：既就地更新成员状态，也作为系统灰条插入聊天流（微信同款）
+      ctx.stores.group.applyGroupOperation(code, data);
+      ctx.insertGroupOperationMessage(code, data);
+    },
     [MessageType.MESSAGE_OPERATION.code]: (data, __, ctx) => {
       ctx.stores.message.handleReCallMessage(IMessageAction.fromPlain(data));
     },
@@ -201,6 +185,10 @@ class MainManager {
   private readonly ackedMessageIds = new Set<string>();
   /** 是否已在本轮连接中触发过离线补发 */
   private offlineReplayTriggered = false;
+  /** 上次真正发出补发请求的时刻，配合 OFFLINE_REPLAY_MIN_INTERVAL 节流 */
+  private lastOfflineReplayAt = 0;
+  /** 节流窗口内的待执行补发（窗口末尾合并触发一次） */
+  private offlineReplayTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** 事件监听器引用表（用于 destroy 时清理） */
   private readonly eventHandlers = new Map<string, (...args: any[]) => void>();
@@ -255,6 +243,9 @@ class MainManager {
         // 4. 初始化聊天存储
         await this.initChatStore();
 
+        // 4.1 sessionStorage 恢复的「发送中」占位已无在途请求，降级为失败态供重发
+        this.stores.message.handleRecoverPendingSends();
+
         // 5. 初始化 WebSocket（弹性重试：token 未就绪/首连失败会退避重试，不阻塞主流程）
         void this.initWebSocketResilient();
 
@@ -292,6 +283,12 @@ class MainManager {
       // WS 重连监听清理
       this.wsReconnectUnsubscribe?.();
       this.wsReconnectUnsubscribe = null;
+
+      // 待执行的离线补发清理，避免销毁后仍发起请求
+      if (this.offlineReplayTimer != null) {
+        clearTimeout(this.offlineReplayTimer);
+        this.offlineReplayTimer = null;
+      }
 
       // WS 初始化重试定时器清理
       if (this.wsInitRetryTimer) {
@@ -543,13 +540,32 @@ class MainManager {
     friend.loadContacts();
   }
 
-  /** 触发服务端离线消息补发（需在 WS 注册成功后调用） */
+  /**
+   * 触发服务端离线消息补发（需在 WS 注册成功后调用）。
+   *
+   * 每次重连都会重置 {@link offlineReplayTriggered}，于是重连风暴会把 REGISTER_SUCCESS
+   * 一比一放大成补发请求。这里做节流：窗口内的多次触发合并为窗口末尾的一次调用，
+   * 既压住风暴，又保证「风暴停止后的最后一次重连」仍会补发，不会被静默丢掉。
+   */
   private triggerOfflineReplay(): void {
     if (this.offlineReplayTriggered) return;
     const ownerId = this.stores.user.userId;
     if (!ownerId) return;
+
+    const waitMs = MainManager.OFFLINE_REPLAY_MIN_INTERVAL - (Date.now() - this.lastOfflineReplayAt);
+    if (waitMs > 0) {
+      // 已排队则不重复排；到点后重走本方法（届时 flag 与登录态重新判定）
+      if (this.offlineReplayTimer != null) return;
+      this.offlineReplayTimer = setTimeout(() => {
+        this.offlineReplayTimer = null;
+        this.triggerOfflineReplay();
+      }, waitMs);
+      return;
+    }
+
+    this.lastOfflineReplayAt = Date.now();
     this.offlineReplayTriggered = true;
-    api.ReplayOfflineMessages({ userId: ownerId }).catch(err => {
+    api.ReplayOfflineMessages().catch(err => {
       this.offlineReplayTriggered = false;
       this.log.prettyWarn("message", "离线消息补发失败", err);
     });
@@ -846,6 +862,22 @@ class MainManager {
   }
 
   /**
+   * 群操作系统消息（code=1005）：applyGroupOperation 之外，把该操作作为系统灰条插入聊天流。
+   * 后端已持久化(群消息表)并返回历史，此处仅补实时展示；写库幂等(按 messageId upsert)，重载不重复。
+   */
+  private insertGroupOperationMessage(code: number, data: any): void {
+    try {
+      const message = IMessage.fromPlainByType(data);
+      if (!message) return;
+      const groupId = (message as any)?.groupId ?? data?.groupId;
+      if (groupId == null) return;
+      this.stores.message.handleCreateMessage(groupId, message, code);
+    } catch (e) {
+      this.log.prettyWarn("ws", "群操作系统消息插入失败", e);
+    }
+  }
+
+  /**
    * 业务实时通知（code=903）：服务端在好友/群等业务状态变更时推送，
    * 客户端据此刷新对应本地列表，实现免手动刷新的实时同步。
    * eventType 采用点分命名空间：friend.request.* / friend.relation.* / group.*。
@@ -933,21 +965,19 @@ class MainManager {
         const requestId = `ack-${messageId}-${Date.now()}`;
         wsRequestRegistry
           .track(requestId, 5_000)
-          .catch(() => api.AcknowledgeMessage({ messageId, userId: myId }).catch(() => undefined));
+          .catch(() => api.AcknowledgeMessage({ messageId }).catch(() => undefined));
         send({ code: MessageType.ACK.code, requestId, data: { messageId } });
       } else {
-        api.AcknowledgeMessage({ messageId, userId: myId }).catch(() => undefined);
+        api.AcknowledgeMessage({ messageId }).catch(() => undefined);
       }
     });
   }
 
   // ==================== 工具方法 ====================
 
-  /** 格式化消息预览文本 */
+  /** 格式化消息预览文本（统一走 messagePreview 单一事实源）。 */
   private formatMessagePreview(messageObj: any, contentType: any): string {
-    if (!messageObj || !contentType) return "";
-    const code = parseInt(contentType, 10);
-    return getMessageDisplayText(code, messageObj);
+    return getMessagePreviewText(contentType, messageObj);
   }
 
 }

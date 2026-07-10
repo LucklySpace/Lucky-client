@@ -638,8 +638,24 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
         return false;
     };
 
-    const applyGroupOperation = (code: number, op: GroupOperationMessageBody): void => {
+    const normalizeGroupOperation = (raw: GroupOperationMessageBody | Record<string, any>): GroupOperationMessageBody => {
+        const body = (raw as any)?.messageBody ?? (raw as any)?.message ?? raw ?? {};
+        const groupId = body.groupId ?? (raw as any)?.groupId;
+        const operatorId = body.operatorId ?? (raw as any)?.operatorId ?? (raw as any)?.fromId;
+        const targetUserId = body.targetUserId ?? (raw as any)?.targetUserId;
+
+        return {
+            ...(body as any),
+            groupId: groupId != null ? String(groupId) : groupId,
+            operatorId: operatorId != null ? String(operatorId) : operatorId,
+            targetUserId: targetUserId != null ? String(targetUserId) : targetUserId,
+            operationType: Number(body.operationType ?? (raw as any)?.operationType),
+        } as GroupOperationMessageBody;
+    };
+
+    const applyGroupOperation = (code: number, rawOp: GroupOperationMessageBody): void => {
         void code;
+        const op = normalizeGroupOperation(rawOp as any);
         if (!op || !op.groupId) return;
 
         const handlers: Record<number, (o: GroupOperationMessageBody) => void> = {

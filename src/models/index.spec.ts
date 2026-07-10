@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { GroupOperationMessageBody, IMessage, IMGroupAction, TextMessageBody } from "./index";
+import {
+  AudioMessageBody,
+  FileMessageBody,
+  GroupOperationMessageBody,
+  IMessage,
+  IMGroupAction,
+  TextMessageBody,
+  VideoMessageBody,
+} from "./index";
 import { MessageContentType, MessageType } from "../constants";
 
 /**
@@ -38,6 +46,55 @@ describe("IMessage.fromPlainByType 消息体字段兼容", () => {
     const body = IMessage.fromPlainByType(data).messageBody as TextMessageBody;
 
     expect(body.text).toBe("历史消息");
+  });
+});
+
+/**
+ * 回归：客户端把 wire JSON 映射到模型时用的是<b>手写白名单</b>
+ * （createMessageInitFromPlain + 各 body 构造器）。任何"声明了字段却漏赋值"或
+ * "后端有而白名单没有"的情况都会静默丢数据——曾因此：
+ *  1) Video/Audio/File 三个 body 声明并接收了 replyMessage，构造器却忘了赋值 → 以它们作为回复发送时引用丢失；
+ *  2) 新增的 denorm 发送者字段 senderNickname/senderAvatar 未进白名单 → normalize 前就被剥离，等于空接线。
+ */
+describe("wire → 模型 白名单不得丢字段", () => {
+  const reply = { messageId: "m-1", fromId: "10001", previewText: "原文", messageContentType: MessageContentType.TEXT.code };
+
+  const buildPlain = (contentType: number, body: Record<string, unknown>) => ({
+    messageType: MessageType.SINGLE_MESSAGE.code,
+    messageContentType: contentType,
+    fromId: "10001",
+    toId: "10003",
+    messageId: "m-2",
+    messageBody: body,
+  });
+
+  it.each([
+    ["视频", MessageContentType.VIDEO.code, { path: "/v.mp4", duration: 3 }, VideoMessageBody],
+    ["语音", MessageContentType.AUDIO.code, { path: "/a.mp3", duration: 3 }, AudioMessageBody],
+    ["文件", MessageContentType.FILE.code, { path: "/f.zip", name: "f.zip" }, FileMessageBody],
+  ])("%s 消息体必须保留 replyMessage（构造器曾漏赋值）", (_label, code, body, Ctor) => {
+    const msg = IMessage.fromPlainByType(buildPlain(code as number, { ...(body as object), replyMessage: reply }));
+
+    expect(msg.messageBody).toBeInstanceOf(Ctor as never);
+    expect((msg.messageBody as { replyMessage?: unknown }).replyMessage).toEqual(reply);
+  });
+
+  it("文本消息体同样保留 replyMessage（原本就正确，锁死不回退）", () => {
+    const msg = IMessage.fromPlainByType(buildPlain(MessageContentType.TEXT.code, { text: "hi", replyMessage: reply }));
+    expect((msg.messageBody as TextMessageBody).replyMessage).toEqual(reply);
+  });
+
+  it("denorm 发送者信息 senderNickname/senderAvatar 必须穿透到模型（否则 normalize 拿不到）", () => {
+    const msg = IMessage.fromPlainByType({
+      ...buildPlain(MessageContentType.TEXT.code, { text: "hi" }),
+      senderNickname: "张三",
+      senderAvatar: "https://x/a.png",
+    });
+
+    expect(msg.senderNickname).toBe("张三");
+    expect(msg.senderAvatar).toBe("https://x/a.png");
+    // toPlain 也要带出去，保证模型 → wire 往返不丢
+    expect(msg.toPlain()).toMatchObject({ senderNickname: "张三", senderAvatar: "https://x/a.png" });
   });
 });
 
