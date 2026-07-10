@@ -9,7 +9,7 @@
 
 // --- 状态管理 ---
 let peer: RTCPeerConnection | null = null; // 推流 PeerConnection
-let remotePeers: { [key: string]: RTCPeerConnection } = {}; // 拉流 PeerConnection Map
+const remotePeers: { [key: string]: RTCPeerConnection } = {}; // 拉流 PeerConnection Map
 let localStream: MediaStream | null = null; // 从主线程传来的本地流
 
 // --- 配置 (可以由主线程初始化时传入) ---

@@ -1,4 +1,5 @@
 // src/hooks/useCanvasTool.ts
+import { logger } from "@/hooks/useLogger";
 import { ref } from "vue";
 import type { ColorType, ToolType } from "./types";
 import { COLOR_MAP } from "./types";
@@ -157,7 +158,7 @@ export function createUseCanvasTool(
     cssY: 0
   };
 
-  let styleConfig: { color: ColorType | string; size: number } = {
+  const styleConfig: { color: ColorType | string; size: number } = {
     color: "red",
     size: 2
   };
@@ -414,7 +415,7 @@ export function createUseCanvasTool(
         size: blockSize
       });
     } catch (error) {
-      console.warn("[mosaic] capture block failed", error);
+      logger.warn("mosaic", "捕获马赛克块失败", error);
     }
   }
 
@@ -513,7 +514,7 @@ export function createUseCanvasTool(
     if (!el) return;
     try {
       (el as any)._cleanup?.();
-    } catch {}
+    } catch { /* 文本输入清理回调出错不影响后续移除，忽略 */ }
     el.remove();
     textState.inputEl = null;
     textState.editing = false;

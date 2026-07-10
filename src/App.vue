@@ -7,9 +7,9 @@
 <script lang="ts" setup>
 import { useSettingStore } from "@/store/modules/setting";
 import { onMounted } from "vue";
-// @ts-ignore
+// @ts-expect-error 第三方库缺少类型声明
 import zhCn from "element-plus/dist/locale/zh-cn.mjs";
-// @ts-ignore
+// @ts-expect-error 第三方库缺少类型声明
 import en from "element-plus/dist/locale/en.mjs";
 
 const settingStore = useSettingStore();
@@ -21,8 +21,8 @@ const locale = computed(() => (settingStore.language === "en-US" ? en : zhCn));
 // const transitionName = ref("fade"); // 默认动画效果
 
 function Observer() {
-  let images = document.querySelectorAll(".lazy-img");
-  let observer = new IntersectionObserver(entries => {
+  const images = document.querySelectorAll(".lazy-img");
+  const observer = new IntersectionObserver(entries => {
     entries.forEach((item: any) => {
       if (item.isIntersecting) {
         item.target.src = item.target.dataset.origin; // 开始加载图片,把data-origin的值放到src
@@ -34,7 +34,7 @@ function Observer() {
 }
 
 onMounted(async () => {
-  useLogger().info("App started");
+  useLogger().prettySuccess("app", "界面已挂载");
   Observer();
 
   //禁用页面右键菜单
@@ -43,11 +43,6 @@ onMounted(async () => {
 </script>
 
 <style lang="scss">
-@use "@/assets/style/scss/index.scss" as *;
-@use "@/assets/style/scss/theme.scss" as *;
-@use "@/assets/style/scss/setting.scss" as *;
-@use "element-plus/theme-chalk/dark/css-vars.css" as *;
-@use "element-plus/dist/index.css" as *;
 
 // #app {
 //   background-repeat: no-repeat;
@@ -68,11 +63,14 @@ body,
   font-family: var(--font-family);
   height: 100%;
   width: 100%;
+  max-width: 100vw;
   padding: 0;
   margin: 0;
   border-radius: var(--main-border-radius);
   background-repeat: no-repeat;
   background-color: var(--main-bg-color);
+
+  overflow-x: hidden;
 }
 
 // .el-header {
@@ -87,9 +85,24 @@ body,
 }
 
 .el-main {
-  width: 100%;
+  flex: 1;
+  width: auto;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   padding: 0px !important;
+  overflow: hidden;
+}
+
+.el-container,
+.el-header,
+.el-main,
+.el-aside,
+.el-footer,
+.el-row,
+.el-col {
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 button {

@@ -221,7 +221,7 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
         "video/webm;codecs=vp8,opus",
         "video/webm"
       ];
-      let mimeType = opts?.mimeType ?? supported.find(t => MediaRecorder.isTypeSupported(t)) ?? "video/webm";
+      const mimeType = opts?.mimeType ?? supported.find(t => MediaRecorder.isTypeSupported(t)) ?? "video/webm";
 
       const recorderOpts: MediaRecorderOptions = { mimeType, bitsPerSecond: opts?.bitsPerSecond ?? 2_500_000 };
       const mr = new MediaRecorder(stream, recorderOpts);
@@ -350,13 +350,9 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
 
   // ---------- 辅助：外部转 mp4（包装） ----------
   async function convertToMp4(input: Blob) {
-    try {
-      await load();
-      const u8 = await transcodeWebmToMp4(input, "out.mp4");
-      return new Blob([u8], { type: "video/mp4" });
-    } catch (e) {
-      throw e;
-    }
+    await load();
+    const u8 = await transcodeWebmToMp4(input, "out.mp4");
+    return new Blob([u8], { type: "video/mp4" });
   }
 
   // ---------- 公共返回对象 ----------

@@ -185,7 +185,7 @@ class ShardedCacheManager {
 
       return localSrc;
     } catch (e) {
-      logger.warn(`[${this.type}Cache] Failed:`, url, e);
+      logger.warn("image-cache", `${this.type} 缓存失败：${url}`, e);
       return url;
     }
   }

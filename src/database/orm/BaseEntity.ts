@@ -15,7 +15,7 @@ export default abstract class BaseEntity extends Object {
       return false;
     }
 
-    for (let prop of thisProps) {
+    for (const prop of thisProps) {
       if ((this as any)[prop] !== (other as any)[prop]) {
         return false;
       }
@@ -81,7 +81,7 @@ export default abstract class BaseEntity extends Object {
     }
 
     const props = Object.getOwnPropertyNames(this);
-    for (let prop of props) {
+    for (const prop of props) {
       (this as any)[prop] = (other as any)[prop];
     }
   }
@@ -108,7 +108,7 @@ export default abstract class BaseEntity extends Object {
    * @returns
    */
   getFieldValue(fieldName: string): any {
-    if (this.hasOwnProperty(fieldName)) {
+    if (Object.prototype.hasOwnProperty.call(this, fieldName)) {
       return (this as any)[fieldName];
     }
     throw new Error(`Field ${fieldName} does not exist`);
@@ -120,7 +120,7 @@ export default abstract class BaseEntity extends Object {
    * @param value
    */
   setFieldValue(fieldName: string, value: any): void {
-    if (this.hasOwnProperty(fieldName)) {
+    if (Object.prototype.hasOwnProperty.call(this, fieldName)) {
       (this as any)[fieldName] = value;
     } else {
       throw new Error(`Field ${fieldName} does not exist`);

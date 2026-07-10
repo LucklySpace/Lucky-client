@@ -1,3 +1,5 @@
+import { logger } from "@/hooks/useLogger";
+
 type TaskCallback = (deadline: IdleDeadline) => void | Promise<void>;
 
 interface TaskOptions {
@@ -105,9 +107,9 @@ export default class IdleTaskExecutor {
         // await 如果 callback 返回 Promise，会阻塞当前 async 调用者；这里同步调用、但仍支持 Promise (not awaited)
         const res = task.callback(deadline);
         // 将异步错误捕获（防止未捕获 rejection）
-        if (res instanceof Promise) res.catch(err => console.error("Task error", err));
+        if (res instanceof Promise) res.catch(err => logger.error("idle-task", "空闲任务执行失败", err));
       } catch (err) {
-        console.error("Task execution failed", err);
+        logger.error("idle-task", "空闲任务同步执行失败", err);
       }
     }
     return this;
@@ -165,8 +167,7 @@ export default class IdleTaskExecutor {
     if ("cancelIdleCallback" in window && typeof (window as any).cancelIdleCallback === "function") {
       try {
         (window as any).cancelIdleCallback(this.scheduledHandle);
-      } catch {
-      }
+      } catch { /* 取消失败可忽略 */ }
     } else {
       clearTimeout(this.scheduledHandle);
     }
@@ -220,7 +221,7 @@ export default class IdleTaskExecutor {
             await res;
           }
         } catch (err) {
-          console.error("Task execution failed:", err);
+          logger.error("idle-task", "空闲任务执行失败", err);
         }
 
         // 如果我们已经超过本次周期目标时间，则停止以免阻塞
@@ -291,8 +292,8 @@ export default class IdleTaskExecutor {
     const len = heap.length;
     const item = heap[idx];
     while (true) {
-      let left = (idx << 1) + 1;
-      let right = left + 1;
+      const left = (idx << 1) + 1;
+      const right = left + 1;
       let smallest = idx;
       if (left < len && this.compare(heap[left], heap[smallest]) < 0) smallest = left;
       if (right < len && this.compare(heap[right], heap[smallest]) < 0) smallest = right;

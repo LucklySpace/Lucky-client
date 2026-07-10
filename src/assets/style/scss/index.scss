@@ -10,11 +10,9 @@
 }
 
 .no-button {
-  background: rgba(0, 0, 0, 0);
-  border-color: transparent;
-  background-color: transparent;
+  margin: 0 8px;
   border: 0;
-  margin: 0px 8px 0px 8px;
+  background: transparent;
   cursor: pointer;
 }
 
@@ -23,13 +21,165 @@
   /* 悬停时去除边框 */
 }
 
-.el-dialog__header {
-  /* 样式规则 */
-  height: 35px !important;
-  padding-bottom: 10px !important;
+body {
+  color: var(--ui-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
-.el-date-editor.el-input, .el-date-editor.el-input__wrapper {
+.el-dialog {
+  border-radius: var(--ui-radius-md) !important;
+  background: var(--ui-bg-surface) !important;
+  box-shadow: var(--ui-shadow-dialog) !important;
+  overflow: hidden;
+}
+
+.el-dialog__header {
+  min-height: auto !important;
+  height: auto !important;
+  margin-right: 0 !important;
+  // padding: var(--ui-dialog-header-padding) !important;
+  border-bottom: 1px solid var(--ui-border-light);
+}
+
+.el-dialog__title {
+  color: var(--ui-text-primary);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: 0;
+}
+
+.el-dialog__headerbtn {
+  top: 12px !important;
+  right: 16px !important;
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: var(--ui-radius-sm);
+}
+
+.el-dialog__headerbtn:hover {
+  background: var(--ui-bg-muted);
+}
+
+.el-dialog__headerbtn .el-dialog__close {
+  color: var(--ui-text-secondary);
+  font-size: 18px;
+}
+
+.el-dialog__body {
+  padding: var(--ui-dialog-body-padding) !important;
+  color: var(--ui-text-regular);
+}
+
+.el-dialog__footer {
+  // padding: var(--ui-dialog-footer-padding) !important;
+  border-top: 1px solid var(--ui-border-light);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  line-height: 1;
+}
+
+.el-dialog__footer .el-button {
+  min-width: 76px;
+  height: var(--ui-control-height);
+  margin: 0 !important;
+  padding: 0 16px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+
+.el-dialog__footer .dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  width: 100%;
+}
+
+.el-message-box {
+  border-radius: var(--ui-radius-md) !important;
+  box-shadow: var(--ui-shadow-dialog) !important;
+  overflow: hidden;
+}
+
+.el-message-box__header {
+  padding: var(--ui-dialog-header-padding) !important;
+  border-bottom: 1px solid var(--ui-border-light);
+}
+
+.el-message-box__title {
+  color: var(--ui-text-primary);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.el-message-box__content {
+  padding: 18px 24px !important;
+  color: var(--ui-text-regular);
+}
+
+.el-message-box__btns {
+  // padding: 12px 24px 18px !important;
+  border-top: 1px solid var(--ui-border-light);
+}
+
+.el-button {
+  height: var(--ui-control-height);
+  border-radius: var(--ui-radius-sm);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.el-button--primary {
+  --el-button-bg-color: var(--ui-color-primary);
+  --el-button-border-color: var(--ui-color-primary);
+  --el-button-hover-bg-color: var(--ui-color-primary-hover);
+  --el-button-hover-border-color: var(--ui-color-primary-hover);
+}
+
+.el-input__wrapper,
+.el-textarea__inner,
+.el-select__wrapper {
+  border-radius: var(--ui-radius-md) !important;
+  background: var(--ui-bg-surface);
+  box-shadow: 0 0 0 1px var(--ui-border-regular) inset !important;
+}
+
+.el-input__wrapper {
+  min-height: var(--ui-control-height);
+}
+
+.el-input__wrapper.is-focus,
+.el-textarea__inner:focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--ui-color-primary) inset !important;
+}
+
+.el-input__inner,
+.el-textarea__inner {
+  color: var(--ui-text-primary);
+  font-size: 14px;
+}
+
+.el-input__inner::placeholder,
+.el-textarea__inner::placeholder {
+  color: var(--ui-text-placeholder);
+}
+
+.el-popover.el-popper {
+  border: 1px solid var(--ui-border-light) !important;
+  border-radius: var(--ui-radius-md) !important;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12) !important;
+}
+
+.el-date-editor.el-input,
+.el-date-editor.el-input__wrapper {
   width: 100% !important;
 }
 
@@ -59,12 +209,14 @@
 }
 
 .el-drawer__body {
-  padding: 2px !important;
-  /* padding: var(--el-drawer-padding-primary); */
+  padding: 0 !important;
 }
 
 .el-drawer__header {
-  margin-bottom: 10px !important;
+  margin-bottom: 0 !important;
+  padding: 18px 24px 14px !important;
+  border-bottom: 1px solid var(--ui-border-light);
+  color: var(--ui-text-primary);
 }
 
 .el-divider--horizontal {
@@ -98,7 +250,6 @@
   // border-radius: 3px;
 }
 
-
 .copy-btn {
   background-color: transparent;
   color: #797979;
@@ -108,7 +259,9 @@
   font-size: 13px;
   cursor: pointer;
   border-radius: 5px;
-  transition: background-color 0.3s, transform 0.2s;
+  transition:
+    background-color 0.3s,
+    transform 0.2s;
 }
 
 .copy-btn:hover {

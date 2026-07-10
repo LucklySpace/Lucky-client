@@ -1,8 +1,9 @@
 import { onBeforeUnmount, ref, shallowRef } from "vue";
-import { TrayIcon, TrayIconEvent } from "@tauri-apps/api/tray";
-import { Image } from "@tauri-apps/api/image";
+import type { TrayIconEvent } from "@tauri-apps/api/tray";
+import { TrayIcon } from "@tauri-apps/api/tray";
+import type { Image } from "@tauri-apps/api/image";
 import { Menu } from "@tauri-apps/api/menu";
-import { useLogger } from "./useLogger";
+import { logger } from "./useLogger";
 
 /**
  * 托盘配置接口
@@ -25,9 +26,6 @@ type TrayConfig = {
  * @returns 托盘操作方法 & 状态
  */
 export function useTray() {
-  // 日志
-  const log = useLogger();
-
   const trayIcon = shallowRef<TrayIcon | null>(null); // 当前托盘对象
   const flashTimer = ref<ReturnType<typeof setInterval> | null>(null); // 闪烁定时器
   const hasIcon = ref(false); // 当前是否显示 icon
@@ -41,7 +39,7 @@ export function useTray() {
       config.value = { ...(config.value ?? {}), ...cfg };
     }
     if (!config.value) {
-      log.warn("tray init - missing config");
+      logger.warn("tray", "初始化缺少配置");
       return false;
     }
     try {
@@ -51,13 +49,13 @@ export function useTray() {
       if (trayIcon.value) {
         try {
           await TrayIcon.removeById(config.value.id);
-          log.info("remove old tray sucess");
+          logger.info("tray", "移除旧托盘成功");
         } catch (e) {
-          log.warn("remove old tray failed", e);
+          logger.warn("tray", "移除旧托盘失败", e);
         }
       }
 
-      let options: any = {
+      const options: any = {
         id: config.value.id,
         icon: config.value.icon,
         tooltip: config.value.tooltip,
@@ -78,11 +76,11 @@ export function useTray() {
         config.value.id = trayIcon.value.id;
       }
 
-      log.info("创建系统托盘成功");
+      logger.info("tray", "创建系统托盘成功");
       //}
       return true;
     } catch (error) {
-      log.error("创建托盘图标失败:", error);
+      logger.error("tray", "创建托盘图标失败", error);
       return false;
     }
   }

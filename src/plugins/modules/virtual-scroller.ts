@@ -1,4 +1,4 @@
-import { App } from "vue";
+import type { App } from "vue";
 // 导入vue-virtual-scroller组件及样式
 import { RecycleScroller } from "vue-virtual-scroller";
 import "vue-virtual-scroller/dist/vue-virtual-scroller.css";

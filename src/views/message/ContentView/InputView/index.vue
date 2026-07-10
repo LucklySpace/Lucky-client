@@ -1,5 +1,6 @@
 <template>
-  <div class="chat-container" :class="{ 'is-dragging': isDragging }" @dragenter.prevent="handleDragEnter"
+  <div
+class="chat-container" :class="{ 'is-dragging': isDragging }" @dragenter.prevent="handleDragEnter"
     @dragover.prevent="handleDragOver" @dragleave.prevent="handleDragLeave" @drop.prevent="handleDrop">
     <!-- 拖拽遮罩 -->
     <transition name="fade">
@@ -35,11 +36,13 @@
     <!-- 工具栏 -->
     <div class="chat-container-tool">
       <!-- 表情 -->
-      <div ref="stickerBtnRef" :title="$t('pages.chat.toolbar.sticker')"
+      <div
+ref="stickerBtnRef" :title="$t('pages.chat.toolbar.sticker')"
         :class="['icon-box', { disabled: isInputDisabled }]" @click="toggleSticker">
         <i class="iconfont icon-biaoqing-xue"></i>
-        <el-popover v-if="!isInputDisabled" ref="stickerPopoverRef" v-model:visible="stickerVisible"
-          :virtual-ref="stickerBtnRef" placement="top" trigger="click" virtual-triggering width="390">
+        <el-popover
+v-if="!isInputDisabled" ref="stickerPopoverRef" v-model:visible="stickerVisible"
+          :virtualRef="stickerBtnRef" placement="top" trigger="click" virtualTriggering width="390">
           <Sticker :historyStickerList="historyStickerList" @handleChooseSticker="handleChooseSticker" />
         </el-popover>
       </div>
@@ -47,8 +50,9 @@
       <!-- 截图（带下拉弹窗） -->
       <div :class="['icon-box', { disabled: isInputDisabled }]">
         <i :title="$t('pages.chat.toolbar.screenshot')" class="iconfont icon-jietu1" @click="handleScreenshot"></i>
-        <el-popover v-if="!isInputDisabled" :close-on-click-modal="true" :popper-style="{ minWidth: '90px' }"
-          :show-arrow="true" placement="top" trigger="click" width="90">
+        <el-popover
+v-if="!isInputDisabled" :closeOnClickModal="true" :popperStyle="{ minWidth: '90px' }"
+          :showArrow="true" placement="top" trigger="click" width="90">
           <el-row :gutter="5" align="middle" justify="center" style="margin-bottom: 8px" type="flex">
             <el-button link size="default" @click="handleScreenshot">{{
               $t("pages.chat.toolbar.screenshot")
@@ -73,7 +77,8 @@
       </div>
 
       <!-- 文件 -->
-      <div :title="$t('pages.chat.toolbar.file')" :class="['icon-box', { disabled: isInputDisabled }]"
+      <div
+:title="$t('pages.chat.toolbar.file')" :class="['icon-box', { disabled: isInputDisabled }]"
         @click="openFileDialog">
         <i class="iconfont icon-wenjian"></i>
         <input ref="fileInputRef" style="display: none" type="file" multiple @change="handleFileChange" />
@@ -86,7 +91,8 @@
     </div>
 
     <!-- 输入框：contenteditable -->
-    <div ref="editorRef" :data-placeholder="chatStore.getCurrentType === MessageType.GROUP_MESSAGE.code
+    <div
+ref="editorRef" :data-placeholder="chatStore.getCurrentType === MessageType.GROUP_MESSAGE.code
       ? $t('pages.chat.input.mentionHint', { at: '@' })
       : $t('pages.chat.input.placeholder')
       " class="chat-container-input" :contenteditable="!isInputDisabled" spellcheck="false" @click="handleInteraction"
@@ -94,14 +100,16 @@
 
     <!-- 发送按钮 -->
     <div class="chat-container-button">
-      <button :title="settingStore.getShortcut('sendMessage')" class="button" :disabled="isInputDisabled"
+      <button
+:title="settingStore.getShortcut('sendMessage')" class="button" :disabled="!canSend"
         @click="handleSend">
         {{ $t("common.actions.send") }}
       </button>
     </div>
 
     <!-- @ 弹窗组件 -->
-    <AtDialog v-if="atMention.state.visible" :position="atMention.state.position"
+    <AtDialog
+v-if="atMention.state.visible" :position="atMention.state.position"
       :queryString="atMention.state.queryString" :users="chatStore.getCurrentGroupMembersExcludeSelf"
       :visible="atMention.state.visible" @handleHide="atMention.hideDialog" @handlePickUser="handlePickUser" />
 
@@ -131,7 +139,7 @@ import { globalEventBus } from "@/hooks/useEventBus";
 import { useGlobalShortcut } from "@/hooks/useGlobalShortcut";
 import { useInputEditor } from "@/hooks/useInputEditor";
 import { useLogger } from "@/hooks/useLogger";
-import { IMessagePart, ReplyMessageInfo, Sticker as StickerModel } from "@/models";
+import type { IMessagePart, ReplyMessageInfo, Sticker as StickerModel } from "@/models";
 import { useCallStore } from "@/store/modules/call";
 import { useChatStore } from "@/store/modules/chat";
 import { useGroupStore } from "@/store/modules/group";
@@ -166,6 +174,7 @@ const editorRef = ref<HTMLElement | null>(null);
 const historyDialogVisible = ref(false);
 const historyStickerList = ref<string[]>([]);
 const isDragging = ref(false);
+const hasInputContent = ref(false);
 let dragCounter = 0; // 用于处理嵌套拖拽
 
 // ==================== 引用消息状态 ====================
@@ -195,6 +204,12 @@ const editor = useInputEditor({
   getChatId: () => chatStore.currentChat?.chatId,
 });
 
+const canSend = computed(() => !isInputDisabled.value && (hasInputContent.value || editor.hasFiles.value));
+
+const syncInputState = () => {
+  hasInputContent.value = editor.hasTextContent();
+};
+
 // ==================== @ 提及 Hook ====================
 
 const atMention = useAtMention({
@@ -216,6 +231,7 @@ const handleChooseSticker = async (obj: string | StickerModel) => {
     const char = String(obj);
     editor.insertText(char);
     editor.moveCursorToEnd();
+    syncInputState();
     pushEmojiHistory(char);
   }
 
@@ -270,13 +286,15 @@ const addFilesToQueue = async (files: FileList | File[]) => {
     result.errors.forEach(err => ElMessage.warning(err));
   }
   if (result.added > 0) {
-    log.prettyInfo("files added to queue", { added: result.added, skipped: result.skipped });
+    log.prettyInfo("input", "文件已加入队列", { added: result.added, skipped: result.skipped });
   }
+  syncInputState();
 };
 
 /** 移除文件 */
 const handleRemoveFile = (index: number) => {
   editor.removeFile(index);
+  syncInputState();
 };
 
 // ==================== 拖拽处理 ====================
@@ -357,6 +375,7 @@ const handlePaste = async (e: ClipboardEvent) => {
     if (text) {
       document.execCommand("insertText", false, text);
       editor.moveCursorToEnd();
+      syncInputState();
       return;
     }
   } catch (error) {
@@ -371,6 +390,7 @@ const handlePaste = async (e: ClipboardEvent) => {
     if (result.type === "string") {
       document.execCommand("insertText", false, result.data);
       editor.moveCursorToEnd();
+      syncInputState();
       return;
     }
 
@@ -391,7 +411,7 @@ const handlePaste = async (e: ClipboardEvent) => {
     }
   } catch (err) {
     // 忽略不支持的粘贴类型
-    log.warn("paste error", err);
+    log.warn("input", "粘贴处理失败", err);
   }
 };
 
@@ -407,7 +427,7 @@ const handleKeyDown = (event: KeyboardEvent) => {
   if ((event.key === "Enter" || event.keyCode === 13) && !(event.target as any)?.composing) {
     event.preventDefault();
     event.stopPropagation();
-    handleSend();
+    if (canSend.value) handleSend();
   }
 };
 
@@ -431,6 +451,8 @@ const handleSend = async () => {
     ElMessage.warning("当前已被禁言，不能发送消息");
     return;
   }
+  syncInputState();
+  if (!canSend.value) return;
   const parts = editor.extractParts();
   if (!parts?.length) return;
 
@@ -449,10 +471,11 @@ const handleSend = async () => {
   }
 
   await messageStore.handleSendMessage(parts);
-  log.prettyInfo("send message", parts);
+  log.prettyInfo("input", "发送消息", parts);
 
   // 清理编辑器和文件队列
   editor.clearContent();
+  syncInputState();
   stickerVisible.value = false;
   atMention.hideDialog();
   cancelReply(); // 清除引用消息
@@ -466,12 +489,14 @@ const handleSend = async () => {
 
 const handlePickUser = (user: any) => {
   atMention.insertAtTag(user);
+  syncInputState();
 };
 
 // ==================== 交互处理 ====================
 
 const handleInteraction = () => {
   if (isInputDisabled.value) return;
+  syncInputState();
   const chatId = chatStore.currentChat?.chatId;
   if (chatId) editor.saveDraftDebounced(chatId);
 };
@@ -503,6 +528,7 @@ watch(
     if (!chatId) return;
     cancelReply(); // 切换会话时清除引用消息
     await editor.restoreDraft(chatId);
+    syncInputState();
     if (chatStore.getCurrentType === MessageType.GROUP_MESSAGE.code) {
       const gid = chatStore.currentChat?.toId;
       if (gid) await groupStore.loadGroupInfo(String(gid));
@@ -523,7 +549,8 @@ onMounted(() => {
   try {
     addShortcut({
       name: "sendMessage",
-      combination: "Alt + S",
+      // 优先使用用户在设置里保存的组合，避免每次挂载被硬编码默认值覆盖
+      combination: settingStore.getShortcut("sendMessage") || "Alt + S",
       handler: handleSend,
     });
   } catch {
@@ -538,6 +565,14 @@ onMounted(() => {
   // 监听取消引用事件
   globalEventBus.on(Events.MESSAGE_REPLY_CANCEL, () => {
     cancelReply();
+  });
+
+  // 监听撤回后「重新编辑」：把原文回填输入框并聚焦
+  globalEventBus.on(Events.MESSAGE_REEDIT, (text: string) => {
+    if (typeof text !== "string" || text.length === 0) return;
+    editor.clearContent();
+    editor.insertText(text);
+    editor.moveCursorToEnd();
   });
 });
 
@@ -703,11 +738,22 @@ defineExpose({
   margin: 0 30px 10px auto;
   border-radius: 6px;
   border: none;
+  color: #fff;
+  background: var(--content-active-color, var(--el-color-primary, #409eff));
   float: right;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
 
   &:hover {
-    box-shadow: 1px 1px 2px #cec5c5;
-    border: 1px solid rgba(255, 255, 255, 0.8);
+    background: var(--el-color-primary-light-3, #79bbff);
+    box-shadow: 0 2px 8px rgba(64, 158, 255, 0.18);
+  }
+
+  &:disabled {
+    color: #fff;
+    background: #acd8ff;
+    box-shadow: none;
+    cursor: not-allowed;
+    opacity: 1;
   }
 }
 

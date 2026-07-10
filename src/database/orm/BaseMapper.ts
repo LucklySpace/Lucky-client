@@ -1,9 +1,10 @@
-import { useLogger } from "@/hooks/useLogger";
-import { ColumnMeta, Metadata } from "./annotation/Decorators";
+import { logger } from "@/hooks/useLogger";
+import type { ColumnMeta} from "./annotation/Decorators";
+import { Metadata } from "./annotation/Decorators";
 import { DatabaseManager } from "./core/DatabaseManager";
 import { SchemaGenerator } from "./core/SchemaGenerator";
 import XMLSQLParser from "./parser/XMLSQLParser";
-import { QueryBuilder, SqlFragment } from "./query/QueryBuilder";
+import type { QueryBuilder, SqlFragment } from "./query/QueryBuilder";
 
 /**
  * 分页查询结果接口
@@ -14,11 +15,6 @@ export interface PageResult<T> {
   page?: number;
   size?: number;
 }
-
-/**
- * 日志实例
- */
-const log = useLogger();
 
 /**
  * 通用 CRUD Mapper，T 必须是带了 @Entity/@Column/@PrimaryKey 的类
@@ -82,7 +78,7 @@ export class BaseMapper<T extends Record<string, any>> {
     // 确保使用 mapper 定义的列（按 column meta 顺序）
     const colsMeta = Array.isArray(this.cols) ? this.cols : [];
     if (colsMeta.length === 0) {
-      log?.prettyWarn?.("database", "batchInsert: no target columns found, skip");
+      logger.warn("database", "批量插入：未找到目标列，跳过");
       return 0;
     }
 
@@ -122,16 +118,12 @@ export class BaseMapper<T extends Record<string, any>> {
         totalInserted += batch.length;
       }
     } catch (err) {
-      log?.prettyError?.("database", "batchInsert error", err);
+      logger.error("database", "批量插入失败", err);
       // 抛出或返回已插入数量，视你的调用约定；这里选择抛出以便上层感知失败
       throw err;
     }
 
-    log?.colorLog?.(
-      "database",
-      `batchInsert (executor) inserted ${totalInserted} rows into ${this.tableName}`,
-      "success"
-    );
+    logger.info("database", `批量插入完成，共 ${totalInserted} 行 → ${this.tableName}`);
     return totalInserted;
   }
 
@@ -140,7 +132,6 @@ export class BaseMapper<T extends Record<string, any>> {
    */
   async deleteById(id: unknown, columnName: string = this.pkCol.columnName): Promise<any> {
     const res = await this.database.execute(`DELETE FROM ${this.tableName} WHERE ${columnName} = ?`, [id]);
-    // @ts-ignore changes
     return res;
   }
 
@@ -191,7 +182,7 @@ export class BaseMapper<T extends Record<string, any>> {
       [id]
     );
 
-    return row?.length == 1 ? row[0] : null;
+    return row?.length === 1 ? row[0] : null;
   }
 
   /**
@@ -199,9 +190,9 @@ export class BaseMapper<T extends Record<string, any>> {
    * @param insertData 插入或更新数据
    */
   async insertOrUpdate(insertData: T | Partial<T>): Promise<void> {
-    let id = (insertData as any)[this.pkCol.columnName];
+    const id = (insertData as any)[this.pkCol.columnName];
     if (id) {
-      let entity = await this.selectById(id);
+      const entity = await this.selectById(id);
       if (entity) {
         await this.updateById(id, insertData);
       } else {
@@ -264,29 +255,22 @@ export class BaseMapper<T extends Record<string, any>> {
         );
       }
 
-      //await this.database.beginTransaction();
-      try {
-        for (const item of batch) {
-          const pkValue = getPkValue(item);
-          const pkKey = pkValue !== undefined && pkValue !== null ? String(pkValue) : null;
-          const exists = pkKey ? existingSet.has(pkKey) : false;
+      for (const item of batch) {
+        const pkValue = getPkValue(item);
+        const pkKey = pkValue !== undefined && pkValue !== null ? String(pkValue) : null;
+        const exists = pkKey ? existingSet.has(pkKey) : false;
 
-          if (exists && pkValue !== undefined && pkValue !== null) {
-            await this.updateById(pkValue as any, item);
-            updated++;
-          } else {
-            const sql = `INSERT INTO ${this.tableName} (${columnNames.join(", ")}) VALUES (${props
-              .map(() => "?")
-              .join(", ")})`;
-            const params = getInsertParams(item);
-            await this.database.execute(sql, params);
-            inserted++;
-          }
+        if (exists && pkValue !== undefined && pkValue !== null) {
+          await this.updateById(pkValue as any, item);
+          updated++;
+        } else {
+          const sql = `INSERT INTO ${this.tableName} (${columnNames.join(", ")}) VALUES (${props
+            .map(() => "?")
+            .join(", ")})`;
+          const params = getInsertParams(item);
+          await this.database.execute(sql, params);
+          inserted++;
         }
-        //await this.database.commit();
-      } catch (err) {
-        //await this.database.rollback();
-        throw err;
       }
     }
 
@@ -299,7 +283,7 @@ export class BaseMapper<T extends Record<string, any>> {
   async selectList(qb?: QueryBuilder<T>): Promise<T[] | null> {
     if (qb) {
       const frag: SqlFragment = qb.build(this.tableName);
-      log.prettyPrimary("execute sql:", frag);
+      logger.debug("database", "执行 SQL", frag);
       return this.database.query<T>(frag.sql, frag.params);
     }
     return this.database.query<T>(`SELECT * FROM ${this.tableName}`);
@@ -318,7 +302,7 @@ export class BaseMapper<T extends Record<string, any>> {
     if (field && order) {
       sql += `order by ${field} ${order}`;
     }
-    log.prettyPrimary("execute sql:", sql);
+    logger.debug("database", "执行 SQL", sql);
     return this.database.query(sql);
   }
 
@@ -352,11 +336,13 @@ export class BaseMapper<T extends Record<string, any>> {
   }
 
   /**
-   * 清空表
+   * 清空表（保留表结构，仅删除全部数据）
+   *
+   * 注意：SQLite 不支持 `TRUNCATE TABLE`，这里使用 `DELETE FROM`。
    * @returns
    */
   async truncateTable(): Promise<any> {
-    const sql = `TRUNCATE TABLE ${this.tableName}`;
+    const sql = `DELETE FROM ${this.tableName}`;
     return this.database.execute(sql);
   }
 
@@ -383,11 +369,10 @@ export class BaseMapper<T extends Record<string, any>> {
    * @param {string} xmlText xml内容
    */
   async loadSqlByText(xmlText: string) {
-    let _this = this;
     // 在浏览器中解析XML字符串
     const xmlSQLParser = new XMLSQLParser(xmlText);
-    _this.sqlMap = xmlSQLParser.getSQLMap();
-    // Log.prettySuccess("Load xml Sql:", _this.sqlMap);
+    this.sqlMap = xmlSQLParser.getSQLMap();
+    // Log.prettySuccess("Load xml Sql:", this.sqlMap);
   }
 
   /***
@@ -453,15 +438,15 @@ export class BaseMapper<T extends Record<string, any>> {
   }
 
   protected formatValue(value: any): string {
-    if (typeof value == "string") {
+    if (typeof value === "string") {
       return `'${value}'`;
-    } else if (typeof value == "number") {
+    } else if (typeof value === "number") {
       return value.toString();
-    } else if (typeof value == "boolean") {
+    } else if (typeof value === "boolean") {
       return value ? "true" : "false";
     } else if (value instanceof Date) {
       return `'${value.toISOString()}'`; // Format the date as an ISO string
-    } else if (value == null || value == undefined) {
+    } else if (value == null) {
       return "NULL";
     } else {
       return `'${value.toString()}'`;

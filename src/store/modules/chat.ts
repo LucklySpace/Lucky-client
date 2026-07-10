@@ -1,13 +1,17 @@
 import api from "@/api/index";
 import { Events, MessageContentType, MessageType, StoresEnum } from "@/constants";
 import { useMappers } from "@/database";
-import Chats from "@/database/entity/Chats";
+import type Chats from "@/database/entity/Chats";
+import { toEpochMillisOrUndefined } from "@/database/sync/toEntity";
 import { AudioEnum, useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { useChatInput } from "@/hooks/useChatInput";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useIdleTaskExecutor } from "@/hooks/useIdleTaskExecutor";
 import { draftManager } from "@/hooks/useInputEditor";
-import { IMessage, IMGroupMessage, IMSingleMessage } from "@/models";
+import { logger } from "@/hooks/useLogger";
+import type { IMessage, IMGroupMessage, IMSingleMessage } from "@/models";
+import type { ChatSessionResponse } from "@/types/chat";
+import { buildChatSessionPayload, hydrateSessionIdCache, ingestChatSession } from "@/utils/chatCommand";
 import { safeExecute } from "@/utils/ExceptionHandler";
 import { storage } from "@/utils/Storage";
 import { textReplaceMention } from "@/utils/Strings";
@@ -39,12 +43,10 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   const { chatsMapper } = useMappers();
   const userStore = useUserStore();
   const settingStore = useSettingStore();
-  const log = useLogger();
   const {
     buildMessagePreview,
     buildDraftMessagePreview,
-    findChatIndex,
-    removeMentionHighlightsFromHtml
+    findChatIndex
   } = useChatInput();
   const { addTask } = useIdleTaskExecutor({ maxWorkTimePerIdle: 12 });
   const { play } = useAudioPlayer();
@@ -73,9 +75,22 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
 
   // ==================== 核心工具 ====================
   const ownerId = computed(() => userStore.userId || storage.get("userId"));
-  const isSingle = (chat: any) => chat?.chatType === MessageType.SINGLE_MESSAGE.code;
+  const isSingle = (chat?: Chats | null) => chat?.chatType === MessageType.SINGLE_MESSAGE.code;
   const findChatByToId = (toId: any) => state.chatList.find(item => item.toId === toId);
   const findIdx = (id: any) => findChatIndex(state.chatList, id);
+  const sameId = (left: unknown, right: unknown) => left != null && right != null && String(left) === String(right);
+
+  const isCurrentChat = (chat?: Chats | null) => {
+    const current = state.currentChat;
+    if (!chat || !current) return false;
+    if (sameId(chat.chatId, current.chatId)) return true;
+    return sameId(chat.toId, current.toId) && Number(chat.chatType) === Number(current.chatType);
+  };
+
+  const isMessageFromSelf = (message?: IMessage | null) => {
+    if (!message?.fromId) return false;
+    return sameId(message.fromId, ownerId.value);
+  };
 
   // ==================== 计算属性 ====================
   const getters = {
@@ -121,10 +136,41 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     if (state.currentChat) {
       globalEventBus.emit(Events.CHAT_CHANGED, {
         chatId: state.currentChat.chatId,
+        toId: state.currentChat.toId,
+        chatType: state.currentChat.chatType,
         name: state.currentChat.name,
         notification: (state.currentChat as any)?.notification
       });
     }
+  };
+
+  const updateChatMeta = async (
+    target: { chatId?: string | number; toId?: string | number; chatType?: number },
+    patch: Partial<Pick<Chats, "name" | "avatar" | "notification">>
+  ): Promise<boolean> => {
+    const idx = state.chatList.findIndex(chat => {
+      if (target.chatId != null && sameId(chat.chatId, target.chatId)) return true;
+      return target.toId != null
+        && sameId(chat.toId, target.toId)
+        && (target.chatType == null || Number(chat.chatType) === Number(target.chatType));
+    });
+    const chat = idx >= 0 ? state.chatList[idx] : null;
+    const chatId = chat?.chatId ?? target.chatId;
+    if (!chatId) return false;
+
+    if (chat) Object.assign(chat, patch);
+    if (state.currentChat && (sameId(state.currentChat.chatId, chatId)
+      || (target.toId != null && sameId(state.currentChat.toId, target.toId)
+        && (target.chatType == null || Number(state.currentChat.chatType) === Number(target.chatType))))) {
+      Object.assign(state.currentChat, patch);
+    }
+
+    await chatsMapper.updateById(chatId, patch as Chats);
+    if (patch.name) {
+      await chatsMapper.insertOrUpdateFTS({ chatId, name: patch.name } as any);
+    }
+    emitChange();
+    return true;
   };
 
 
@@ -148,7 +194,10 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     if (state.chatList.length) return;
     state.loading = true;
     const data = await exec(() => chatsMapper.selectList(), { op: "initChat" });
-    if (Array.isArray(data) && data.length) state.chatList = data;
+    if (Array.isArray(data) && data.length) {
+      state.chatList = data;
+      hydrateSessionIdCache(data);
+    }
     state.loading = false;
   };
 
@@ -171,8 +220,9 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
       }
     } else {
       chat = state.chatList[idx];
+      // 预览统一以纯文本(originalText)存储，直接采用 DB 值，无需再反解高亮
       const dbChat = await exec(() => chatsMapper.selectById(chat!.chatId));
-      if (dbChat) chat.message = removeMentionHighlightsFromHtml(dbChat.message, { returnPlainText: true });
+      if (dbChat) chat.message = dbChat.message ?? "";
       sortList();
     }
 
@@ -197,12 +247,17 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
       state.currentChat = state.chatList[existIdx];
     } else {
       state.loading = true;
-      const res = await exec(() => api.CreateChat({ fromId: ownerId.value, toId: targetId, chatType }), { op: "createChat" }) as Chats;
+      const res = await exec(
+        () => api.CreateChat({ ownerId: ownerId.value, toId: targetId, chatType }),
+        { op: "createChat" }
+      ) as ChatSessionResponse | null;
       if (res) {
-        updateWithMsg(res);
-        upsert(res);
+        ingestChatSession(res);
+        const chatRow = res as unknown as Chats;
+        updateWithMsg(chatRow);
+        upsert(chatRow);
         sortList();
-        state.currentChat = res;
+        state.currentChat = chatRow;
       }
       state.loading = false;
     }
@@ -212,15 +267,43 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   const updateRead = async (chat: Chats, unread = 0) => {
     const idx = findIdx(chat?.chatId);
     if (idx === -1) return;
+    // 本地已读即读到当前最新序列：记录 readSeq（单调不回退）供多端一致；未读直接清零（真实计数模型）
+    const readSeq = Math.max(Number(state.chatList[idx].readSeq) || 0, Number(chat.sequence) || 0);
     state.chatList[idx].unread = unread;
+    state.chatList[idx].readSeq = readSeq;
     addTask(() => {
-      chatsMapper.updateById(chat.chatId, { unread } as Chats);
+      chatsMapper.updateById(chat.chatId, { unread, readSeq } as Chats);
       api.ReadChat({
-        fromId: chat.toId,
-        toId: chat.ownerId,
+        ownerId: ownerId.value,
+        toId: chat.toId,
         chatType: chat.chatType,
+        sequence: chat.sequence,
       });
     });
+  };
+
+  /**
+   * 多端已读同步：收到服务端 READ_CURSOR_UPDATED 广播（本人任一设备已读）后，
+   * 更新对应会话的已读游标与未读并落库，使各端红点一致清除。
+   * 已读游标单调不回退；未读以<b>服务端为权威</b>（后端收到消息时真实计数 +1、已读时清零），
+   * 不再用 max(0, sequence - readSeq) 减法——序号本地化(block-size>1)会产生序号空洞、减法会虚高未读。
+   */
+  const applyReadCursor = (
+    payload: { toId?: string | number; chatType?: number; readSeq?: number; unread?: number } | null
+  ) => {
+    if (!payload || payload.toId == null) return;
+    const chatType = payload.chatType != null ? Number(payload.chatType) : null;
+    const idx = state.chatList.findIndex(
+      c => String(c.toId) === String(payload.toId) && (chatType == null || c.chatType === chatType)
+    );
+    if (idx === -1) return;
+    const chat = state.chatList[idx];
+    const nextReadSeq = Math.max(Number(chat.readSeq) || 0, Number(payload.readSeq) || 0);
+    // 采用服务端广播的权威未读；缺省（旧服务端未带 unread）时，一次已读广播即视为清零
+    const unread = Math.max(0, Number(payload.unread) || 0);
+    chat.readSeq = nextReadSeq;
+    chat.unread = unread;
+    addTask(() => chatsMapper.updateById(chat.chatId, { unread, readSeq: nextReadSeq } as Chats));
   };
 
   /** 从消息中解析会话 toId（私聊取对方 ID，群聊取群 ID） */
@@ -236,16 +319,24 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   const createOrUpdate = async (message: IMessage | undefined, existingChat: Chats | null) => {
     let chat = existingChat;
     if (chat) {
-      if (message?.fromId !== ownerId.value) triggerNotify(chat, message);
+      triggerNotify(chat, message);
       const idx = findIdx(chat.chatId);
       updateWithMsg(idx !== -1 ? state.chatList[idx] : chat, message, idx === -1);
       if (idx === -1) upsert(chat);
     } else if (message) {
       const toId = getToIdFromMessage(message);
       if (toId != null) {
-        chat = await exec(() => api.GetChat({ ownerId: ownerId.value, toId }), { op: "fetchChat" }) as Chats;
-        if (chat) {
-          if (message.fromId !== ownerId.value) triggerNotify(chat, message);
+        const chatType = (message as IMGroupMessage).groupId != null
+          ? MessageType.GROUP_MESSAGE.code
+          : MessageType.SINGLE_MESSAGE.code;
+        const created = await exec(
+          () => api.CreateChat({ ownerId: ownerId.value, toId, chatType }),
+          { op: "createChat" }
+        ) as ChatSessionResponse | null;
+        if (created) {
+          ingestChatSession(created);
+          chat = created as unknown as Chats;
+          triggerNotify(chat, message);
           updateWithMsg(chat, message, true);
           upsert(chat);
         }
@@ -265,23 +356,22 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
       return;
     }
 
-    // 构建预览
+    // 预览统一存 originalText（纯文本、保留 @token）；高亮 HTML 由展示层(ItemView)派生。
     const preview = buildPreview(message);
+    const text = preview?.originalText ?? preview?.plainText ?? "";
     const isCurrent = String(chat.toId) === String(state.currentChat?.toId);
-    // 判断是否为自己发送的消息
     const isSelf = String(message.fromId) === String(ownerId.value);
 
     // 只有非当前会话、非新建会话、且不是自己发的消息，才增加未读
     if (!isCurrent && !isNew && !isSelf) {
       chat.unread = (chat.unread || 0) + 1;
-      chat.message = preview?.html || "";
-    } else {
-      chat.message = preview?.plainText || "";
     }
 
-    chat.messageTime = message.messageTime || now;
+    chat.message = text;
+    // 校验时间戳，避免误把雪花 ID/非法值写进 messageTime（会导致会话列表时间显示「未知」）
+    chat.messageTime = toEpochMillisOrUndefined(message.messageTime) ?? now;
     chat.sequence = message.sequence || now;
-    persist({ ...chat, message: preview?.originalText || preview?.plainText || "" });
+    persist({ ...chat, message: text });
   };
 
   const deleteChat = async (chat: Chats) => {
@@ -305,18 +395,44 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   const togglePin = async (chat: Chats) => {
     const idx = findIdx(chat?.chatId);
     if (idx === -1) return;
-    const isTop = state.chatList[idx].isTop === 1 ? 0 : 1;
+    const prev = state.chatList[idx].isTop;
+    const isTop = prev === 1 ? 0 : 1;
     state.chatList[idx].isTop = isTop;
-    await chatsMapper.updateById(chat.chatId, { isTop } as Chats);
+    const ok = await exec(
+      () => api.UpdateChat(buildChatSessionPayload(chat, ownerId.value, { isTop })),
+      { op: "updateChatTop" }
+    );
+    if (ok === null || ok === undefined) {
+      state.chatList[idx].isTop = prev;
+      return;
+    }
+    if (typeof ok === "object" && ok !== null && "isTop" in ok) {
+      state.chatList[idx].isTop = Number((ok as ChatSessionResponse).isTop ?? isTop);
+      ingestChatSession(ok as ChatSessionResponse);
+    }
+    await chatsMapper.updateById(chat.chatId, { isTop: state.chatList[idx].isTop } as Chats);
     sortList();
   };
 
   const toggleMute = async (chat: Chats) => {
     const idx = findIdx(chat?.chatId);
     if (idx === -1) return;
-    const isMute = state.chatList[idx].isMute === 1 ? 0 : 1;
+    const prev = state.chatList[idx].isMute;
+    const isMute = prev === 1 ? 0 : 1;
     state.chatList[idx].isMute = isMute;
-    await chatsMapper.updateById(chat.chatId, { isMute } as Chats);
+    const ok = await exec(
+      () => api.UpdateChat(buildChatSessionPayload(chat, ownerId.value, { isMute })),
+      { op: "updateChatMute" }
+    );
+    if (ok === null || ok === undefined) {
+      state.chatList[idx].isMute = prev;
+      return;
+    }
+    if (typeof ok === "object" && ok !== null && "isMute" in ok) {
+      state.chatList[idx].isMute = Number((ok as ChatSessionResponse).isMute ?? isMute);
+      ingestChatSession(ok as ChatSessionResponse);
+    }
+    await chatsMapper.updateById(chat.chatId, { isMute: state.chatList[idx].isMute } as Chats);
     sortList();
   };
 
@@ -350,7 +466,9 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   const showScreenshot = () => CreateScreenWindow(screen.availWidth, screen.availHeight);
   const showRecord = () => CreateRecordWindow(screen.availWidth, screen.availHeight);
   const triggerNotify = (chat: Chats, message?: IMessage) => {
-    if (settingStore.notification.message && chat.isMute === 0 && message) play(AudioEnum.MESSAGE_ALERT);
+    if (!message || !settingStore.notification.message || chat.isMute !== 0) return;
+    if (isMessageFromSelf(message) || isCurrentChat(chat)) return;
+    play(AudioEnum.MESSAGE_ALERT);
   };
 
   // ==================== 导出 ====================
@@ -382,13 +500,15 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
 
     // 状态管理
     setLoading: (v: boolean) => { state.loading = v; },
-    setError: (e: string | null) => { state.error = e; if (e) log.error?.("[ChatStore]", e); },
+    setError: (e: string | null) => { state.error = e; if (e) logger.error("chat", e); },
 
     // 会话操作
     handleInitChat: initChat,
     handleChangeCurrentChat: changeChat,
     handleChangeCurrentChatByTarget: changeChatByTarget,
+    handleUpdateChatMeta: updateChatMeta,
     handleUpdateReadStatus: updateRead,
+    handleApplyReadCursor: applyReadCursor,
     handleCreateOrUpdateChat: createOrUpdate,
     handleUpdateChatWithMessage: updateWithMsg,
     handleDeleteChat: deleteChat,
@@ -402,7 +522,11 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     upsertChat: upsert,
     persistPreviewToDb: persist,
     buildPreviewFromMessage: buildPreview,
-    fetchChatFromServer: (oId: string | number, toId: string | number) => exec(() => api.GetChat({ ownerId: oId, toId }), { op: "fetchChat" }) as Promise<Chats | null>,
+    fetchChatFromServer: (ownerId: string | number, sessionId: string | number) =>
+      exec(
+        () => api.GetChat({ ownerId, sessionId }),
+        { op: "fetchChat" }
+      ) as Promise<Chats | null>,
     triggerNotification: triggerNotify,
 
     // 草稿

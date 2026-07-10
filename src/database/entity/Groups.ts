@@ -2,12 +2,15 @@ import { Column, Entity, FTS5, PrimaryKey } from "../orm/annotation/Decorators";
 import BaseEntity from "../orm/BaseEntity";
 
 /**
- * 群组实体
+ * 群摘要本地缓存（对齐 im-business GroupSummaryVo）
  *
- * @table groups - 群组主表
- * @fts5 groups_virtual - 全文检索虚拟表（索引 groupName 字段）
+ * @table groups
  */
-@FTS5({ virtual_name: "groups_virtual", fields: ["groupId", "groupName", "ownerId"], match_field: "groupName" })
+@FTS5({
+  virtual_name: "groups_virtual",
+  fields: ["groupId", "groupName", "introduction"],
+  match_field: "groupName",
+})
 @Entity("groups")
 export default class Groups extends BaseEntity {
   @PrimaryKey(false)
@@ -17,8 +20,8 @@ export default class Groups extends BaseEntity {
   @Column("groupName", "TEXT")
   groupName!: string;
 
-  @Column("ownerId", "TEXT")
-  ownerId!: string;
+  @Column("ownerId", "TEXT", true)
+  ownerId?: string;
 
   @Column("avatar", "TEXT", true)
   avatar?: string;
@@ -29,6 +32,19 @@ export default class Groups extends BaseEntity {
   @Column("notification", "TEXT", true)
   notification?: string;
 
-  @Column("sequence", "INTEGER")
-  sequence?: number;
+  @Column("groupType", "INTEGER", true)
+  groupType?: number;
+
+  @Column("status", "INTEGER", true)
+  status?: number;
+
+  /** GroupSummaryVo.mute：1 正常，0 全员禁言 */
+  @Column("muteAll", "INTEGER", true)
+  muteAll?: number;
+
+  @Column("applyJoinType", "INTEGER", true)
+  applyJoinType?: number;
+
+  @Column("memberCount", "INTEGER", true)
+  memberCount?: number;
 }

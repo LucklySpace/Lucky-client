@@ -1,11 +1,13 @@
 <template>
-  <div :id="`message-invite-${message.messageId}`"
+  <div
+:id="`message-invite-${message.messageId}`"
     v-memo="[message.messageId, message.isOwner, parsedBody?.approveStatus]"
     :class="['invite-bubble', { 'invite-bubble--owner': message.isOwner }]">
     <div class="invite-bubble__card" role="article">
       <!-- 群信息主体 -->
       <div class="invite-bubble__main">
-        <Avatar v-if="parsedBody?.groupAvatar" :avatar="parsedBody.groupAvatar" :border-radius="8"
+        <Avatar
+v-if="parsedBody?.groupAvatar" :avatar="parsedBody.groupAvatar" :borderRadius="8"
           :name="parsedBody.groupName" :width="48" class="invite-bubble__avatar" />
         <div class="invite-bubble__info">
           <h3 class="invite-bubble__name" v-text="parsedBody?.groupName || $t('business.group.title')" />
@@ -17,7 +19,8 @@
         <!-- 待处理：仅被邀请人可见按钮 -->
         <template v-if="isPending">
           <div v-if="isInvitee" class="invite-bubble__actions">
-            <el-button class="invite-bubble__btn invite-bubble__btn--primary" size="small" type="primary"
+            <el-button
+class="invite-bubble__btn invite-bubble__btn--primary" size="small" type="primary"
               @click.stop="handleApprove(true)">
               {{ $t("business.invite.status.accept") }}
             </el-button>
@@ -49,6 +52,7 @@
 import Avatar from "@/components/Avatar/index.vue";
 import { Events, FriendRequestStatus } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
+import { useLogger } from "@/hooks/useLogger";
 import { useChatStore } from "@/store/modules/chat";
 import { CircleCheck, CircleClose } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
@@ -82,6 +86,7 @@ const props = defineProps<{
 // ===================== 状态管理 =====================
 
 const { t } = useI18n();
+const logger = useLogger();
 const chatStore = useChatStore();
 const { PENDING, ACCEPTED, REJECTED } = FriendRequestStatus;
 
@@ -166,7 +171,7 @@ async function handleApprove(accept: boolean) {
       patch: { messageBody: JSON.stringify(bodyUpdate) }
     });
   } catch (err) {
-    console.error("Group invite approval failed:", err);
+    logger.error("bubble", "群邀请审批失败", err);
     ElMessage.error(accept ? t("business.invite.errors.acceptFailed") : t("business.invite.errors.declineFailed"));
   }
 }

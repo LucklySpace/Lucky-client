@@ -38,7 +38,7 @@ export function useAudioPlayer() {
     const audio = getAudio(tip);
     audio.currentTime = 0;
     audio.play().catch(e => {
-      logger.error("[useAudioPlayerStandalone] play error", e);
+      logger.error("audio", "播放失败", e);
     });
   }
 
@@ -52,7 +52,7 @@ export function useAudioPlayer() {
     audio.loop = true;
     audio.currentTime = 0;
     audio.play().catch(e => {
-      logger.error("[useAudioPlayerStandalone] playLoop error", e);
+      logger.error("audio", "循环播放失败", e);
     });
 
     if (duration != null) {

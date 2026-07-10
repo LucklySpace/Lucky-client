@@ -1,0 +1,206 @@
+import type { ReplyMessageInfo } from "@/models";
+import { MessageContentType, MessageType } from "@/constants";
+
+/**
+ * 合并转发中单条消息的快照记录（发送时冻结原消息的展示所需字段）。
+ */
+export interface ForwardRecord {
+  /** 原发送者 id */
+  fromId?: string;
+  /** 原发送者展示名 */
+  name?: string;
+  /** 原消息内容类型 */
+  messageContentType: number;
+  /** 原消息体（已剔除回复/@/撤回等上下文元数据的可转发内容） */
+  messageBody: CanonicalMessageBody;
+  /** 原消息时间 */
+  messageTime?: number;
+}
+
+/**
+ * 规范消息体（canonical message body）。
+ *
+ * 客户端内存中消息体统一为对象形态；不同内容类型用到的字段各异，这里用一个显式接口
+ * 覆盖全部业务字段，避免各处 `any`。DB 存储时经 {@link serializeMessageBody} 序列化为 JSON 字符串。
+ */
+export interface CanonicalMessageBody {
+  /** 文本内容 */
+  text?: string;
+  /** 文件/图片/音视频的访问地址 */
+  path?: string;
+  /** 图片缩略图地址 */
+  thumbnailPath?: string;
+  /** 文件名 */
+  name?: string;
+  /** 字节大小 */
+  size?: number;
+  /** 音视频时长（秒） */
+  duration?: number;
+  /** 文件后缀 */
+  suffix?: string;
+  /** 表情包 id */
+  id?: string;
+  /** 引用（回复）消息 */
+  replyMessage?: ReplyMessageInfo;
+  /** 被 @ 的用户 id 列表 */
+  mentionedUserIds?: string[];
+  /** 是否 @ 所有人 */
+  mentionAll?: boolean;
+  /** 复合消息的分段 */
+  parts?: unknown[];
+  /** 撤回：操作者 id */
+  operatorId?: string;
+  /** 撤回：撤回时间（毫秒） */
+  recallTime?: number;
+  /** 撤回：原因 */
+  reason?: string;
+  /** 撤回：展示用操作者名 */
+  name_recall?: string;
+  /** 撤回：本人撤回时保留的原文,供「重新编辑」回填输入框(仅发送方本地保留) */
+  reeditText?: string;
+  /** 合并转发:聊天记录卡片标题(如「群聊的聊天记录」) */
+  title?: string;
+  /** 合并转发:被合并的消息记录快照列表 */
+  records?: ForwardRecord[];
+  /** 其它内容类型的透传字段 */
+  [extra: string]: unknown;
+}
+
+/**
+ * 规范消息模型（canonical chat message）。
+ *
+ * `state.messageList` 的元素类型，贯穿「接收/读库 → 展示 → 落库」。`messageBody` 始终为对象。
+ * 由 {@link normalizeMessage} 从「实时 IMessage」或「本地 DB 行」统一产出。
+ */
+export interface ChatMessage {
+  messageId: string;
+  fromId: string;
+  toId?: string;
+  groupId?: string;
+  ownerId: string;
+  messageContentType: number;
+  messageBody: CanonicalMessageBody;
+  messageTime: number;
+  sequence: number;
+  readStatus: number;
+  messageType: number;
+  messageTempId?: string;
+  extra?: Record<string, unknown>;
+  // ---- 派生的展示字段 ----
+  /** 是否本人发送 */
+  isOwner: boolean;
+  /** 发送者展示名 */
+  name: string;
+  /** 发送者头像 */
+  avatar: string;
+  /** 是否 @ 所有人 */
+  mentionAll: boolean;
+  /** 被 @ 的用户 id 列表 */
+  mentionedUserIds: string[];
+}
+
+/** 规范化所需的上下文（纯数据，便于单测） */
+export interface NormalizeContext {
+  ownerId: string | number;
+  /** 本人资料（用于本人消息的名字/头像） */
+  self: { name?: string; avatar?: string };
+  /** 群成员查询（用于他人消息的名字/头像），私聊可不传 */
+  getMember?: (fromId: string) => { name?: string; avatar?: string } | undefined;
+}
+
+/** 会话侧最小上下文：用于补全对端名字/头像 */
+export interface NormalizeChat {
+  name?: string;
+  avatar?: string;
+  toId?: string | number;
+  chatType?: number;
+}
+
+/**
+ * 消息体解析：DB 行是 JSON 字符串，实时消息已是对象；统一解析为规范对象。
+ * - 数组 → `{ parts }`
+ * - 非法 JSON 字符串 → `{ text: 原串 }`
+ */
+export function parseMessageBody(raw: unknown): CanonicalMessageBody {
+  if (raw == null) return {};
+  if (typeof raw === "object") {
+    return Array.isArray(raw) ? { parts: raw } : (raw as CanonicalMessageBody);
+  }
+  if (typeof raw !== "string") return { text: String(raw) };
+  try {
+    const parsed = JSON.parse(raw.trim());
+    if (parsed && typeof parsed === "object") {
+      return Array.isArray(parsed) ? { parts: parsed } : (parsed as CanonicalMessageBody);
+    }
+    return { text: String(parsed) };
+  } catch {
+    return { text: raw };
+  }
+}
+
+/** 消息体序列化：规范对象 → DB JSON 字符串（唯一序列化出口） */
+export function serializeMessageBody(body: CanonicalMessageBody | undefined | null): string {
+  return JSON.stringify(body ?? {});
+}
+
+/**
+ * 统一规范化：把「实时 IMessage」或「本地 DB 行」归一为 {@link ChatMessage}。
+ *
+ * 两种来源字段一致（fromId/toId/groupId/messageBody/...），差异仅在 messageBody 形态
+ * （对象 vs JSON 字符串），已由 {@link parseMessageBody} 吸收；不做任何字段名兼容。
+ */
+export function normalizeMessage(
+  raw: Record<string, unknown>,
+  chat: NormalizeChat | null | undefined,
+  ctx: NormalizeContext
+): ChatMessage {
+  const body = parseMessageBody(raw.messageBody);
+  const fromId = String(raw.fromId ?? "");
+  const isOwner = String(ctx.ownerId) === fromId;
+
+  // 优先用消息自带的 denorm 发送者信息（后端 senderNickname/senderAvatar，对标主流 IM，兼容退群/注销成员）；
+  // 缺失时回退本地成员查询 → 会话 → 空。
+  const senderNickname = raw.senderNickname != null ? String(raw.senderNickname) : "";
+  const senderAvatar = raw.senderAvatar != null ? String(raw.senderAvatar) : "";
+  const member = !isOwner && fromId ? ctx.getMember?.(fromId) : undefined;
+  const name = isOwner
+    ? ctx.self.name ?? chat?.name ?? ""
+    : senderNickname || member?.name || chat?.name || "";
+  const avatar = isOwner
+    ? ctx.self.avatar ?? chat?.avatar ?? ""
+    : senderAvatar || member?.avatar || chat?.avatar || "";
+
+  const mentionAll = Boolean(body.mentionAll);
+  const mentionedUserIds = Array.isArray(body.mentionedUserIds)
+    ? body.mentionedUserIds.map(v => String(v)).filter(Boolean)
+    : [];
+
+  const messageContentType = Number(raw.messageContentType);
+  const messageType = raw.messageType != null ? Number(raw.messageType) : MessageType.SINGLE_MESSAGE.code;
+
+  return {
+    messageId: String(raw.messageId ?? ""),
+    fromId,
+    toId: raw.toId != null ? String(raw.toId) : undefined,
+    groupId: raw.groupId != null ? String(raw.groupId) : undefined,
+    ownerId: String(ctx.ownerId),
+    messageContentType,
+    messageBody: body,
+    messageTime: Number(raw.messageTime) || Date.now(),
+    sequence: Number(raw.sequence) || 0,
+    readStatus: raw.readStatus != null ? Number(raw.readStatus) : 0,
+    messageType,
+    messageTempId: raw.messageTempId != null ? String(raw.messageTempId) : undefined,
+    extra: (raw.extra as Record<string, unknown> | undefined) ?? undefined,
+    isOwner,
+    name,
+    avatar,
+    mentionAll,
+    mentionedUserIds
+  };
+}
+
+/** 是否撤回消息（统一以内容类型判定，替代历史的 `_recalled` 魔法字段） */
+export function isRecalledMessage(message: { messageContentType?: number }): boolean {
+  return Number(message?.messageContentType) === MessageContentType.RECALL_MESSAGE.code;
+}

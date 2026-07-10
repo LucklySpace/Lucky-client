@@ -1,6 +1,6 @@
 <template>
   <div class="notification-container">
-    <el-form label-width="0">
+    <el-form labelWidth="0">
       <!-- 通知声音提示 -->
       <el-form-item class="label-item">
         <span class="notification-label">{{ $t("pages.settings.notification.title") }}</span>

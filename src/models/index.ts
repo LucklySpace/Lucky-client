@@ -77,14 +77,16 @@ class TextMessageBody extends MessageBody {
 
 /** 图片 */
 class ImageMessageBody extends MessageBody {
-  key: string;
+  path: string;
+  thumbnailPath?: string;
   name?: string;
   size?: number;
   replyMessage?: ReplyMessageInfo;
 
-  constructor(init: { key: string; name?: string; size?: number; replyMessage?: ReplyMessageInfo; }) {
+  constructor(init: { path: string; thumbnailPath?: string; name?: string; size?: number; replyMessage?: ReplyMessageInfo; }) {
     super();
-    this.key = init.key;
+    this.path = init.path;
+    this.thumbnailPath = init.thumbnailPath;
     this.name = init.name;
     this.size = init.size;
     this.replyMessage = init.replyMessage;
@@ -107,50 +109,53 @@ class StickerMessageBody extends MessageBody {
 
 /** 视频 */
 class VideoMessageBody extends MessageBody {
-  key: string;
+  path: string;
   name?: string;
   duration?: number;
   size?: number;
   replyMessage?: ReplyMessageInfo;
 
-  constructor(init: { key: string; name?: string; duration?: number; size?: number; replyMessage?: ReplyMessageInfo }) {
+  constructor(init: { path: string; name?: string; duration?: number; size?: number; replyMessage?: ReplyMessageInfo }) {
     super();
-    this.key = init.key;
+    this.path = init.path;
     this.name = init.name;
     this.duration = init.duration;
     this.size = init.size;
+    this.replyMessage = init.replyMessage;
   }
 }
 
 /** 音频 */
 class AudioMessageBody extends MessageBody {
-  key: string;
+  path: string;
   duration?: number;
   size?: number;
   replyMessage?: ReplyMessageInfo;
 
-  constructor(init: { key: string; duration?: number; size?: number; replyMessage?: ReplyMessageInfo; }) {
+  constructor(init: { path: string; duration?: number; size?: number; replyMessage?: ReplyMessageInfo; }) {
     super();
-    this.key = init.key;
+    this.path = init.path;
     this.duration = init.duration;
     this.size = init.size;
+    this.replyMessage = init.replyMessage;
   }
 }
 
 /** 文件 */
 class FileMessageBody extends MessageBody {
-  key: string;
+  path: string;
   name?: string;
   suffix?: string;
   size?: number;
   replyMessage?: ReplyMessageInfo;
 
-  constructor(init: { key: string; name?: string; suffix?: string; size?: number; replyMessage?: ReplyMessageInfo; }) {
+  constructor(init: { path: string; name?: string; suffix?: string; size?: number; replyMessage?: ReplyMessageInfo; }) {
     super();
-    this.key = init.key;
+    this.path = init.path;
     this.name = init.name;
     this.suffix = init.suffix;
     this.size = init.size;
+    this.replyMessage = init.replyMessage;
   }
 }
 
@@ -380,7 +385,10 @@ interface IMessageInit<T extends MessageBody = MessageBody> {
   messageId?: string;
   readStatus?: number;
   sequence?: number;
-  extra?: Record<string, any>
+  extra?: Record<string, any>;
+  /** denorm 发送者展示信息（对标后端 IMessage.senderNickname/senderAvatar） */
+  senderNickname?: string;
+  senderAvatar?: string;
 }
 
 /** 通用消息 DTO，messageBody 可用泛型指定 */
@@ -393,6 +401,8 @@ class IMessage<T extends MessageBody = MessageBody> {
   readStatus?: number;
   sequence?: number;
   extra?: Record<string, any>;
+  senderNickname?: string;
+  senderAvatar?: string;
   messageBody: T;
 
   constructor(init: IMessageInit<T>) {
@@ -405,6 +415,8 @@ class IMessage<T extends MessageBody = MessageBody> {
     this.readStatus = init.readStatus;
     this.sequence = init.sequence;
     this.extra = init.extra;
+    this.senderNickname = init.senderNickname;
+    this.senderAvatar = init.senderAvatar;
   }
 
   static fromPlainByType<T extends MessageBody = MessageBody>(obj: any): IMessage<T> {
@@ -413,6 +425,8 @@ class IMessage<T extends MessageBody = MessageBody> {
       return IMSingleMessage.fromPlain(obj);
     } else if (obj.messageType === MessageType.GROUP_MESSAGE.code) {
       return IMGroupMessage.fromPlain(obj);
+    } else if (obj.messageType === MessageType.GROUP_OPERATION.code) {
+      return IMGroupAction.fromPlain(obj);
     } else if (obj.messageType === MessageType.MESSAGE_OPERATION.code) {
       return IMessageAction.fromPlain(obj);
     } else {
@@ -435,6 +449,8 @@ class IMessage<T extends MessageBody = MessageBody> {
       readStatus: this.readStatus,
       sequence: this.sequence,
       extra: this.extra,
+      senderNickname: this.senderNickname,
+      senderAvatar: this.senderAvatar,
       messageBody: this.messageBody
     };
   }
@@ -582,7 +598,7 @@ class IMessageAction<T extends MessageBody = MessageBody> extends IMessage<T> {
 
 
 
-/** 群操作（messageType = MESSAGE_OPERATION） */
+/** 群操作（messageType = GROUP_OPERATION） */
 export class IMGroupAction<T extends MessageBody = MessageBody> extends IMessage<T> {
   toList?: string[];
   groupId?: string;
@@ -592,7 +608,7 @@ export class IMGroupAction<T extends MessageBody = MessageBody> extends IMessage
     super(init);
     this.toList = init.toList;
     this.groupId = init.groupId;
-    this.messageType = typeof init.messageType === "number" ? init.messageType : MessageType.MESSAGE_OPERATION.code;
+    this.messageType = typeof init.messageType === "number" ? init.messageType : MessageType.GROUP_OPERATION.code;
   }
 
   static fromPlain<T extends MessageBody = MessageBody>(obj: any): IMGroupAction<T> {
@@ -602,7 +618,7 @@ export class IMGroupAction<T extends MessageBody = MessageBody> extends IMessage
       ...init,
       toList: obj.toList,
       groupId: obj.groupId,
-      messageType: obj.messageType ?? MessageType.MESSAGE_OPERATION.code,
+      messageType: obj.messageType ?? MessageType.GROUP_OPERATION.code,
     });
   }
 
@@ -679,7 +695,7 @@ function createMessageBody(raw: any, messageContentType: number): MessageBody {
       return new EditMessageBody(parsedRaw);
     case MessageContentType.MERGE_MESSAGE.code:
       return new MergeMessageBody(parsedRaw);
-    case MessageType.GROUP_OPERATION.code:
+    case MessageContentType.GROUP_OPERATION.code:
       return new GroupOperationMessageBody(parsedRaw);
     case MessageContentType.INVITE_TO_GROUP.code:
       return new GroupInviteMessageBody(parsedRaw);
@@ -697,7 +713,9 @@ function createMessageBody(raw: any, messageContentType: number): MessageBody {
 /** 从普通对象创建 IMessageInit */
 function createMessageInitFromPlain<T extends MessageBody>(obj: any): IMessageInit<T> {
   if (!obj) throw new Error("empty object for createMessageInitFromPlain");
-  const bodyRaw = obj.messageBody ?? {};
+  // 消息体字段兼容：实时 WebSocket 下行用 messageBody，历史/部分接口用 message。
+  // 之前只取 obj.message，导致实时消息体为空 {}，落库丢失 text（表现为 messageBody 只剩 mention 字段）。
+  const bodyRaw = obj.messageBody ?? obj.message ?? {};
   const body = createMessageBody(bodyRaw, obj.messageContentType) as T;
 
   return {
@@ -709,7 +727,9 @@ function createMessageInitFromPlain<T extends MessageBody>(obj: any): IMessageIn
     messageId: obj.messageId,
     readStatus: obj.readStatus,
     sequence: obj.sequence,
-    extra: obj.extra
+    extra: obj.extra,
+    senderNickname: obj.senderNickname,
+    senderAvatar: obj.senderAvatar
   };
 }
 

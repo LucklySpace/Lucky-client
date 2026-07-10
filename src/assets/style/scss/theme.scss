@@ -11,6 +11,30 @@
   --text-color: #edf2f4;
   --text-link-color: #2861dd;
 
+  /* UI 基础规范 */
+  --ui-color-primary: #409eff;
+  --ui-color-primary-hover: #66b1ff;
+  --ui-color-danger: #ff5f5f;
+  --ui-bg-page: #f6f8fb;
+  --ui-bg-surface: #ffffff;
+  --ui-bg-muted: #f6f8fa;
+  --ui-text-primary: #1f2933;
+  --ui-text-regular: #4e5969;
+  --ui-text-secondary: #7a828e;
+  --ui-text-placeholder: #a1a8b3;
+  --ui-border-light: #edf0f3;
+  --ui-border-regular: #d9dee5;
+  --ui-radius-sm: 6px;
+  --ui-radius-md: 8px;
+  --ui-radius-lg: 10px;
+  --ui-shadow-dialog: 0 18px 48px rgba(15, 23, 42, 0.16);
+  --ui-control-height: 36px;
+  --ui-control-height-lg: 40px;
+  --ui-dialog-header-padding: 16px 24px 12px;
+  --ui-dialog-body-padding: 18px 24px 20px;
+  // 上下对称、整体收紧：修正原 12/18 不对称导致按钮组偏上显“歪”，并减小过大的留白
+  --ui-dialog-footer-padding: 12px 24px 12px;
+
   /* 侧边栏 */
   --side-bg-color: #409eff; /* sidebar 背景色 */
   --side-font-color: #474343; /* sidebar 文字颜色 */
@@ -43,7 +67,7 @@
   --input-font-color: #141414; /* 输入框文本颜色 */
 
   /* 主区域（卡片、面板等） */
-  --main-bg-color: transparent; /* 主区域背景色 */
+  --main-bg-color: transparent !important; /* 主区域背景色 */
   --main-border-color: #e3e9ee; /* 主区域边框色*/
   --main-border-radius: 5px; /* 主区域圆角 */
   --main-box-shadow: 0 0 10px rgba(0, 0, 0, 0.1); /* 主区域阴影 */
@@ -56,6 +80,17 @@
  * 当 html 元素上设置 data-theme="dark" 时生效
  */
 html[data-theme="dark"] {
+  --ui-bg-page: #1f2228;
+  --ui-bg-surface: #252932;
+  --ui-bg-muted: #2d323b;
+  --ui-text-primary: #e7ebf0;
+  --ui-text-regular: #c4cad3;
+  --ui-text-secondary: #9ca5b1;
+  --ui-text-placeholder: #747e8c;
+  --ui-border-light: #363c46;
+  --ui-border-regular: #48505d;
+  --ui-shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.42);
+
   /* 侧边栏 */
   --side-bg-color: #1e1e1e; /* sidebar 背景色 */
   --side-font-color: #e5eaf3; /* sidebar 文字颜色 */
@@ -88,7 +123,7 @@ html[data-theme="dark"] {
   --input-font-color: #d4d2d2; /* 输入框文本颜色 */
 
   /* 主区域（卡片、面板等） */
-  --main-bg-color: transparent; /* 主区域背景色 */
+  --main-bg-color: transparent !important; /* 主区域背景色 */
   --main-border-color: #121212; /* 主区域边框色*/
   --main-border-radius: 5px; /* 主区域圆角 */
   --main-box-shadow: 0 0 8px rgba(0, 0, 0, 0.5); /* 主区域阴影 */

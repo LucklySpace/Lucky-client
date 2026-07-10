@@ -1,4 +1,6 @@
-import { ColumnMeta, Metadata } from "../annotation/Decorators";
+import { logger } from "@/hooks/useLogger";
+import type { ClassCtor, ColumnMeta, IndexMeta } from "../annotation/Decorators";
+import { Metadata } from "../annotation/Decorators";
 import { DatabaseManager } from "./DatabaseManager";
 
 export class SchemaGenerator {
@@ -11,7 +13,7 @@ export class SchemaGenerator {
   }
 
   /** 根据实体装饰器元数据创建表 */
-  public static async createTableFor(ctor: Function) {
+  public static async createTableFor(ctor: ClassCtor) {
 
     // 表名
     const table: string = Reflect.getMetadata(Metadata.TABLE, ctor);
@@ -48,9 +50,27 @@ export class SchemaGenerator {
     try {
       await this.addMissingColumnsFor(this.database, table, cols);
     } catch (e) {
-      // 仅记录，不阻塞启动
-      // eslint-disable-next-line no-console
-      console.warn(`[schema] addMissingColumnsFor(${table}) warning:`, (e as any)?.message || e);
+      logger.warn("schema", `补齐表 ${table} 缺失列时出现警告`, e);
+    }
+
+    // 创建声明的索引（幂等）
+    try {
+      await this.createIndexesFor(table, ctor);
+    } catch (e) {
+      logger.warn("schema", `创建表 ${table} 索引时出现警告`, e);
+    }
+  }
+
+  /** 根据 @Index 元数据创建索引（CREATE INDEX IF NOT EXISTS，幂等） */
+  private static async createIndexesFor(table: string, ctor: ClassCtor) {
+    const indexes: IndexMeta[] = Reflect.getMetadata(Metadata.INDEX, ctor) || [];
+    for (const idx of indexes) {
+      const cols = (idx.columns || []).filter(Boolean);
+      if (cols.length === 0) continue;
+      const name = idx.name || `idx_${table}_${cols.join("_")}`;
+      const unique = idx.unique ? "UNIQUE " : "";
+      const sql = `CREATE ${unique}INDEX IF NOT EXISTS ${name} ON ${table} (${cols.join(", ")})`;
+      await this.database.execute(sql, []);
     }
   }
 
@@ -80,6 +100,6 @@ export class SchemaGenerator {
       }
     }
 
-    // 无需兼容历史 alias 字段，统一使用 remark
+    // friends 表历史 remark 列由应用层读取 alias，旧列可忽略
   }
 }

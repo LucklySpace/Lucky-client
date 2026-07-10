@@ -1,7 +1,8 @@
 <template>
   <div ref="boxRef" v-memo="offsetData" class="vl-box" @scroll="handleScroll">
     <div :style="{ height: boxHeight + 'px' }">
-      <div v-for="(item, index) in offsetData"
+      <div
+v-for="(item, index) in offsetData"
            :key="index"
            :style="{ height: rowHeight + 'px', top: (index + offsetIndex) * rowHeight + 'px' }" class="vl-box-item">
         <slot :index="index" :item="item"></slot>

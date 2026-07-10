@@ -34,7 +34,7 @@ export default class ObjectUtils {
    * 判断是否为函数
    * @param value 任意值
    */
-  static isFunction(value: any): value is Function {
+  static isFunction(value: any): value is (...args: any[]) => unknown {
     return typeof value === "function";
   }
 

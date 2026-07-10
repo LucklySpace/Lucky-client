@@ -1,5 +1,8 @@
 <template>
-  <div v-if="chatStore.currentChat" ref="containerRef" class="message-container">
+  <div
+    v-if="chatStore.currentChat"
+    ref="containerRef"
+    :class="['message-container', { 'message-container--selection': selectionActive }]">
     <!-- 消息转发对话框 -->
     <Teleport to="body">
       <Forward :visible="forwardDialogVisible" />
@@ -10,23 +13,35 @@
       <span class="group-notice">
         <GroupNoticeBanner />
       </span>
-      <MessageView v-show="chatStore.currentChat" :chat="chatStore.currentChat" :count="messageStore.remainingQuantity"
+      <MessageView
+v-show="chatStore.currentChat" :chat="chatStore.currentChat" :count="messageStore.remainingQuantity"
         :data="messageStore.messageList" :rowHeight="64" />
 
       <!-- EffectsManager 填满 .message-content（absolute inset:0） -->
       <EffectsManager ref="effectsRef" :zIndex="999" style="height: 100%; width: 100%" />
+
     </div>
 
     <!-- 拖拽分隔条 -->
-    <div class="drag-line" @mousedown.prevent="onDragStart" />
+    <div class="drag-line" title="拖动调整输入区高度，双击恢复默认" @dblclick="resetPaneSize" @mousedown.prevent="onDragStart" />
 
     <!-- 文件预览区域 -->
-    <FilePreview v-if="inputRef?.pendingFiles?.length" :files="inputRef.pendingFiles" @remove="inputRef?.removeFile" />
+    <FilePreview
+      v-if="!selectionActive && inputRef?.pendingFiles?.length"
+      :files="inputRef.pendingFiles"
+      @remove="inputRef?.removeFile" />
 
     <!-- 下半区：输入框区域 -->
-    <div ref="bottomRef" class="message-input">
-      <InputView ref="inputRef" v-show="chatStore.currentChat" @trigger="onTrigger" />
+    <div ref="bottomRef" :class="['message-input', { 'message-input--selection': selectionActive }]">
+      <SelectionBar v-if="selectionActive" />
+      <InputView v-show="chatStore.currentChat && !selectionActive" ref="inputRef" @trigger="onTrigger" />
     </div>
+  </div>
+
+  <div v-else class="empty-chat-placeholder">
+    <i class="iconfont icon-liaotian empty-icon"></i>
+    <div class="empty-text">选择一个会话开始聊天</div>
+    <div class="empty-subtext">消息记录、输入框和群资料会在这里显示</div>
   </div>
 </template>
 
@@ -35,8 +50,10 @@ import GroupNoticeBanner from "@/components/ChatDetail/GroupNoticeBanner.vue";
 import EffectsManager from "@/components/EffectsManager/index.vue";
 import FilePreview from "@/components/FilePreview/index.vue";
 import Forward from '@/components/Forward/index.vue';
+import SelectionBar from "@/components/Message/SelectionBar.vue";
 import { Events } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
+import { useMessageSelection } from "@/hooks/useMessageSelection";
 import { useChatStore } from "@/store/modules/chat";
 import { useMessageStore } from "@/store/modules/message";
 import { onBeforeUnmount, ref } from "vue";
@@ -46,6 +63,8 @@ import MessageView from "./MessageView/index.vue";
 // stores
 const chatStore = useChatStore();
 const messageStore = useMessageStore();
+const log = useLogger();
+const { active: selectionActive } = useMessageSelection();
 
 // DOM refs
 const containerRef = ref<HTMLElement | null>(null);
@@ -58,7 +77,7 @@ const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 // 处理 trigger 事件（来自 InputView）
 function onTrigger() {
   if (!effectsRef.value) {
-    console.warn("EffectsManager 尚未就绪");
+    log.warn("main", "EffectsManager 尚未就绪");
     return;
   }
   effectsRef.value?.play({
@@ -70,7 +89,7 @@ function onTrigger() {
 }
 
 /* ----- 转发逻辑 ----- */
-let forwardDialogVisible = ref(false)
+const forwardDialogVisible = ref(false)
 
 globalEventBus.on(Events.MESSAGE_FORWARD, (msg) => {
   forwardDialogVisible.value = true
@@ -110,15 +129,23 @@ function onDragging(e: MouseEvent) {
   const delta = e.clientY - startY;
   const newTop = startTopHeight + delta;
   const newBot = startBotHeight - delta;
+  const total = newTop + newBot;
 
-  const minTop = 50;
+  const minTop = 220;
   const minBot = 180;
 
   if (newTop >= minTop && newBot >= minBot) {
-    topRef.value.style.height = `${newTop}px`;
-    bottomRef.value.style.height = `${newBot}px`;
+    topRef.value.style.height = `${(newTop / total) * 100}%`;
+    bottomRef.value.style.height = `${(newBot / total) * 100}%`;
     scheduleEffectsResize();
   }
+}
+
+function resetPaneSize() {
+  if (!topRef.value || !bottomRef.value) return;
+  topRef.value.style.height = "70%";
+  bottomRef.value.style.height = "30%";
+  scheduleEffectsResize();
 }
 
 function onDragEnd() {
@@ -143,13 +170,17 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   height: 100%; // 父容器要有高度
+  min-height: 0;
+  background: var(--content-bg-color);
   overflow: hidden;
 
   .message-content {
     position: relative;
     /* 初始占比：可在父级或 JS 中动态设置 */
     height: 70%;
-    overflow: auto;
+    min-height: 220px;
+    /* 内部 MessageView 的 message-records__list 自带滚动，外层不再滚动，避免露出 macOS 默认粗滚动条 */
+    overflow: hidden;
 
     .group-notice {
       position: absolute;
@@ -170,7 +201,26 @@ onBeforeUnmount(() => {
 
   .message-input {
     height: 30%;
-    overflow: auto;
+    min-height: 180px;
+    /* 内部 InputView 自带滚动，外层不再滚动 */
+    overflow: hidden;
+
+    &--selection {
+      height: 112px;
+      min-height: 112px;
+    }
+  }
+
+  &--selection {
+    .message-content {
+      height: calc(100% - 113px);
+      min-height: 0;
+    }
+
+    .message-input {
+      height: 112px;
+      min-height: 112px;
+    }
   }
 }
 
@@ -180,8 +230,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: #bbb;
-  font-size: 18px;
+  color: var(--content-message-font-color);
+  background: var(--content-bg-color);
+  font-size: 16px;
+  opacity: 0.68;
 
   .empty-icon {
     font-size: 48px;
@@ -189,7 +241,14 @@ onBeforeUnmount(() => {
   }
 
   .empty-text {
-    font-size: 18px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  .empty-subtext {
+    margin-top: 8px;
+    font-size: 13px;
+    opacity: 0.75;
   }
 }
 </style>

@@ -1,11 +1,11 @@
 <template>
   <div class="setting-container">
-    <el-form :model="shortcutForm" label-width="0">
+    <el-form :model="shortcutForm" labelWidth="0">
       <!-- 发送消息 -->
       <div class="form-row">
         <div :title="$t('pages.settings.shortcut.sendMessage')" class="row-label">{{ $t("pages.settings.shortcut.sendMessage") }}</div>
         <div class="row-control">
-          <el-select class="custom-select" v-model="shortcutForm.sendMessage" @change="handleKeyChange('sendMessage')">
+          <el-select v-model="shortcutForm.sendMessage" class="custom-select" @change="handleKeyChange('sendMessage')">
             <el-option label="Alt + S" value="Alt + S" />
             <el-option label="Ctrl + Enter" value="Ctrl + Enter" />
           </el-select>
@@ -17,8 +17,8 @@
         <div :title="$t('pages.settings.shortcut.screenshot')" class="row-label">{{ $t("pages.settings.shortcut.screenshot") }}</div>
         <div class="row-control">
           <el-input
-            class="custom-input"
             v-model="shortcutForm.screenshot"
+            class="custom-input"
             :placeholder="$t('pages.settings.shortcut.clickToSet')"
             readonly
             @keydown.prevent="handleKeyDown($event as KeyboardEvent, 'screenshot')"
@@ -43,18 +43,19 @@
 import { useSettingStore } from "@/store/modules/setting";
 import { ElMessage } from "element-plus";
 import { ref, shallowReactive } from "vue";
+import { useI18n } from "vue-i18n";
+
+  const { t } = useI18n();
 
   interface ShortcutForm {
     sendMessage: string;
     screenshot: string;
-    detectConflict: boolean;
   }
 
-  // 1. 默认值
+  // 1. 默认值（须与实际注册处保持一致：sendMessage 见 InputView，screenshot 见 core.ts）
   const defaultSettings: ShortcutForm = {
-    sendMessage: "Ctrl + Enter",
-    screenshot: "Ctrl + Alt + M",
-    detectConflict: true
+    sendMessage: "Alt + S",
+    screenshot: "Ctrl + Shift + M"
   };
 
   // 2. 从持久化 Store 读取已有设置，合并到表单
@@ -90,47 +91,32 @@ import { ref, shallowReactive } from "vue";
     }
 
     // 更新表单并记录字段名
-    if (keys.length > 0 && field !== "detectConflict") {
+    if (keys.length > 0) {
       shortcutForm[field] = keys.join(" + ");
       pendingField.value = field;
     }
   }
 
   /**
-   * submitShortcut：KeyUp 时统一提交到全局 Hook
+   * submitShortcut：KeyUp 时统一提交到全局 Hook。
+   * 提交后以 Store 的最终值回填（注册失败时 Hook 会回滚，表单随之还原）。
    * @param field 字段名
    */
   async function submitShortcut(field: keyof ShortcutForm) {
     if (pendingField.value === field) {
-      await updateShortcut(field, shortcutForm[field] as string);
-      const storeValue = settingStore.getShortcut(field) || defaultSettings[field];
-      if (field === "detectConflict") {
-        shortcutForm[field] = storeValue as boolean;
-      } else {
-        shortcutForm[field] = storeValue as string;
-      }
-      // 如果开启冲突检测，可在这里做提示逻辑
-      if (shortcutForm.detectConflict) {
-        // TODO: 调用 isRegistered 检测并提示
-      }
+      await updateShortcut(field, shortcutForm[field]);
+      shortcutForm[field] = settingStore.getShortcut(field) || defaultSettings[field];
       pendingField.value = null;
     }
   }
 
   /**
-   * 发送消息
-   * @param field
+   * 下拉切换快捷键：无条件提交并以 Store 最终值回填。
+   * @param field 字段名
    */
   async function handleKeyChange(field: keyof ShortcutForm) {
-    if (shortcutForm.sendMessage != defaultSettings.sendMessage) {
-      await updateShortcut(field, shortcutForm[field] as string);
-      const storeValue = settingStore.getShortcut(field) || defaultSettings[field];
-      if (field === "detectConflict") {
-        shortcutForm[field] = storeValue as boolean;
-      } else {
-        shortcutForm[field] = storeValue as string;
-      }
-    }
+    await updateShortcut(field, shortcutForm[field]);
+    shortcutForm[field] = settingStore.getShortcut(field) || defaultSettings[field];
   }
 
   /**
@@ -142,9 +128,9 @@ import { ref, shallowReactive } from "vue";
     await updateShortcut("sendMessage", defaultSettings.sendMessage);
     await updateShortcut("screenshot", defaultSettings.screenshot);
     //将Store 与 Tauri 注册同步
-    shortcutForm.sendMessage = (settingStore.getShortcut("sendMessage") || defaultSettings.sendMessage) as string;
-    shortcutForm.screenshot = (settingStore.getShortcut("screenshot") || defaultSettings.screenshot) as string;
-    ElMessage.success("已恢复默认设置");
+    shortcutForm.sendMessage = settingStore.getShortcut("sendMessage") || defaultSettings.sendMessage;
+    shortcutForm.screenshot = settingStore.getShortcut("screenshot") || defaultSettings.screenshot;
+    ElMessage.success(t("pages.settings.shortcut.messages.resetSuccess"));
   }
 </script>
 

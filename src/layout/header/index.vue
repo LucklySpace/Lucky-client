@@ -10,15 +10,14 @@
         </div>
       </el-col>
       <el-col :span="4" class="header-actions">
-        <el-row v-if="!isMacPlatform" class="actions-top">
-          <System about-visible />
-        </el-row>
-        <el-row v-else class="actions-top drag-only" data-tauri-drag-region></el-row>
+        <!-- 窗口控制交给原生装饰（macOS 交通灯 / Win-Linux 原生标题栏），此处仅作拖动区 -->
+        <el-row class="actions-top drag-only" data-tauri-drag-region></el-row>
 
         <el-row class="actions-bottom">
           <el-col :span="18"></el-col>
           <el-col :span="6" class="detail-entry">
-            <el-button v-if="chatStore.getShowDetailBtn" class="control-el-button" link
+            <el-button
+v-if="chatStore.getShowDetailBtn" class="control-el-button" link
               @click="chatStore.handleChatDetail">
               <i class="iconfont icon-sandian" style="font-size: 25px"></i>
             </el-button>
@@ -31,14 +30,10 @@
 
 <script lang="ts" setup>
 import Search from "@/components/Search/index.vue";
-import System from "@/components/System/index.vue";
-import { useSystemClose } from "@/hooks/useSystem";
 import { useChatStore } from "@/store/modules/chat";
 import Name from "./name/index.vue";
 
-const { currPlatform } = useSystemClose();
 const chatStore = useChatStore();
-const isMacPlatform = computed(() => currPlatform === "macos" || currPlatform === "ios");
 </script>
 
 <style lang="scss" scoped>

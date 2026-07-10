@@ -76,6 +76,15 @@ module.exports = {
       "functions": "never",
     }],
   },
+  overrides: [
+    {
+      // 日志基础设施本身即 console 的落地实现，豁免 no-console，避免自触发规则、保持告警信号纯净
+      files: ["src/hooks/useLogger.ts", "src/utils/Log.ts"],
+      rules: {
+        "no-console": "off",
+      },
+    },
+  ],
   globals: {
     // Node.js 和 Tauri 全局变量
     __TAURI__: "readonly",

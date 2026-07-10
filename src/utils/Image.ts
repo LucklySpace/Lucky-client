@@ -1,3 +1,4 @@
+import { logger } from "@/hooks/useLogger";
 import { appCacheDir, join } from "@tauri-apps/api/path";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
@@ -22,7 +23,7 @@ export async function getImageSize(url: string): Promise<{ width: number; height
     const [width, height]: [number, number] = await invoke("get_image_size", { path: url });
     return { width, height };
   } catch (error) {
-    console.error("获取图片尺寸失败:", error);
+    logger.error("image", "获取图片尺寸失败", error);
     return { width: 0, height: 0 };
   }
 }
@@ -45,7 +46,7 @@ export async function getPath(url: string, cacheDir: string): Promise<string> {
     
     return path;
   } catch (error) {
-    console.error("获取图片路径失败:", error);
+    logger.error("image", "获取图片路径失败", error);
     throw error;
   }
 }
@@ -72,7 +73,7 @@ export async function url2rgba(url: string): Promise<{
       rgba: new Uint8Array(rgbaArr)
     };
   } catch (error) {
-    console.error("图片转 RGBA 失败:", error);
+    logger.error("image", "图片转 RGBA 失败", error);
     throw error;
   }
 }
@@ -83,7 +84,7 @@ export async function url2rgba(url: string): Promise<{
  */
 export async function clearImageCache(): Promise<void> {
   // TODO: 调用 fs.removeDir 或 removeFile 遍历删除
-  console.warn("clearImageCache 功能尚未实现");
+  logger.warn("image", "clearImageCache 功能尚未实现");
 }
 
 /**
@@ -164,7 +165,7 @@ export async function url2Array(url: string): Promise<{
       rgba: Array.from(data)
     };
   } catch (error) {
-    console.error("图片转数组失败:", error);
+    logger.error("image", "图片转数组失败", error);
     throw error;
   }
 }
@@ -211,7 +212,7 @@ export function base642Url(data: string): string {
     const blob = new Blob([arr], { type: contentType });
     return URL.createObjectURL(blob);
   } catch (error) {
-    console.error("Base64 转 URL 失败:", error);
+    logger.error("image", "Base64 转 URL 失败", error);
     throw new Error("Base64 转 URL 失败");
   }
 }

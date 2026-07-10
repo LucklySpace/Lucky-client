@@ -1,11 +1,14 @@
 <template>
-  <div :class="{ mac: isMac }" :style="containerStyle" aria-label="window controls" class="control-button"
+  <div
+:class="{ mac: isMac }" :style="containerStyle" aria-label="window controls" class="control-button"
     role="toolbar">
     <template v-if="isMac">
-      <button v-for="btn in macButtons" :key="btn.key" :aria-label="btn.title"
+      <button
+v-for="btn in macButtons" :key="btn.key" :aria-label="btn.title"
         :class="['mac-traffic-light', btn.key, { disabled: btn.disabled }]" :disabled="btn.disabled" :title="btn.title"
         type="button" @click="btn.handle" @mouseenter="hoveredButton = btn.key" @mouseleave="hoveredButton = ''">
-        <span :class="[
+        <span
+:class="[
           'mac-symbol',
           btn.key,
           {
@@ -17,7 +20,8 @@
     </template>
 
     <template v-else>
-      <el-button v-for="(btn, index) in windowsButtons" :key="index" :class="`${btn.css} btn-w-${index}`"
+      <el-button
+v-for="(btn, index) in windowsButtons" :key="index" :class="`${btn.css} btn-w-${index}`"
         :disabled="btn.disabled" :style="btn.style" :title="btn.title" @click="btn.handle">
         <i :class="btn.icon" class="iconfont"></i>
       </el-button>

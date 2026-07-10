@@ -1,7 +1,61 @@
+import { Events } from "@/constants";
 import { MessageCode } from "@/constants/MessageCode";
-import HttpClient, { HttpParams } from "@/utils/Http.ts";
+import { globalEventBus } from "@/hooks/useEventBus";
+import { logger } from "@/hooks/useLogger";
+import type {
+  AuthUserIdQuery,
+  ChangePasswordPayload,
+  LoginPayload,
+  QrCodeQuery,
+  QrCodeScanPayload,
+  SmsSendQuery,
+} from "@/types/auth";
+import type {
+  FriendApprovePayload,
+  FriendDeletePayload,
+  FriendDetailQuery,
+  FriendRemarkPayload,
+  FriendRequestPayload,
+  FriendSearchPayload,
+  GroupCommandUpdatePayload,
+  GroupCreatePayload,
+  GroupInviteApprovePayload,
+  GroupInviteListPayload,
+  GroupInviteMembersPayload,
+  GroupMemberMutationPayload,
+  GroupQueryPayload,
+  RelationshipUserQuery,
+  UserUpdatePayload,
+} from "@/types/business";
+import type {
+  ChatCreatePayload,
+  ChatListPayload,
+  ChatOneQuery,
+  ChatReadPayload,
+  ChatSessionPayload,
+} from "@/types/chat";
+import type {
+  MessageActionPayload,
+  MessageHistoryQueryPayload,
+  MessageReplayPayload,
+  MessageSendPayload,
+} from "@/types/message";
+import type { OssFileInitPayload, OssIdentifierQuery } from "@/types/oss";
+import { normalizeApiIds } from "@/utils/apiIds";
+import { extractListItems } from "@/utils/apiList";
+import { normalizeChatCommand } from "@/utils/chatCommand";
+import {
+  mapGroupDetailVo,
+  normalizeGroupBody,
+  unwrapGroupMembers,
+} from "@/utils/groupCommand";
+import type { HttpParams } from "@/utils/Http.ts";
+import HttpClient from "@/utils/Http.ts";
+import { normalizeMessageAck, normalizeMessageHistoryQuery } from "@/utils/messageCommand";
+import { withOssIdentifier } from "@/utils/ossCommand";
 import Signer from "@/utils/Sign";
 import { storage } from "@/utils/Storage";
+import tokenManager from "@/utils/TokenManager";
 import { ElMessage } from "element-plus";
 
 // 创建实例，配置 baseURL、headers 与 timeout
@@ -13,36 +67,15 @@ const Http = HttpClient.create({
 
 // 添加请求拦截器（注入 Token 和签名）
 Http.interceptors.request.use(async (config: HttpParams) => {
-  // 获取 Token（自动处理过期检测）
-  const accessToken = storage.get("token");
+  // 获取 Token（getAccess 内部按 JWT exp 判定有效性；过期后的刷新由响应侧 401 处理器统一负责）。
+  // 兜底 try/catch：令牌读取异常绝不阻断请求发出（宁可无认证发出、由 401 处理，也不能整条链路卡死）。
+  let accessToken: string | null = null;
+  try {
+    accessToken = await tokenManager.getAccess();
+  } catch (e) {
+    logger.warn("http", "获取 Token 失败，本次请求不带 Authorization", e);
+  }
   const lang = storage.get("lang")
-
-  // 如果 Token 为空，尝试获取原始 Token（可能需要刷新）
-  // if (!accessToken) {
-  //   const needsRefresh = await tokenManager.needsRefresh();
-
-  //   if (needsRefresh) {
-  //     // 处理 Token 刷新（防止并发）
-  //     if (!isRefreshing) {
-  //       isRefreshing = true;
-
-  //       const newToken = await doRefreshToken();
-  //       isRefreshing = false;
-
-  //       if (newToken) {
-  //         onTokenRefreshed(newToken);
-  //         accessToken = newToken;
-  //       }
-  //     } else {
-  //       // 等待刷新完成
-  //       accessToken = await new Promise<string>((resolve) => {
-  //         subscribeTokenRefresh((token: string) => {
-  //           resolve(token);
-  //         });
-  //       });
-  //     }
-  //   }
-  // }
 
   // 注入 Token
   if (accessToken) {
@@ -60,8 +93,27 @@ Http.interceptors.request.use(async (config: HttpParams) => {
     };
   }
 
-  // 接口签名（基于 data 生成 query params）
-  const signedParams = Signer.buildSignedParams(config.data || {}, "yourAppId", "secretFor_yourAppId");
+  // 网关防重放（GatewayAuthFilter）：对非 GET 方法强制校验 X-Nonce + X-Timestamp 请求头，
+  // 缺失则 400 MISSING_NONCE_TIMESTAMP。此处对所有请求统一附带（GET 侧网关会跳过校验，无副作用）。
+  config.headers = {
+    ...config.headers,
+    "X-Nonce": Signer.generateNonce(),
+    "X-Timestamp": Signer.getTimestamp(),
+  };
+
+  if (config.data && !(config.data instanceof FormData) && !(config.data instanceof URLSearchParams)) {
+    config.data = normalizeApiIds(config.data);
+  }
+  if (config.params) {
+    config.params = normalizeApiIds(config.params);
+  }
+
+  // 接口签名（ApiSignFilter，基于 data 生成 query params）
+  const signedParams = Signer.buildSignedParams(
+    config.data || {},
+    import.meta.env.VITE_APP_ID || "",
+    import.meta.env.VITE_APP_SECRET || ""
+  );
   config.params = {
     ...config.params,
     ...signedParams,
@@ -88,269 +140,407 @@ Http.interceptors.response.use(async (data: Response) => {
     return data.data ?? data;
   }
 
-  // 2. 权限/鉴权相关
-  const authErrorHandlers: Partial<Record<number, () => Promise<never>>> = {
-    [MessageCode.UNAUTHORIZED]: () => {
-      ElMessage.warning("登录已过期，请重新登录");
-      return rejectWithError();
-    },
-    [MessageCode.FORBIDDEN]: () => {
-      ElMessage.error("无权限访问该资源");
-      return rejectWithError();
-    },
-    [MessageCode.NOT_FOUND]: () => {
-      ElMessage.error("请求的资源不存在");
-      return rejectWithError();
-    }
-  };
-  const authHandler = authErrorHandlers[code];
-  if (authHandler) {
-    return authHandler();
-  }
-
-  // 3. 服务端错误
-  if (code === MessageCode.INTERNAL_SERVER_ERROR) {
-    ElMessage.error("服务器内部错误，请稍后重试");
-    return Promise.reject(new Error(msg));
-  }
-  if (code === MessageCode.SERVICE_UNAVAILABLE) {
-    ElMessage.error("服务不可用，可能正在维护中");
-    return Promise.reject(new Error(msg));
-  }
-  if (code === MessageCode.SERVICE_EXCEPTION) {
-    ElMessage.error("服务异常，请联系管理员");
-    return Promise.reject(new Error(msg));
-  }
-  if (code === MessageCode.REQUEST_DATA_TOO_LARGE) {
-    ElMessage.warning("请求数据过大，已被拒绝处理");
-    return Promise.reject(new Error(msg));
-  }
-
-  const businessWarningMessages: Partial<Record<number, string>> = {
-    [MessageCode.INVALID_CREDENTIALS]: "用户名或密码错误",
-    [MessageCode.ACCOUNT_DISABLED]: "账户已被禁用",
-    [MessageCode.ACCOUNT_LOCKED]: "账户已被锁定",
-    [MessageCode.ACCOUNT_EXPIRED]: "账户已过期",
-    [MessageCode.CREDENTIALS_EXPIRED]: "登录凭证已过期",
-    [MessageCode.AUTHENTICATION_FAILED]: "身份验证失败,请检查登录信息是否正确",
-    [MessageCode.CAPTCHA_ERROR]: "验证码错误",
-    [MessageCode.TOKEN_IS_NULL]: "Token 为空",
-    [MessageCode.TOKEN_IS_INVALID]: "Token 无效",
-    [MessageCode.EXCESSIVE_LOGIN_FAILURES]: "登录失败次数过多",
-    [MessageCode.ACCOUNT_NOT_FOUND]: "账户未找到",
-    [MessageCode.SMS_ERROR]: "短信发送失败",
-    [MessageCode.ACCOUNT_ALREADY_EXIST]: "账户已存在",
-    [MessageCode.QRCODE_IS_INVALID]: "二维码无效或已过期",
-    [MessageCode.UNSUPPORTED_AUTHENTICATION_TYPE]: "不支持的认证方式",
-    [MessageCode.VALIDATION_INCOMPLETE]: "验证信息不完整"
-  };
+  // 2. 对方离线：业务约定为非错误，接口仍返回数据
   if (code === MessageCode.USER_OFFLINE) {
     return data.data;
   }
-  if (code === MessageCode.NO_PERMISSION) {
-    ElMessage.error("操作失败：没有权限");
-  } else {
-    const warningMessage = businessWarningMessages[code];
-    if (warningMessage) {
-      ElMessage.warning(warningMessage);
-    }
+
+  // 3. 鉴权 / 服务端硬失败（稳定 HTTP 码）：统一提示并中断请求（reject）
+  const hardErrors: Partial<Record<number, { level: "warning" | "error"; text: string }>> = {
+    [MessageCode.UNAUTHORIZED]: { level: "warning", text: "登录已过期，请重新登录" },
+    [MessageCode.FORBIDDEN]: { level: "error", text: "无权限访问该资源" },
+    [MessageCode.NOT_FOUND]: { level: "error", text: "请求的资源不存在" },
+    [MessageCode.INTERNAL_SERVER_ERROR]: { level: "error", text: "服务器内部错误，请稍后重试" },
+    [MessageCode.SERVICE_UNAVAILABLE]: { level: "error", text: "服务不可用，可能正在维护中" }
+  };
+  const hard = hardErrors[code];
+  if (hard) {
+    ElMessage[hard.level](hard.text);
+    return rejectWithError();
   }
 
-  // 5. 通用失败
-  if (code === MessageCode.FAIL || code < 0) {
-    ElMessage.warning(msg || "请求失败，请稍后重试");
-  }
-
-  // 默认返回 null 或抛错
+  // 4. 其余业务错误：直接展示后端已本地化(i18n)的 message，避免前端按码硬编码文案导致两端失配
+  //ElMessage.warning(msg || "请求失败，请稍后重试");
   return null;
 });
 
+// ================= 401 自动刷新（单飞 + 重试一次） =================
+// access token 过期时，用 refreshToken 刷新一次并让原请求自动重试，
+// 打破"token 过期 → HTTP 401 → 无法自恢复只能重登"的死锁。
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  // 单飞：并发 401 共享同一次刷新，避免刷新风暴与相互覆盖
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const rt = await tokenManager.getRefresh();
+      if (!rt) return null;
+      const res: any = await Http.get("/auth/api/v1/auth/refresh/token", {
+        headers: { "X-Refresh-Token": rt },
+        skipAuthRefresh: true, // 刷新请求自身不再触发 401 刷新，防止递归
+      });
+      if (!res?.accessToken) return null;
+      await tokenManager.set({
+        accessToken: res.accessToken,
+        refreshToken: res.refreshToken ?? rt,
+        accessExpiresAt: res.accessExpiresAt,
+        refreshExpiresAt: res.refreshExpiresAt,
+      });
+      return res.accessToken as string;
+    } catch {
+      return null;
+    }
+  })();
+  try {
+    const token = await refreshInFlight;
+    // 刷新彻底失败（无 refresh token / refresh 也过期）→ 广播统一登出出口，
+    // 由 user store 监听并 forceLogout，避免"过期后卡死只能手动重登"。
+    if (!token) {
+      globalEventBus.emit(Events.SESSION_EXPIRED, undefined);
+    }
+    return token;
+  } finally {
+    refreshInFlight = null;
+  }
+}
+
+Http.onUnauthorized(refreshAccessToken);
+
 export default {
 
-  /** ================================================== 登录模块 =============================================================== */
+  /** ================================================== 认证模块 (im-auth) =============================================================== */
 
-  /** 登录 */
-  Login: (data: any) => Http.post("/auth/api/v1/auth/login", data),
+  /** 统一登录 form | sms | scan */
+  Login: (data: LoginPayload) => Http.post("/auth/api/v1/auth/login", data),
 
-  /** 退出登录 */
-  LoginOut: (data: any) => Http.post("/auth/api/v1/auth/logout", data),
+  /** 退出登录（GET，与 AuthController.logout 对齐） */
+  Logout: () => Http.get("/auth/api/v1/auth/logout"),
 
-  /** 刷新token */
-  RefreshToken: (token: string) => Http.get("/auth/api/v1/auth/refresh/token", { headers: { "X-Refresh-Token": token } }),
+  /** 刷新访问令牌 */
+  RefreshToken: (token: string) =>
+    Http.get("/auth/api/v1/auth/refresh/token", { headers: { "X-Refresh-Token": token }, skipAuthRefresh: true }),
 
-  /** 短信发送 */
-  Sms: (params: any) => Http.get("/auth/api/v1/auth/sms", { params }),
+  /** 发送登录验证码 */
+  Sms: (params: SmsSendQuery) => Http.get("/auth/api/v1/auth/sms", { params }),
 
-  /** 获取二维码 */
-  GetQRCode: (params: any) => Http.get("/auth/api/v1/auth/qrcode", { params }),
+  /** 生成认证二维码 */
+  GetQRCode: (params: QrCodeQuery) => Http.get("/auth/api/v1/auth/qrcode", { params }),
 
-  /** 扫码登录 */
-  ScanQRCode: (data: any) => Http.post("/auth/api/v1/auth/qrcode/scan", data),
+  /** 二维码扫码授权 */
+  ScanQRCode: (data: QrCodeScanPayload) =>
+    Http.post("/auth/api/v1/auth/qrcode/scan", {
+      qrCode: data.qrCode,
+      userId: String(data.userId),
+    }),
 
-  /** 检查二维码状态 */
-  CheckQRCodeStatus: (params: any) => Http.get("/auth/api/v1/auth/qrcode/status", { params }),
+  /** 轮询二维码状态 */
+  CheckQRCodeStatus: (params: QrCodeQuery) => Http.get("/auth/api/v1/auth/qrcode/status", { params }),
 
-  /** 获取公钥 */
+  /** RSA 公钥 */
   GetPublicKey: () => Http.get("/auth/api/v1/auth/publickey"),
 
-  /** 是否在线 */
-  GetOnline: (params: any) => Http.get("/auth/api/v1/auth/online", { params }),
+  /** 用户是否在线 */
+  GetOnline: (params: AuthUserIdQuery) =>
+    Http.get("/auth/api/v1/auth/online", {
+      params: { userId: String(params.userId) },
+    }),
 
-  /** 获取个人信息 */
-  GetUserInfo: (params: any) => Http.get("/auth/api/v1/auth/info", { params }),
+  /** 用户资料（UserVo） */
+  GetUserInfo: (params: AuthUserIdQuery) =>
+    Http.get("/auth/api/v1/auth/info", {
+      params: { userId: String(params.userId) },
+    }),
 
-
-
-
-
-  /** 发送单聊消息 */
-  SendSingleMessage: (data: any) => Http.post("/message/api/v1/message/single", data),
-
-  /** 发送群聊消息 */
-  SendGroupMessage: (data: any) => Http.post("/message/api/v1/message/group", data),
-
-  /** 撤回消息 */
-  RecallMessage: (data: any) => Http.post("/message/api/v1/message/recall", data),
-
-  /** 获取私聊消息列表 */
-  GetSingleMessageList: (data: any) => Http.post("/message/api/v1/message/single/list", data),
-
-  /** 获取群聊消息列表 */
-  GetGroupMessageList: (data: any) => Http.post("/message/api/v1/message/group/list", data),
-
-  /** 检查单聊消息 */
-  SingleCheck: (data: any) => Http.post("/message/api/v1/message/singleCheck", data),
-
-  /** 发送视频消息 */
-  SendCallMessage: (data: any) => Http.post("/message/api/v1/message/media/video", data),
+  /** 修改密码 */
+  ChangePassword: (data: ChangePasswordPayload) => Http.put("/auth/api/v1/auth/password", data),
 
 
 
-  /** ================================================== 业务模块 =============================================================== */
 
 
-  /** 获取群成员 */
-  GetGroupMember: (data: any) => Http.post("/business/api/v1/group/member", data),
+  /** ================================================== 消息模块 (im-message) =============================================================== */
 
-  /** 更新群聊信息 */
-  updateGroupInfo: (data: any) => Http.post("/business/api/v1/group/update", data),
+  /** 发送单聊消息（SingleMessageSendDto，入参含 message 字段） */
+  SendSingleMessage: (data: MessageSendPayload) =>
+    Http.post("/message/api/v1/message/single", data),
 
-  /** 更新修改好友备注名 **/
-  updateFriendRemark: (data: any) => Http.post("/business/api/v1/relationship/updateFriendRemark", data),
+  /** 发送群聊消息（GroupMessageSendDto） */
+  SendGroupMessage: (data: MessageSendPayload) =>
+    Http.post("/message/api/v1/message/group", data),
 
-  /** 同意或拒绝群聊邀请 */
-  ApproveGroup: (data: any) => Http.post("/business/api/v1/group/approve", data),
+  /** 撤回 / 编辑等（MessageActionDto，入参含 action 字段） */
+  RecallMessage: (data: MessageActionPayload) =>
+    Http.post("/message/api/v1/message/recall", data),
 
-  /** 退出群聊 */
-  QuitGroups: (data: any) => Http.post("/business/api/v1/group/quit", data),
+  /** 消息送达确认（MessageAckApiDto） */
+  AcknowledgeMessage: (data: { messageId: string; userId: string | number }) =>
+    Http.post("/message/api/v1/message/ack", normalizeMessageAck(data)),
 
-  /** 邀请群成员 */
-  InviteGroupMember: (data: any) => Http.post("/business/api/v1/group/invite", data),
+  /** 离线补发（MessageReplayApiDto，服务端通过 WS 推送，HTTP 仅触发） */
+  ReplayOfflineMessages: (data: MessageReplayPayload) =>
+    Http.post<void>("/message/api/v1/message/offline/replay", {
+      userId: String(data.userId ?? "").trim(),
+    }),
 
-  /** 获取群信息 */
-  GetGroupInfo: (data: any) => Http.post("/business/api/v1/group/info", data),
+  /** 增量拉取私聊历史（返回 items 列表） */
+  GetSingleMessageList: async (data: MessageHistoryQueryPayload) =>
+    extractListItems(
+      await Http.post(
+        "/message/api/v1/message/single/list",
+        normalizeMessageHistoryQuery(data)
+      )
+    ),
 
-  /** 踢出群成员 */
-  KickGroupMember: (data: any) => Http.post("/business/api/v1/group/member/kick", data),
+  /** 增量拉取群聊历史（返回 items 列表） */
+  GetGroupMessageList: async (data: MessageHistoryQueryPayload) =>
+    extractListItems(
+      await Http.post(
+        "/message/api/v1/message/group/list",
+        normalizeMessageHistoryQuery(data)
+      )
+    ),
+
+  /** 发送视频通话信令（VideoMessageSendDto） */
+  SendCallMessage: (data: MessageSendPayload) =>
+    Http.post("/message/api/v1/message/media/video", data),
+
+
+
+  /** ================================================== 业务模块 (im-business) =============================================================== */
+
+  /** 获取群成员（GroupMembersMapVo.members） */
+  GetGroupMember: async (data: GroupQueryPayload) =>
+    unwrapGroupMembers(
+      await Http.post("/business/api/v1/group/member", normalizeGroupBody(data))
+    ),
+
+  /** 更新群资料（GroupCommandDto） */
+  UpdateGroupInfo: (data: GroupCommandUpdatePayload) =>
+    Http.post("/business/api/v1/group/update", normalizeGroupBody(data)),
+
+  /** 修改好友备注 */
+  UpdateFriendRemark: (data: FriendRemarkPayload) =>
+    Http.post("/business/api/v1/relationship/updateFriendRemark", normalizeApiIds(data)),
+
+  /** 审批群邀请（GroupInviteCommandDto） */
+  ApproveGroup: (data: GroupInviteApprovePayload) =>
+    Http.post("/business/api/v1/group/approve", normalizeGroupBody(data)),
+
+  /** 群入群/邀请申请列表（群主或管理员） */
+  ListGroupInviteRequests: async (data: GroupInviteListPayload) =>
+    extractListItems(
+      await Http.post(
+        "/business/api/v1/group/invite/list",
+        normalizeGroupBody(data, ["status"])
+      )
+    ),
+
+  /** 退出群聊（GroupCommandDto） */
+  QuitGroups: (data: GroupQueryPayload) =>
+    Http.post("/business/api/v1/group/quit", normalizeGroupBody(data)),
+
+  /** 创建群聊（GroupCreateCommandDto） */
+  CreateGroup: (data: GroupCreatePayload) =>
+    Http.post("/business/api/v1/group/create", normalizeGroupBody(data)),
+
+  /** 邀请群成员（GroupInviteMembersCommandDto） */
+  InviteGroupMember: (data: GroupInviteMembersPayload) =>
+    Http.post("/business/api/v1/group/invite", normalizeGroupBody(data)),
+
+  /** 群详情（GroupDetailVo → GroupInfo） */
+  GetGroupInfo: async (data: GroupQueryPayload) =>
+    mapGroupDetailVo(
+      await Http.post("/business/api/v1/group/info", normalizeGroupBody(data))
+    ),
+
+  /** 踢出成员（GroupMemberCommandDto） */
+  KickGroupMember: (data: GroupMemberMutationPayload) =>
+    Http.post("/business/api/v1/group/member/kick", normalizeGroupBody(data)),
 
   /** 设置/取消管理员 */
-  SetGroupAdmin: (data: any) => Http.post("/business/api/v1/group/member/setAdmin", data),
+  SetGroupAdmin: (data: GroupMemberMutationPayload) =>
+    Http.post("/business/api/v1/group/member/setAdmin", normalizeGroupBody(data)),
 
   /** 移交群主 */
-  TransferGroupOwner: (data: any) => Http.post("/business/api/v1/group/transferOwner", data),
+  TransferGroupOwner: (data: GroupMemberMutationPayload) =>
+    Http.post("/business/api/v1/group/transferOwner", normalizeGroupBody(data)),
 
-  /** 设置群加入方式 */
-  SetGroupJoinMode: (data: any) => Http.post("/business/api/v1/group/setJoinMode", data),
+  /** 设置入群方式 */
+  SetGroupJoinMode: (data: GroupCommandUpdatePayload) =>
+    Http.post("/business/api/v1/group/setJoinMode", normalizeGroupBody(data)),
 
-  /** 禁言/取消禁言成员 */
-  MuteGroupMember: (data: any) => Http.post("/business/api/v1/group/member/mute", data),
+  /** 成员禁言 */
+  MuteGroupMember: (data: GroupMemberMutationPayload) =>
+    Http.post("/business/api/v1/group/member/mute", normalizeGroupBody(data)),
 
-  /** 更新群成员信息（群昵称/备注） */
-  UpdateGroupMember: (data: any) => Http.post("/business/api/v1/group/member/update", data),
+  /** 更新成员群昵称/备注 */
+  UpdateGroupMember: (data: GroupMemberMutationPayload) =>
+    Http.post("/business/api/v1/group/member/update", normalizeGroupBody(data)),
 
-  /** 全员禁言/取消全员禁言 */
-  MuteAllGroupMembers: (data: any) => Http.post("/business/api/v1/group/muteAll", data),
+  /** 全员禁言 */
+  MuteAllGroupMembers: (data: GroupCommandUpdatePayload) =>
+    Http.post("/business/api/v1/group/muteAll", normalizeGroupBody(data)),
 
   /** 解散群组 */
-  DismissGroup: (data: any) => Http.post("/business/api/v1/group/dismiss", data),
+  DismissGroup: (data: GroupQueryPayload) =>
+    Http.post("/business/api/v1/group/dismiss", normalizeGroupBody(data)),
 
   /** 设置群公告 */
-  SetGroupAnnouncement: (data: any) => Http.post("/business/api/v1/group/announcement", data),
+  SetGroupAnnouncement: (data: GroupCommandUpdatePayload) =>
+    Http.post("/business/api/v1/group/announcement", normalizeGroupBody(data)),
 
   /** 会话列表 */
-  GetChatList: (data: any) => Http.post("/business/api/v1/chat/list", data),
+  GetChatList: async (data: ChatListPayload) =>
+    extractListItems(
+      await Http.post("/business/api/v1/chat/list", normalizeChatCommand(data))
+    ),
 
-  /** 获取会话 */
-  GetChat: (params: any) => Http.get("/business/api/v1/chat/one", { params }),
+  /** 获取会话（需 ownerId + sessionId，见 ChatOneDto） */
+  GetChat: (params: ChatOneQuery) =>
+    Http.get("/business/api/v1/chat/one", { params: normalizeChatCommand(params) }),
 
   /** 已读 */
-  ReadChat: (data: any) => Http.post("/business/api/v1/chat/read", data),
+  ReadChat: (data: ChatReadPayload) =>
+    Http.post("/business/api/v1/chat/read", normalizeChatCommand(data)),
 
   /** 创建会话 */
-  CreateChat: (data: any) => Http.post("/business/api/v1/chat/create", data),
+  CreateChat: (data: ChatCreatePayload) =>
+    Http.post("/business/api/v1/chat/create", normalizeChatCommand(data)),
 
-  /** 获取用户信息 */
-  UpdateUserInfo: (data: any) => Http.post("/business/api/v1/user/update", data),
+  /** 更新会话设置（置顶、免打扰） */
+  UpdateChat: (data: ChatSessionPayload) =>
+    Http.post("/business/api/v1/chat/update", normalizeChatCommand(data)),
 
-  /** 获取好友列表 */
-  GetContacts: (params: any) => Http.get("/business/api/v1/relationship/contacts/list", { params }),
+  /** 清空聊天记录（推进已读游标、清零未读，不删服务端存档） */
+  ClearChat: (data: ChatSessionPayload) =>
+    Http.post("/business/api/v1/chat/clear", normalizeChatCommand(data)),
 
-  /** 获取群列表 */
-  GetGroups: (params: any) => Http.get("/business/api/v1/relationship/groups/list", { params }),
+  /** 更新用户资料 */
+  UpdateUserInfo: (data: UserUpdatePayload) =>
+    Http.post("/business/api/v1/user/update", normalizeApiIds(data)),
 
-  /** 获取好友添加请求列表 */
-  GetNewFriends: (params: any) => Http.get("/business/api/v1/relationship/newFriends/list", { params }),
+  /** 好友列表 */
+  GetContacts: async (params: RelationshipUserQuery) =>
+    extractListItems(
+      await Http.get("/business/api/v1/relationship/contacts/list", {
+        params: normalizeApiIds(params, ["userId", "sequence"]),
+      })
+    ),
 
-  /** 获取好友信息 */
-  GetContactInfo: (data: any) => Http.post("/business/api/v1/relationship/getFriendInfo", data),
+  /** 群列表 */
+  GetGroups: async (params: RelationshipUserQuery) =>
+    extractListItems(
+      await Http.get("/business/api/v1/relationship/groups/list", {
+        params: normalizeApiIds(params, ["userId"]),
+      })
+    ),
 
-  /** 搜索好友信息 */
-  SearchContactInfoList: (data: any) => Http.post("/business/api/v1/relationship/search/getFriendInfoList", data),
+  /** 好友申请列表 */
+  GetNewFriends: async (params: RelationshipUserQuery) =>
+    extractListItems(
+      await Http.get("/business/api/v1/relationship/newFriends/list", {
+        params: normalizeApiIds(params, ["userId"]),
+      })
+    ),
 
-  /** 请求添加好友 */
-  RequestContact: (data: any) => Http.post("/business/api/v1/relationship/requestContact", data),
+  /** 好友详情 */
+  GetContactInfo: (data: FriendDetailQuery) =>
+    Http.post("/business/api/v1/relationship/getFriendInfo", normalizeApiIds(data)),
 
-  /** 同意或拒绝好友请求 */
-  ApproveContact: (data: any) => Http.post("/business/api/v1/relationship/approveContact", data),
+  /** 搜索用户 */
+  SearchContactInfoList: async (data: FriendSearchPayload) =>
+    extractListItems(
+      await Http.post("/business/api/v1/relationship/search/getFriendInfoList", {
+        keyword: data.keyword,
+      })
+    ),
+
+  /** 发起好友申请 */
+  RequestContact: (data: FriendRequestPayload) =>
+    Http.post("/business/api/v1/relationship/requestContact", normalizeApiIds(data)),
+
+  /** 审批好友申请 */
+  ApproveContact: (data: FriendApprovePayload) =>
+    Http.post("/business/api/v1/relationship/approveContact", normalizeApiIds(data)),
 
   /** 删除好友 */
-  DeleteContact: (data: any) => Http.post("/business/api/v1/relationship/deleteFriendById", data),
+  DeleteContact: (data: FriendDeletePayload) =>
+    Http.post("/business/api/v1/relationship/deleteFriendById", normalizeApiIds(data)),
 
-  /** 获取用户表情包 */
-  GetUserEmojis: (params: any) => Http.get("/business/api/v1/sticker/list", { params }),
+  /** 获取用户可用表情包（列出所有启用表情包，调用方提取 packId） */
+  GetUserEmojis: (params: any) => Http.get("/business/api/v1/sticker/pack/list", { params }),
 
   /** 获取表情包详情 */
   GetEmojiPackInfo: (id: string) => Http.get(`/business/api/v1/sticker/pack/${id}`),
 
-  /** 获取表情详情 */
-  GetEmojiInfo: (id: string) => Http.get(`/business/api/v1/sticker/${id}`),
+  /** 获取表情详情（单个表情，含 url） */
+  GetEmojiInfo: (id: string) => Http.get(`/business/api/v1/sticker/item/${id}`),
 
 
   /** ================================================== 平台模块 =============================================================== */
 
 
-  /** ================================================== 文件管理模块 =============================================================== */
+  /** ================================================== 对象存储 (im-oss) =============================================================== */
 
-  /** 文件上传 */
-  UploadFile: (data: any) => Http.upload("/oss/api/v1/file/upload", data),
+  /** 单文件上传（identifier 为 query 参数） */
+  UploadFile: (identifier: string, data: FormData) =>
+    Http.upload(withOssIdentifier("/oss/api/v1/file/upload", identifier), data),
 
-  /** 文件下载 */
-  DownloadFile: (params: any) => Http.get("/oss/api/v1/file/download", { params }),
+  /** 文件下载（支持 Range） */
+  DownloadFile: (params: OssIdentifierQuery) =>
+    Http.get("/oss/api/v1/file/download", { params }),
 
   /** 图片上传 */
-  uploadImage: (data: FormData) => Http.upload("/oss/api/v1/media/image/upload", data),
+  UploadImage: (identifier: string, data: FormData) =>
+    Http.upload(withOssIdentifier("/oss/api/v1/media/image/upload", identifier), data),
 
   /** 头像上传 */
-  uploadAvatar: (data: FormData) => Http.upload("/oss/api/v1/media/avatar/upload", data),
+  UploadAvatar: (identifier: string, data: FormData) =>
+    Http.upload(withOssIdentifier("/oss/api/v1/media/avatar/upload", identifier), data),
 
-  /** 获取文件url */
-  getFilePresignedPutUrl: (params: any) => Http.get("/oss/api/v1/file/getPresignedPutUrl", { params }),
+  /** 音频上传 */
+  UploadAudio: (identifier: string, data: FormData) =>
+    Http.upload(withOssIdentifier("/oss/api/v1/media/audio/upload", identifier), data),
 
-  /** 获取媒体文件url */
-  getImagePresignedPutUrl: (params: any) => Http.get("/oss/api/v1/media/image-url", { params }),
+  /** 预签名上传 URL（文件） */
+  GetFilePresignedPutUrl: (params: OssIdentifierQuery) =>
+    Http.get("/oss/api/v1/file/getPresignedPutUrl", { params }),
 
-  /** 获取媒体文件url */
-  getAudioPresignedPutUrl: (params: any) => Http.get("/oss/api/v1/media/audio-url", { params }),
+  /** 预签名上传 URL（图片） */
+  GetImagePresignedPutUrl: (params: OssIdentifierQuery) =>
+    Http.get("/oss/api/v1/media/image-url", { params }),
+
+  /** @deprecated 请使用 GetImagePresignedPutUrl */
+  getImagePresignedPutUrl: (params: OssIdentifierQuery) =>
+    Http.get("/oss/api/v1/media/image-url", { params }),
+
+  /** 预签名上传 URL（音频） */
+  GetAudioPresignedPutUrl: (params: OssIdentifierQuery) =>
+    Http.get("/oss/api/v1/media/audio-url", { params }),
+
+  /** @deprecated 请使用 GetAudioPresignedPutUrl */
+  getAudioPresignedPutUrl: (params: OssIdentifierQuery) =>
+    Http.get("/oss/api/v1/media/audio-url", { params }),
+
+  /** 分片上传进度 / 是否已存在 */
+  CheckMultipartUpload: (params: OssIdentifierQuery) =>
+    Http.get("/oss/api/v1/file/multipart/check", { params }),
+
+  /** 判断文件是否已上传完成 */
+  CheckFileExists: (params: OssIdentifierQuery) =>
+    Http.get("/oss/api/v1/file/multipart/isExits", { params }),
+
+  /** 分片上传初始化 */
+  InitMultipartUpload: (data: OssFileInitPayload) =>
+    Http.post("/oss/api/v1/file/multipart/init", data),
+
+  /** 合并分片 */
+  MergeMultipartUpload: (params: OssIdentifierQuery) =>
+    Http.get("/oss/api/v1/file/multipart/merge", { params }),
+
+  /** 计算上传文件 MD5 */
+  GetFileMd5: (data: FormData) => Http.upload("/oss/api/v1/file/md5", data),
 
   /** ================================================== 日志模块 =============================================================== */
 

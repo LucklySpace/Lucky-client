@@ -6,7 +6,7 @@ import {
   unregisterAll as tauriUnregisterAll,
   type ShortcutHandler
 } from "@tauri-apps/plugin-global-shortcut";
-import { useLogger } from "./useLogger";
+import { logger } from "./useLogger";
 import { normalizeCombo, isSpecialCombination } from "@/utils/KeyUtilities";
 import { useI18n } from "@/i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -36,7 +36,6 @@ let isInitialized = false;
  * Global shortcut manager hook. Handles registration, validation, conflicts, and persistence.
  */
 export function useGlobalShortcut(initialList: ShortcutConfig[] = []) {
-  const log = useLogger();
   const settingStore = useSettingStore();
   const { i18n } = useI18n();
 
@@ -82,13 +81,18 @@ export function useGlobalShortcut(initialList: ShortcutConfig[] = []) {
     
     // Throttling / Locking
     if (processing.has(name)) {
-      log.warn(`[Shortcut] Skip concurrent operation: ${name}`);
+      logger.warn("shortcut", `跳过并发操作：${name}`);
       return false;
     }
     processing.add(name);
 
     const oldConfig = registry.get(name);
     const oldCombo = oldConfig?.combination;
+
+    // Tauri 的 register/unregister 不接受带空格的组合（如 "Ctrl + Alt + M"），
+    // UI 展示用带空格串，真正调用系统 API 前统一去掉空格。
+    const strip = (c?: string) => (c ?? "").replace(/\s+/g, "");
+    const regCombo = strip(newCombo);
 
     // If no change, return success
     if (oldCombo === newCombo) {
@@ -99,7 +103,7 @@ export function useGlobalShortcut(initialList: ShortcutConfig[] = []) {
     try {
       // 1. Validation
       if (!isValidCombination(newCombo)) {
-        log.warn(`[Shortcut] Invalid combination: ${newCombo}`);
+        logger.warn("shortcut", `无效快捷键组合：${newCombo}`);
         return false;
       }
 
@@ -114,44 +118,44 @@ export function useGlobalShortcut(initialList: ShortcutConfig[] = []) {
       }
 
       // 2. Conflict Check
-      if (await isRegistered(newCombo)) {
+      if (await isRegistered(regCombo)) {
         // Find who owns it locally
         const owner = [...registry.values()].find(c => normalizeCombo(c.combination) === normalizeCombo(newCombo));
         if (owner && owner.name !== name) {
           // Conflict with another internal shortcut -> Unregister the other one
-          await tauriUnregister(owner.combination).catch(() => {});
+          await tauriUnregister(strip(owner.combination)).catch(() => {});
           registry.delete(owner.name);
           // Optional: Clear from store or notify user
           const idx = settingStore.shortcuts.findIndex(s => s.name === owner.name);
           if (idx >= 0) settingStore.shortcuts.splice(idx, 1);
         } else {
           // Conflict with external app or "ghost" registration -> Try to force unregister
-          await tauriUnregister(newCombo).catch(() => {});
+          await tauriUnregister(regCombo).catch(() => {});
         }
       }
 
       // 3. Unregister Old (if exists)
       if (oldCombo) {
-        await tauriUnregister(oldCombo).catch(() => {});
+        await tauriUnregister(strip(oldCombo)).catch(() => {});
       }
 
       // 4. Register New
-      await tauriRegister(newCombo, handler);
+      await tauriRegister(regCombo, handler);
       
       // 5. Update State
       registry.set(name, { name, combination: newCombo, handler });
       updateStore(name, newCombo);
       
-      log.info(`[Shortcut] Registered: ${name} => ${newCombo}`);
+      logger.info("shortcut", `已注册：${name} => ${newCombo}`);
       return true;
 
     } catch (e) {
-      log.error(`[Shortcut] Failed to register ${name}:`, e);
+      logger.error("shortcut", `注册失败：${name}`, e);
       
       // Rollback attempt
       if (oldCombo) {
         try {
-          await tauriRegister(oldCombo, handler);
+          await tauriRegister(strip(oldCombo), handler);
           registry.set(name, oldConfig!);
           updateStore(name, oldCombo);
         } catch { /* Rollback failed */ }
@@ -178,7 +182,7 @@ export function useGlobalShortcut(initialList: ShortcutConfig[] = []) {
   async function updateShortcut(name: string, newCombination: string) {
     const handler = handlerMap.get(name);
     if (!handler) {
-      log.error(`[Shortcut] No handler found for: ${name}`);
+      logger.error("shortcut", `未找到处理器：${name}`);
       return false;
     }
     return registerSafe(name, newCombination, handler);
@@ -191,7 +195,7 @@ export function useGlobalShortcut(initialList: ShortcutConfig[] = []) {
     await tauriUnregisterAll();
     registry.clear();
     settingStore.shortcuts = [];
-    log.info("[Shortcut] All cleared");
+    logger.info("shortcut", "已全部清除");
   }
 
   // --- Internals ---

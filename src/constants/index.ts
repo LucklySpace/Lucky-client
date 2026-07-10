@@ -2,10 +2,13 @@
 export * from "./MessageCode";
 export * from "./MessageContentType";
 export * from "./MessageType";
+export * from "./CallType";
 
 
 // 事件常量定义，供全局事件总线使用
 export const Events = {
+  /** 会话失效（令牌刷新失败 / refresh 过期）→ 统一登出出口 */
+  SESSION_EXPIRED: "session:expired",
   FRIEND_REMARK_UPDATED: "friend:remarkUpdated",
   GROUP_RENAMED: "group:renamed",
   GROUP_NOTICE_CHANGED: "group:noticeChanged",
@@ -22,6 +25,8 @@ export const Events = {
   MESSAGE_FORWARD_CONTENT: "message:forwardContent",
   /** 消息撤回事件 */
   MESSAGE_RECALL: "message:recall",
+  /** 撤回后「重新编辑」：把原文回填输入框 */
+  MESSAGE_REEDIT: "message:reedit",
   /** 消息删除事件 */
   MESSAGE_DELETE: "message:delete",
   /** 消息更新事件 */

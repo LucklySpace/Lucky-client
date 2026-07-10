@@ -63,6 +63,16 @@
      LIMIT 1;
     </SQL>
 
+    <SQL name="getMaxSequence">
+        SELECT MAX(sequence) AS maxSequence
+        FROM single_message
+        WHERE ownerId = #{ownerId}
+          AND (
+            (fromId = #{ownerId} AND toId = #{toId})
+            OR (fromId = #{toId} AND toId = #{ownerId})
+          );
+    </SQL>
+
     <SQL name="findMessageCount">
         SELECT count(*)
         FROM single_message

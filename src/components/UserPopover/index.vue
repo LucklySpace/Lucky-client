@@ -19,7 +19,7 @@
 
     <!-- 空状态 -->
     <div v-else class="profile-empty">
-      <el-empty :image-size="40" description="未选择联系人" />
+      <el-empty :imageSize="40" description="未选择联系人" />
     </div>
 
     <template v-if="hasContact">
@@ -36,7 +36,8 @@
                 <Edit />
               </el-icon>
             </template>
-            <el-input v-else ref="remarkInputRef" v-model="remark" size="small" class="remark-input" @blur="saveRemark"
+            <el-input
+v-else ref="remarkInputRef" v-model="remark" size="small" class="remark-input" @blur="saveRemark"
               @keyup.enter="saveRemark" @click.stop />
           </div>
         </div>
@@ -83,7 +84,7 @@ interface Contact {
   location?: string | null;
   telephone?: string | null;
   flag?: number;
-  remark?: string | null;
+  alias?: string | null;
   selfSignature?: string | null;
 }
 
@@ -115,7 +116,7 @@ const editingRemark = ref(false);
 const remarkInputRef = ref();
 
 watch(() => props.contact, (val) => {
-  if (val) remark.value = val.remark ?? val.name ?? "";
+  if (val) remark.value = val.alias ?? val.name ?? "";
 }, { immediate: true });
 
 const genderIcon = computed(() => {
@@ -150,7 +151,7 @@ const saveRemark = async () => {
   const next = remark.value.trim();
   if (!next) {
     ElMessage.warning(t("errors.remark.empty"));
-    remark.value = props.contact?.remark ?? props.contact?.name ?? "";
+    remark.value = props.contact?.alias ?? props.contact?.name ?? "";
     editingRemark.value = false;
     return;
   }
@@ -160,7 +161,7 @@ const saveRemark = async () => {
   }
 
   try {
-    if (props.contact?.friendId && next !== props.contact.remark) {
+    if (props.contact?.friendId && next !== props.contact.alias) {
       await friendStore.updateFriendRemark(props.contact.friendId, next);
       ElMessage.success("备注已更新");
     }

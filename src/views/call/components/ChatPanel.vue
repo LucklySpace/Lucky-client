@@ -1,5 +1,5 @@
 <template>
-  <el-card :body-style="{ height: '80%' }" class="chat-card" shadow="never">
+  <el-card :bodyStyle="{ height: '80%' }" class="chat-card" shadow="never">
     <!-- 聊天区头部 -->
     <div class="chat-header">
       <div class="title-group">
@@ -14,7 +14,8 @@
     <!-- 消息列表 -->
     <div ref="msgsRef" aria-live="polite" class="chat-messages" role="log" @scroll="onScroll">
       <template v-if="messages && messages.length">
-        <div v-for="(msg, idx) in messages" :key="idx" :aria-label="`消息 ${idx + 1}，来自 ${msg.userId ?? '系统'}`"
+        <div
+v-for="(msg, idx) in messages" :key="idx" :aria-label="`消息 ${idx + 1}，来自 ${msg.userId ?? '系统'}`"
           :class="['msg', 'msg__row', { 'msg--system': msg.system, 'msg__row--owner': isMine(msg) }]">
           <!-- 系统消息（居中） -->
           <template v-if="msg.system">
@@ -26,9 +27,11 @@
           <!-- 常规消息 -->
           <template v-else>
             <!-- 左侧（对方）头像 -->
-            <div v-if="!isMine(msg)" :aria-label="`头像 ${msg.userId}`" :title="msg.userId"
+            <div
+v-if="!isMine(msg)" :aria-label="`头像 ${msg.userId}`" :title="msg.userId"
               class="msg__avatar msg__avatar--left no-select" role="img">
-              <Avatar :avatar="getAvatar(msg.userId) || ''" :name="getName(msg.userId) || msg.userId" :width="40"
+              <Avatar
+:avatar="getAvatar(msg.userId) || ''" :name="getName(msg.userId) || msg.userId" :width="40"
                 :borderRadius="5" class="avatar-img" />
             </div>
 
@@ -47,9 +50,11 @@
             </div>
 
             <!-- 右侧（自己）头像 -->
-            <div v-if="isMine(msg)" :aria-label="`我的头像 ${msg.userId}`" :title="msg.userId"
+            <div
+v-if="isMine(msg)" :aria-label="`我的头像 ${msg.userId}`" :title="msg.userId"
               class="msg__avatar msg__avatar--me msg__avatar--right no-select" role="img">
-              <Avatar :avatar="getAvatar(msg.userId) || ''" :name="getName(msg.userId) || msg.userId" :width="40"
+              <Avatar
+:avatar="getAvatar(msg.userId) || ''" :name="getName(msg.userId) || msg.userId" :width="40"
                 :borderRadius="5" class="avatar-img" />
             </div>
           </template>
@@ -66,7 +71,8 @@
     <!-- 输入区 -->
     <div aria-label="消息输入区" class="chat-input" role="region">
       <div class="input-wrap">
-        <textarea ref="textareaRef" v-model="localNewMessage" :placeholder="placeholderText" aria-label="输入消息内容"
+        <textarea
+ref="textareaRef" v-model="localNewMessage" :placeholder="placeholderText" aria-label="输入消息内容"
           class="custom-textarea" rows="5" @input="onInput" @keydown="onKeydown"></textarea>
       </div>
     </div>
@@ -75,7 +81,7 @@
 
 <script lang="ts" setup>
 
-import { Participant } from "@/types/env";
+import type { Participant } from "@/types/env";
 import Avatar from "@/components/Avatar/index.vue";
 
 /* ========== props / emits ========== */

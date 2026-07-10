@@ -1,12 +1,24 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
-  "windows": ["*"],
+  "description": "Application capability for bundled desktop webviews.",
+  "windows": [
+    "main",
+    "preview",
+    "preview_media",
+    "preview_file",
+    "call",
+    "callaccept",
+    "notify",
+    "screen",
+    "record",
+    "overlay"
+  ],
   "permissions": [
     "core:app:default",
     "core:path:default",
     "core:event:default",
+    "notification:default",
     "core:window:default",
     "core:window:allow-start-dragging",
     "core:window:allow-close",
@@ -45,20 +57,11 @@
     "core:webview:allow-create-webview-window",
     "core:webview:allow-set-webview-position",
     "core:webview:allow-internal-toggle-devtools",
-    "shell:allow-open",
-    "shell:allow-execute",
-    "shell:allow-kill",
-    "shell:allow-spawn",
-    "shell:allow-stdin-write",
     "http:default",
     "http:allow-fetch",
     "http:allow-fetch-cancel",
     "http:allow-fetch-read-body",
     "http:allow-fetch-send",
-    "global-shortcut:allow-is-registered",
-    "global-shortcut:allow-register",
-    "global-shortcut:allow-unregister",
-    "global-shortcut:allow-unregister-all",
     "core:tray:default",
     "core:tray:allow-remove-by-id",
     "core:tray:allow-get-by-id",
@@ -111,7 +114,6 @@
     "fs:allow-appcache-write",
     "fs:allow-appcache-read-recursive",
     "fs:allow-appcache-write-recursive",
-    "fs:write-all",
     "opener:default",
     "opener:allow-default-urls",
     "opener:allow-open-path",
@@ -139,14 +141,10 @@
     "stronghold:allow-remove-secret",
     "stronghold:allow-remove-store-record",
     "stronghold:allow-execute-procedure",
-    {
-      "identifier": "fs:default",
-      "allow": [
-        {
-          "path": "**"
-        }
-      ]
-    },
+    "shell:allow-execute",
+    "shell:allow-spawn",
+    "shell:allow-kill",
+    "shell:allow-stdin-write",
     {
       "identifier": "http:default",
       "allow": [
@@ -165,30 +163,35 @@
       ]
     },
     {
-      "identifier": "shell:allow-execute",
+      "identifier": "opener:allow-open-url",
       "allow": [
         {
-          "name": "powershell",
-          "cmd": "powershell",
-          "args": true
+          "url": "http://**"
         },
         {
-          "name": "findPath",
-          "cmd": "explorer",
-          "args": [
-            {
-              "validator": "^[\\s\\S]*$"
-            }
-          ]
+          "url": "https://**"
         }
       ]
     },
     {
-      "identifier": "opener:allow-open-url",
+      "identifier": "shell:allow-execute",
       "allow": [
         {
-          "url": "**",
-          "app": "chrome"
+          "name": "bin/ffmpeg",
+          "cmd": "bin/ffmpeg",
+          "args": true,
+          "sidecar": true
+        }
+      ]
+    },
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [
+        {
+          "name": "bin/ffmpeg",
+          "cmd": "bin/ffmpeg",
+          "args": true,
+          "sidecar": true
         }
       ]
     },

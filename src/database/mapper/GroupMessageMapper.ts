@@ -1,4 +1,5 @@
 import { MessageContentType } from "@/constants";
+import { logger } from "@/hooks/useLogger";
 import GroupMessage from "../entity/GroupMessage";
 import { BaseFTS5Mapper } from "../orm/BaseFTS5Mapper";
 import xmlText from "./GroupMessageMapper.xml?raw";
@@ -45,6 +46,15 @@ class GroupMessageMapper extends BaseFTS5Mapper<GroupMessage> {
   }
 
   /**
+   * 查询某个会话的本地最大 sequence（用于历史增量拉取）
+   */
+  async getMaxSequence(ownerId: string, groupId: string): Promise<number> {
+    const res = await this.querySql("getMaxSequence", { ownerId, groupId });
+    const v = res?.[0]?.maxSequence;
+    return Number.isFinite(Number(v)) ? Number(v) : 0;
+  }
+
+  /**
    * 查询会话所有url
    * @param groupId 群id
    * @returns
@@ -71,7 +81,7 @@ class GroupMessageMapper extends BaseFTS5Mapper<GroupMessage> {
 
       return true;
     } catch (error) {
-      console.error("清空群聊记录失败:", error);
+      logger.error("database", "清空群聊记录失败", error);
       return false;
     }
   }
@@ -90,7 +100,7 @@ class GroupMessageMapper extends BaseFTS5Mapper<GroupMessage> {
       await this.executeFTS5Sql("deleteByGroupIdAndOwnerIdVirtual", { groupId, ownerId });
       return true;
     } catch (error) {
-      console.error("退出群聊时删除记录失败:", error);
+      logger.error("database", "退出群聊时删除记录失败", error);
       return false;
     }
   }

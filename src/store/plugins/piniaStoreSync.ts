@@ -1,5 +1,5 @@
-import * as pinia from "pinia";
-import { PiniaPlugin, PiniaPluginContext } from "pinia";
+import type * as pinia from "pinia";
+import type { PiniaPlugin, PiniaPluginContext } from "pinia";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { get } from "lodash-es";
@@ -20,6 +20,8 @@ interface SyncOptions {
 }
 
 declare module "pinia" {
+  // 类型参数名必须与 Pinia 原始声明一致（S/Store）才能正确进行声明合并，故不可重命名
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface DefineStoreOptionsBase<S extends pinia.StateTree, Store> {
     sync?: SyncOptions;
   }
@@ -50,11 +52,11 @@ function createPiniaSync(globalOpts: SyncOptions = {}): PiniaPlugin {
     if (!(store as any).sync) (store as any).sync = cfg;
 
     if (!cfg.paths.length) {
-      logger.debug(`[pinia-sync] store "${storeId}" 无同步字段，跳过`);
+      logger.debug("pinia-sync", `「${storeId}」无可同步字段，已跳过`);
       return;
     }
 
-    logger.debug(`[pinia-sync] store "${storeId}" 配置`, cfg);
+    logger.debug("pinia-sync", `「${storeId}」同步配置`, cfg);
 
     let isRemote = false;
     let debounceTimer: NodeJS.Timeout | null = null;

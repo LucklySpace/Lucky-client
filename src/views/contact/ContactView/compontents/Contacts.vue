@@ -1,14 +1,14 @@
 <template>
   <div :aria-label="$t('pages.contacts.info.title')" class="contact-detail" role="region">
     <!-- 联系人卡片 -->
-    <el-card v-if="hasFriend" :body-style="{ padding: '18px' }" class="contact-detail__card" shadow="hover">
+    <el-card v-if="hasFriend" :body-style="{ padding: '0' }" class="contact-detail__card" shadow="never">
       <!-- 头部：头像 + 基本信息 -->
-      <el-row align="middle" class="contact-detail__header">
-        <el-col :span="6" class="no-select">
-          <Avatar :avatar="friendInfo.avatar || ' '" :name="friendInfo.name" :width="84" :borderRadius="6" />
-        </el-col>
+      <header class="contact-detail__header">
+        <div class="contact-detail__avatar no-select">
+          <Avatar :avatar="friendInfo.avatar || ' '" :name="friendInfo.name" :width="72" :borderRadius="8" />
+        </div>
 
-        <el-col :span="18" class="contact-detail__meta">
+        <div class="contact-detail__meta">
           <div class="contact-detail__name-row">
             <span class="contact-detail__name">{{ friendInfo.name }}</span>
             <svg v-if="friendInfo.gender === 1" aria-hidden="true" class="contact-detail__gender no-select">
@@ -21,10 +21,8 @@
           <div v-if="friendInfo.friendId" class="contact-detail__id">
             {{ $t("pages.contacts.info.idLabel") }} {{ friendInfo.friendId }}
           </div>
-        </el-col>
-      </el-row>
-
-      <el-divider />
+        </div>
+      </header>
 
       <!-- 详细信息 -->
       <div class="contact-detail__info">
@@ -37,8 +35,14 @@
               <Edit />
             </el-icon>
           </template>
-          <el-input v-else v-model="remark" size="small" class="contact-detail__remark-input" @keyup.enter="saveRemark"
-            @blur="cancelEdit" />
+          <el-input
+            v-else
+            v-model="remark"
+            size="small"
+            class="contact-detail__remark-input"
+            @keyup.enter="saveRemark"
+            @blur="cancelEdit"
+          />
         </InfoRow>
 
         <InfoRow v-if="friendInfo.name" :label="$t('pages.contacts.info.nicknameLabel')">
@@ -49,10 +53,10 @@
           {{ friendInfo.location }}
         </InfoRow>
 
-        <InfoRow v-if="friendInfo.selfSignature" :label="$t('pages.contacts.info.signatureLabel')"
-          class="contact-detail__signature">
-          {{ friendInfo.selfSignature }}
-        </InfoRow>
+        <div v-if="friendInfo.selfSignature" class="contact-detail__signature">
+          <span class="contact-detail__signature-label">{{ $t('pages.contacts.info.signatureLabel') }}</span>
+          <span class="contact-detail__signature-text">{{ friendInfo.selfSignature }}</span>
+        </div>
       </div>
 
       <!-- 操作按钮 -->
@@ -90,14 +94,14 @@ interface Friend {
   friendId?: string;
   location?: string;
   selfSignature?: string;
-  remark?: string;
+  alias?: string;
 }
 
 // ========================= 内联组件 =========================
 const InfoRow = (props: { label: string }, { slots }: { slots: any }) => {
   return h("div", { class: "contact-detail__row" }, [
     h("strong", { class: "no-select" }, props.label),
-    h("span", {}, slots.default?.()),
+    h("span", { class: "contact-detail__row-value" }, slots.default?.()),
   ]);
 };
 
@@ -120,7 +124,7 @@ const isEditingRemark = ref(false);
 watch(
   friendInfo,
   (info) => {
-    remark.value = info?.remark ?? info?.name ?? "";
+    remark.value = info?.alias ?? info?.name ?? "";
   },
   { immediate: true }
 );
@@ -130,7 +134,7 @@ const startEditRemark = () => {
 };
 
 const cancelEdit = () => {
-  remark.value = friendInfo.value?.remark ?? friendInfo.value?.name ?? "";
+  remark.value = friendInfo.value?.alias ?? friendInfo.value?.name ?? "";
   isEditingRemark.value = false;
 };
 
@@ -181,31 +185,40 @@ const handleCall = async () => {
 
 <style lang="scss" scoped>
 .contact-detail {
-  min-height: calc(100vh - 80px);
+  min-height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 28px;
-  margin-top: -50px;
+  padding: 32px 48px;
   box-sizing: border-box;
+  background: var(--ui-bg-page);
 
   &__card {
-    width: 600px;
+    width: 560px;
     max-width: calc(100% - 32px);
-    border-radius: 5px;
-    transition: box-shadow 0.18s ease;
-
-    &:hover {
-      box-shadow: 0 12px 36px rgba(16, 24, 40, 0.08);
-    }
+    overflow: hidden;
+    background: var(--ui-bg-surface);
+    border: 1px solid var(--ui-border-light);
+    border-radius: var(--ui-radius-md);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.04);
   }
 
   &__header {
-    margin-bottom: 8px;
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 18px;
+    align-items: center;
+    padding: 22px 28px 20px;
+    border-bottom: 1px solid var(--ui-border-light);
+  }
+
+  &__avatar {
+    width: 72px;
+    height: 72px;
   }
 
   &__meta {
-    padding-left: 12px;
+    min-width: 0;
   }
 
   &__name-row {
@@ -215,9 +228,10 @@ const handleCall = async () => {
   }
 
   &__name {
-    font-size: 18px;
-    font-weight: 700;
-    color: #111827;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--ui-text-primary);
+    line-height: 28px;
     max-width: 100%;
     white-space: nowrap;
     overflow: hidden;
@@ -225,63 +239,99 @@ const handleCall = async () => {
   }
 
   &__gender {
-    width: 18px;
-    height: 18px;
-    opacity: 0.85;
+    width: 17px;
+    height: 17px;
+    opacity: 0.78;
   }
 
   &__id {
-    margin-top: 6px;
-    color: #6b6b6b;
-    font-size: 13px;
+    margin-top: 8px;
+    color: var(--ui-text-secondary);
+    font-size: 14px;
+    line-height: 20px;
   }
 
   &__info {
-    margin-bottom: 12px;
+    padding: 18px 28px 0;
   }
 
   &__row {
-    display: flex;
-    gap: 8px;
-    align-items: flex-start;
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    column-gap: 22px;
+    align-items: center;
+    min-height: 36px;
     font-size: 14px;
-    color: #333;
-    margin-bottom: 8px;
+    color: var(--ui-text-primary);
 
     strong {
-      color: #6b6b6b;
-      min-width: 84px;
+      color: var(--ui-text-secondary);
+      font-weight: 500;
+      text-align: right;
     }
+  }
+
+  &__row-value {
+    min-width: 0;
+    color: var(--ui-text-primary);
+    overflow-wrap: anywhere;
   }
 
   &__remark {
     cursor: pointer;
-    color: var(--main-text-color);
+    color: var(--ui-text-primary);
+
+    &:hover {
+      color: var(--content-active-color, #409eff);
+    }
   }
 
   &__edit-icon {
-    font-size: 12px;
-    color: #6b6b6b;
-    margin-left: 4px;
+    font-size: 13px;
+    color: var(--ui-text-secondary);
+    margin-left: 6px;
+    vertical-align: -2px;
   }
 
   &__remark-input {
-    max-width: 220px;
+    max-width: 260px;
   }
 
   &__signature {
-    color: #495057;
-    font-style: italic;
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    column-gap: 22px;
+    margin-top: 8px;
+    padding: 12px 0;
+    font-size: 14px;
+
+    &-label {
+      color: var(--ui-text-secondary);
+      font-weight: 500;
+      text-align: right;
+    }
+
+    &-text {
+      display: block;
+      max-width: 100%;
+      color: var(--ui-text-regular);
+      font-style: italic;
+      line-height: 22px;
+      overflow-wrap: anywhere;
+    }
   }
 
   &__actions {
     display: flex;
     justify-content: flex-end;
     gap: 12px;
-    margin-top: 12px;
+    padding: 18px 28px 24px;
 
     .el-button {
-      min-width: 110px;
+      min-width: 126px;
+      height: 36px;
+      border-radius: 6px;
+      font-weight: 500;
     }
   }
 
@@ -294,14 +344,36 @@ const handleCall = async () => {
 }
 
 @media (max-width: 520px) {
-  .contact-detail__card {
-    width: 92%;
+  .contact-detail {
+    padding: 24px 16px;
 
-    .contact-detail__actions {
+    &__card {
+      width: 100%;
+      max-width: none;
+    }
+
+    &__header {
+      grid-template-columns: 64px minmax(0, 1fr);
+      gap: 16px;
+      padding: 22px 20px 20px;
+    }
+
+    &__info {
+      padding: 18px 20px 0;
+    }
+
+    &__row,
+    &__signature {
+      grid-template-columns: 68px minmax(0, 1fr);
+      column-gap: 14px;
+    }
+
+    &__actions {
       justify-content: center;
+      padding: 20px;
 
       .el-button {
-        min-width: 86px;
+        min-width: 108px;
       }
     }
   }

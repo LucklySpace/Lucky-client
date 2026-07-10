@@ -11,19 +11,22 @@
           <i :style="{ transform: sectionState[key] ? 'rotate(90deg)' : 'rotate(0deg)' }" class="iconfont icon-right" />
         </span>
         <span>{{ sectionTitles[key] }}</span>
-        <span v-if="sectionCounts[key]" :class="{ 'contact-list__count--new': key === 'newFriends' && !store.ignore }"
+        <span
+v-if="sectionCounts[key]" :class="{ 'contact-list__count--new': key === 'newFriends' && !store.ignore }"
           class="contact-list__count">
           {{ sectionCounts[key] }}
         </span>
       </div>
 
       <!-- 虚拟列表 -->
-      <VirtualList v-if="sectionState[key]" :buffer="5" :item-height="64" :items="store[key] ?? []"
-        root-selector=".contact-list">
+      <VirtualList
+v-if="sectionState[key]" :buffer="5" :itemHeight="64" :items="store[key] ?? []"
+        rootSelector=".contact-list">
         <template #default="{ item }">
           <li class="contact-list__item" @click="handleItemClick(item, key)">
             <div class="contact-list__item-content no-select">
-              <Avatar :avatar="item.avatar || ''" :name="getDisplayName(item, key)" :width="36" :borderRadius="6"
+              <Avatar
+:avatar="item.avatar || ''" :name="getDisplayName(item, key)" :width="36" :borderRadius="6"
                 :backgroundColor="key === 'groups' ? '#ffb36b' : undefined" />
               <span class="contact-list__name">{{ truncateName(getDisplayName(item, key)) }}</span>
               <span v-if="item.message" class="contact-list__message">{{ item.message }}</span>
@@ -52,7 +55,7 @@ interface ContactItem {
   groupId?: string;
   name?: string;
   groupName?: string;
-  remark?: string;
+  alias?: string;
   avatar?: string;
   message?: string;
   memberCount?: number;
@@ -134,7 +137,7 @@ const getGroupName = (item: ContactItem): string => {
 };
 
 const getDisplayName = (item: ContactItem, key: SectionKey): string => {
-  return key === "groups" ? getGroupName(item) : (item?.remark ?? item?.name ?? "");
+  return key === "groups" ? getGroupName(item) : (item?.alias ?? item?.name ?? "");
 };
 
 // ========================= 生命周期 =========================
@@ -248,7 +251,7 @@ const VirtualList = defineComponent({
       if (rafId) cancelAnimationFrame(rafId);
     });
 
-    watch(() => props.items, () => nextTick(recomputeRange), { deep: true });
+    watch(() => props.items, async () => { await nextTick(); recomputeRange(); }, { deep: true });
 
     return () => {
       const slice = (props.items ?? []).slice(startIndex.value, endIndex.value);

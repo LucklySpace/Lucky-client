@@ -1,5 +1,6 @@
 <template>
-  <div :id="`message-${message.messageId}`" v-context-menu="menuConfig"
+  <div
+:id="`message-${message.messageId}`" v-context-menu="menuConfig"
     v-memo="[message.messageId, message.isOwner, message.messageTime, linkMeta?.url, replyInfo?.messageId]"
     :class="bubbleClass" class="message-bubble" @click="handleLinkClick">
 
@@ -39,7 +40,10 @@
 import { Events, MessageContentType } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { fetchLinkMeta, isPureUrl, type LinkMeta } from "@/hooks/useLinkPreview";
+import { useLogger } from "@/hooks/useLogger";
+import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { useMessageSelection } from "@/hooks/useMessageSelection";
 import { useChatStore } from "@/store/modules/chat";
 import ClipboardManager from "@/utils/Clipboard";
 import { storage } from "@/utils/Storage";
@@ -81,11 +85,11 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+const logger = useLogger();
 const chatStore = useChatStore();
 
 // ===================== 常量 =====================
 
-const RECALL_TIME_LIMIT = Number(import.meta.env.VITE_MESSAGE_RECALL_TIME) || 120000;
 const URL_SCHEMES = ["https://", "http://", "ftp://", "ftps://"] as const;
 const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 
@@ -115,28 +119,19 @@ const processedText = computed(() => {
   return urlToLink(escapeHtml(rawText.value));
 });
 
-const isOwner = computed(() => {
-  const msg = props.message;
-  if (typeof msg.isOwner === "boolean") return msg.isOwner;
-  const currentUserId = storage.get("userId");
-  return currentUserId != null && String(msg.fromId) === String(currentUserId);
-});
-
-const canRecall = computed(() => {
-  if (!isOwner.value) return false;
-  const elapsed = Date.now() - (props.message.messageTime || 0);
-  return elapsed >= 0 && elapsed <= RECALL_TIME_LIMIT;
-});
+const canRecall = computed(() => canRecallMessage(props.message));
+const { enter: enterSelection } = useMessageSelection();
 
 const actionHandlers: Record<string, (msg: Message) => void | Promise<void>> = {
   reply: (msg) => handleReply(msg),
   forward: (msg) => handleForward(msg),
+  multiSelect: (msg) => enterSelection(msg as never),
   copy: (msg) => handleCopy(msg),
   copyLink: async () => {
     const url = linkMeta.value?.url;
     if (!url) return;
     await ClipboardManager.writeText(url);
-    useLogger().prettySuccess("copy link success", url);
+    logger.prettySuccess("bubble", "复制链接成功", url);
   },
   recall: (msg) => {
     globalEventBus.emit(Events.MESSAGE_RECALL, msg);
@@ -153,6 +148,7 @@ const { menuConfig, setTarget } = useMessageContextMenu<Message>({
     const options = [
       { label: t("components.bubble.reply.action", "Reply"), value: "reply" },
       { label: t("common.actions.forward", "Forward"), value: "forward" },
+      { label: t("components.message.multiSelect"), value: "multiSelect" },
       { label: t("common.actions.copy", "Copy"), value: "copy" },
       { label: t("common.actions.delete", "Delete"), value: "delete" }
     ];
@@ -231,7 +227,7 @@ const openLink = async () => {
     try {
       await openUrl(linkMeta.value.url);
     } catch (e) {
-      console.warn("打开链接失败:", e);
+      logger.warn("bubble", "打开链接失败", e);
     }
   }
 };
@@ -250,14 +246,9 @@ function handleReply(msg: Message): void {
   });
 }
 
-/** 处理转发消息 */
+/** 处理转发消息：携带完整源消息，转发时全类型保真 */
 function handleForward(msg: Message) {
-  globalEventBus.emit(Events.MESSAGE_FORWARD, {
-    type: 'text',
-    content: msg.messageBody?.text,
-    id: msg.fromId,
-    name: msg.name,
-  })
+  globalEventBus.emit(Events.MESSAGE_FORWARD, { messages: [msg] });
 }
 
 async function handleCopy(msg: Message): Promise<void> {
@@ -266,7 +257,7 @@ async function handleCopy(msg: Message): Promise<void> {
   if (msg.messageContentType === MessageContentType.TEXT.code) {
     const text = extractMessageText(msg.messageBody, "text");
     await ClipboardManager.writeText(text);
-    useLogger().prettySuccess("copy text success", text);
+    logger.prettySuccess("bubble", "复制文本成功", text);
   }
 }
 
@@ -292,7 +283,7 @@ async function handleLinkClick(e: MouseEvent): Promise<void> {
   try {
     await openSafeUrl(url);
   } catch {
-    console.warn("链接打开失败:", url);
+    logger.warn("bubble", "链接打开失败", url);
   }
 }
 

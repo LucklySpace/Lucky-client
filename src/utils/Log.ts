@@ -88,7 +88,7 @@ class Log {
         `%c ${String(title)}`,
         `background: ${color}; border: 1px solid ${color}; padding: 1px; border-radius: 4px; color: #fff;`
       );
-      Array.isArray(data) ? console.table(data) : console.dir(data);
+      if (Array.isArray(data)) console.table(data); else console.dir(data);
       console.groupEnd();
     } else {
       // 基本类型时，将标题与内容分段打印，先标题后内容

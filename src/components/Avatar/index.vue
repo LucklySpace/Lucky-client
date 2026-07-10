@@ -1,29 +1,35 @@
 <template>
-  <div class="avatar-container" :class="[
+  <div
+class="avatar-container" :class="[
     `avatar--${shape}`,
     `avatar--${sizeType}`,
     { 'avatar--loading': isLoading }
   ]" :style="containerStyle">
-    <el-image v-if="avatarSrc" :src="avatarSrc" :alt="altText" class="avatar-image" :fit="fit" loading="lazy"
+    <el-image
+v-if="avatarSrc" :src="avatarSrc" :alt="altText" class="avatar-image" :fit="fit" loading="lazy"
       @load="handleImageLoad" @error="handleImageError">
       <template #placeholder>
-        <avatar-fallback :name="name" :size="computedSize" :shape="shape" :color="color"
-          :background-color="backgroundColor" />
+        <AvatarFallback
+:name="name" :size="computedSize" :shape="shape" :color="color"
+          :backgroundColor="backgroundColor" />
       </template>
       <template #error>
-        <avatar-fallback :name="name" :size="computedSize" :shape="shape" :color="color"
-          :background-color="backgroundColor" />
+        <AvatarFallback
+:name="name" :size="computedSize" :shape="shape" :color="color"
+          :backgroundColor="backgroundColor" />
       </template>
     </el-image>
 
     <!-- 无图片时显示占位符 -->
-    <avatar-fallback v-else :name="name" :size="computedSize" :shape="shape" :color="color"
-      :background-color="backgroundColor" />
+    <AvatarFallback
+v-else :name="name" :size="computedSize" :shape="shape" :color="color"
+      :backgroundColor="backgroundColor" />
   </div>
 </template>
 
 <script lang="ts" setup>
 import { useAvatar } from "@/hooks/useImageCache";
+import { useLogger } from "@/hooks/useLogger";
 import { computed, ref, watch } from "vue";
 
 // 修复：直接自定义 ImageFit 类型（兼容所有 Element Plus 版本）
@@ -77,6 +83,8 @@ const emit = defineEmits<{
   /** 头像加载完成（成功/失败）回调 */
   ready: [];
 }>();
+
+const logger = useLogger();
 
 // 响应式状态
 const isLoading = ref(false);
@@ -143,7 +151,7 @@ const handleImageError = (evt: Event) => {
 
   // 可选：获取详细错误信息
   const errorEvent = evt as ErrorEvent;
-  console.error('Avatar image load failed:', errorEvent.message);
+  logger.error('avatar', '头像图片加载失败', errorEvent.message);
 };
 
 // 监听头像地址变化

@@ -2,7 +2,12 @@
 
 // 常量和类型
 import { Events, MessageContentType, MessageType } from "@/constants";
-import { IMessage, IMessageAction, IMGroupMessage, IMSingleMessage } from "./models";
+import type { MessageRecordVo } from "@/types/apiVo";
+import type { BusinessNotificationEvent } from "@/types/message";
+import { sendNativeNotification } from "@/utils/nativeNotify";
+import { ElNotification } from "element-plus";
+import type { IMGroupMessage, IMSingleMessage } from "./models";
+import { IMessage, IMessageAction } from "./models";
 
 // 数据库
 import { initDatabase, useMappers } from "@/database";
@@ -11,10 +16,11 @@ import { initDatabase, useMappers } from "@/database";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useIdleTaskExecutor } from "@/hooks/useIdleTaskExecutor";
 import { initAllCache } from "@/hooks/useImageCache";
-import { useGlobalScheduler } from "@/hooks/useScheduler";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { useTray } from "@/hooks/useTray";
 import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
+import { wsRequestRegistry } from "@/hooks/useWsRequest";
+import type { IMessageEnvelope } from "@/types/ws";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
 
 // i18n
@@ -41,30 +47,21 @@ import { CreateScreenWindow } from "@/windows/screen";
 
 // API 和 Tauri
 import api from "@/api/index";
+import type Chats from "@/database/entity/Chats";
+import {
+  groupEntitiesFromHistory,
+  messageBodyTextForFts,
+  singleEntitiesFromHistory,
+  toChatEntities,
+} from "@/database/sync/toEntity";
+import { hydrateSessionIdCache, ingestChatSessionList, resolveSessionId } from "@/utils/chatCommand";
+import { boot, withBootTiming } from "@/utils/logMessage";
+import { resolveBusinessNotificationRoute } from "@/utils/businessNotification";
+import { toHistoryChatType } from "@/utils/messageCommand";
 import { downloadDir } from "@tauri-apps/api/path";
 import { exit } from "@tauri-apps/plugin-process";
 
 // ==================== 工具函数 ====================
-
-/** 性能计时装饰器 - 简化重复的计时逻辑 */
-async function withTiming<T>(
-  tag: string,
-  label: string,
-  fn: () => Promise<T>,
-  log: ReturnType<typeof useLogger>
-): Promise<T> {
-  const t0 = performance.now();
-  try {
-    const result = await fn();
-    log.prettySuccess(tag, `${label}成功`);
-    return result;
-  } catch (err) {
-    log.prettyError(tag, `${label}失败`, err);
-    throw err;
-  } finally {
-    log.prettyInfo(tag, `${label}耗时 ${Math.round(performance.now() - t0)} ms`);
-  }
-}
 
 /** 获取翻译函数 */
 const getT = () => globalI18n.global.t as (key: string) => string;
@@ -97,7 +94,7 @@ const scheduleIdleTask = (fn: () => void, delay = 50) => {
   }
 };
 
-const { connect, disconnect, onMessage } = useWebSocketWorker();
+const { connect, disconnect, onMessage, onReconnect, send, state: wsState } = useWebSocketWorker();
 
 // ==================== 主管理器 ====================
 
@@ -111,26 +108,108 @@ class MainManager {
   private initialized = false;
   private initPromise: Promise<void> | null = null;
 
+  // ====== 命名常量（取代魔法数字） ======
+  /** IdleTaskExecutor 每帧最大工作时间 */
+  private static readonly IDLE_WORK_TIME = 12;
+  /** 消息队列每帧最大执行时间 (ms) */
+  private static readonly QUEUE_MAX_FRAME_TIME = 6;
+  /** 消息队列初始批大小 */
+  private static readonly QUEUE_INIT_BATCH = 20;
+  /** 消息队列最大批大小 */
+  private static readonly QUEUE_MAX_BATCH = 200;
+  /** 消息队列背压阈值 */
+  private static readonly QUEUE_BACKPRESSURE = 500;
+  /** ACK 去重集合上限 */
+  private static readonly ACKED_IDS_MAX_SIZE = 2000;
+  /** 历史消息同步每页数量 */
+  private static readonly HISTORY_PAGE_LIMIT = 100;
+  /** 空闲任务调度延迟 — 首波 */
+  private static readonly IDLE_TASK_DELAY_FIRST = 50;
+  /** 空闲任务调度延迟 — 第二波 */
+  private static readonly IDLE_TASK_DELAY_SECOND = 200;
+  /** 空闲任务调度延迟 — 第三波 */
+  private static readonly IDLE_TASK_DELAY_THIRD = 500;
+  /** 离线消息同步最大并发数 */
+  private static readonly MAX_CONCURRENT_SYNC = 5;
+
+  // ====== 消息处理器分发表 ======
+  private static readonly MESSAGE_HANDLERS: Record<number, (data: any, code: number, ctx: MainManager, msg: IMessageEnvelope) => Promise<void> | void> = {
+    [MessageType.REGISTER_SUCCESS.code]: (_, __, ctx) => ctx.triggerOfflineReplay(),
+    [MessageType.HEART_BEAT_PONG.code]: () => { /* noop */ },
+    [MessageType.REGISTER_FAILED.code]: (_, __, ctx) => ctx.log.prettyError("ws", boot.fail("连接注册")),
+    [MessageType.HEART_BEAT_FAILED.code]: (_, __, ctx) => ctx.log.prettyWarn("ws", boot.fail("心跳")),
+    [MessageType.FORCE_LOGOUT.code]: (data, __, ctx) => ctx.stores.user.forceLogout(data?.message || "您的账号在其他设备登录"),
+    [MessageType.LOGIN_EXPIRED.code]: (_, __, ctx) => ctx.stores.user.forceLogout("登录已过期，请重新登录"),
+    [MessageType.REFRESH_TOKEN.code]: (_, __, ctx) => ctx.stores.user.refreshToken(),
+    // 多端已读同步：本人任一设备已读 → 更新本地已读游标与未读
+    [MessageType.READ_CURSOR_UPDATED.code]: (data, __, ctx) => ctx.stores.chat.handleApplyReadCursor(data),
+    // 上行受理回执：按 requestId 兑现对应的发送 Promise（详见 useWsRequest）。
+    // requestId 优先取自 data（im-message 回推路径只在 data 里带），回退到信封顶层（im-connect 直发路径）。
+    [MessageType.ACK_RESP.code]: (data, __, ___, msg) => {
+      const requestId = data?.requestId ?? msg?.requestId ?? msg?.request_id;
+      if (requestId) wsRequestRegistry.resolve(String(requestId), data);
+    },
+    // 上行业务失败：reject 对应发送 Promise，交由 UI 提示
+    [MessageType.SEND_FAILED.code]: (data, __, ___, msg) => {
+      const requestId = data?.requestId ?? msg?.requestId ?? msg?.request_id;
+      const reason = data?.reason ?? msg?.message;
+      if (requestId) wsRequestRegistry.reject(String(requestId), reason);
+    },
+    // 业务实时通知（好友/群状态变更）：按 eventType 刷新对应本地列表
+    [MessageType.BUSINESS_NOTIFICATION.code]: (data, __, ctx) => ctx.handleBusinessNotification(data),
+    // 系统通知（公告/维护/登录提醒等）：展示 title/content，尊重 silent/priority
+    [MessageType.SYSTEM_NOTIFICATION.code]: (data, __, ctx) => ctx.handleSystemNotification(data),
+    [MessageType.SINGLE_MESSAGE.code]: (data, code, ctx) => ctx.handleChatMessage(code, data),
+    [MessageType.GROUP_MESSAGE.code]: (data, code, ctx) => ctx.handleChatMessage(code, data),
+    [MessageType.VIDEO_MESSAGE.code]: (data, __, ctx) => ctx.stores.call.handleCallMessage(data),
+    [MessageType.GROUP_OPERATION.code]: (data, code, ctx) => ctx.stores.group.applyGroupOperation(code, data),
+    [MessageType.MESSAGE_OPERATION.code]: (data, __, ctx) => {
+      ctx.stores.message.handleReCallMessage(IMessageAction.fromPlain(data));
+    },
+  };
+
+  // ====== 消息优先级映射 ======
+  private static readonly MESSAGE_PRIORITIES: Record<number, number> = {
+    [MessageType.FORCE_LOGOUT.code]: Priority.URGENT,
+    [MessageType.LOGIN_EXPIRED.code]: Priority.URGENT,
+    [MessageType.VIDEO_MESSAGE.code]: Priority.HIGH,
+    [MessageType.HEART_BEAT_PONG.code]: Priority.LOW,
+    [MessageType.REGISTER_SUCCESS.code]: Priority.LOW,
+  };
+
   // 延迟初始化的依赖
   private readonly log = useLogger();
-  private readonly exec = useIdleTaskExecutor({ maxWorkTimePerIdle: 12 });
+  private readonly exec = useIdleTaskExecutor({ maxWorkTimePerIdle: MainManager.IDLE_WORK_TIME });
   private readonly messageQueue = new MessageQueue<any>({
-    maxFrameTime: 6, // 每帧最多 6ms，保证 60fps
-    initialBatchSize: 20, // 初始批大小
-    maxBatchSize: 200, // 高峰期最大批量
-    backpressureThreshold: 500, // 背压阈值
-    enablePriority: true, // 启用优先级
+    maxFrameTime: MainManager.QUEUE_MAX_FRAME_TIME,
+    initialBatchSize: MainManager.QUEUE_INIT_BATCH,
+    maxBatchSize: MainManager.QUEUE_MAX_BATCH,
+    backpressureThreshold: MainManager.QUEUE_BACKPRESSURE,
+    enablePriority: true,
   }, async batch => {
     for (const item of batch) {
       try {
         await this.processQueuedMessage(item);
       } catch (error) {
-        this.log.prettyError("websocket", "消息处理失败", error);
+        this.log.prettyError("ws", "消息处理失败", error);
       }
     }
   });
   private readonly tray = useTray();
   private readonly tauriEvent = useTauriEvent();
+  /** 轻量 ACK 去重（与 lucky-mobile ChatCoordinatorController 对齐） */
+  private readonly ackedMessageIds = new Set<string>();
+  /** 是否已在本轮连接中触发过离线补发 */
+  private offlineReplayTriggered = false;
+
+  /** 事件监听器引用表（用于 destroy 时清理） */
+  private readonly eventHandlers = new Map<string, (...args: any[]) => void>();
+  /** WebSocket 消息订阅取消函数 */
+  private wsUnsubscribe: (() => void) | null = null;
+  /** WS 重连事件取消订阅函数 */
+  private wsReconnectUnsubscribe: (() => void) | null = null;
+  /** WS 初始化重试定时器（token 未就绪/首连失败时的退避重试） */
+  private wsInitRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Store 实例
   private readonly stores = {
@@ -161,7 +240,7 @@ class MainManager {
 
     this.initPromise = (async () => {
       const t0 = performance.now();
-      this.log.prettyInfo("core", "客户端初始化开始");
+      this.log.prettyInfo("core", boot.start("客户端初始化"));
 
       try {
         // 1. 初始化语言
@@ -176,10 +255,8 @@ class MainManager {
         // 4. 初始化聊天存储
         await this.initChatStore();
 
-        // 5. 初始化 WebSocket
-        void this.initWebSocket().catch(err => {
-          this.log.prettyWarn("ws", "WebSocket 初始化失败（已降级为离线模式）", err);
-        });
+        // 5. 初始化 WebSocket（弹性重试：token 未就绪/首连失败会退避重试，不阻塞主流程）
+        void this.initWebSocketResilient();
 
         // 6. 初始化其他依赖
         this.initEventListeners();
@@ -189,11 +266,11 @@ class MainManager {
 
         this.initialized = true;
 
-        this.log.prettySuccess("core", `客户端初始化完成（${Math.round(performance.now() - t0)} ms）`);
+        this.log.prettySuccess("core", boot.done("客户端初始化", Math.round(performance.now() - t0)));
 
       } catch (err) {
         this.initialized = false;
-        this.log.prettyError("core", "客户端初始化致命错误", err);
+        this.log.prettyError("core", boot.fail("客户端初始化", Math.round(performance.now() - t0)), err);
         throw err;
       }
     })().finally(() => {
@@ -205,35 +282,62 @@ class MainManager {
 
   /** 销毁资源 */
   async destroy(): Promise<void> {
-    this.log.prettyInfo("core", "开始清理资源");
+    this.log.prettyInfo("core", boot.start("资源清理"));
     try {
+      // WebSocket 清理
       disconnect();
+      this.wsUnsubscribe?.();
+      this.wsUnsubscribe = null;
+
+      // WS 重连监听清理
+      this.wsReconnectUnsubscribe?.();
+      this.wsReconnectUnsubscribe = null;
+
+      // WS 初始化重试定时器清理
+      if (this.wsInitRetryTimer) {
+        clearTimeout(this.wsInitRetryTimer);
+        this.wsInitRetryTimer = null;
+      }
+
+      // 事件监听器清理
+      this.eventHandlers.forEach((handler, event) => {
+        globalEventBus.off(event, handler);
+      });
+      this.eventHandlers.clear();
+
+      // 消息队列清理
+      this.messageQueue.stopAndClear("MainManager destroyed");
+
       this.initialized = false;
-      this.log.prettySuccess("core", "资源清理完成");
+      this.log.prettySuccess("core", boot.done("资源清理"));
     } catch (err) {
-      this.log.prettyError("core", "资源清理失败", err);
+      this.log.prettyError("core", boot.fail("资源清理"), err);
     }
   }
 
   // ==================== 关键路径初始化 ====================
 
   private initLanguage(): void {
-    this.log.prettyInfo("i18n", "语言初始化完成");
+    this.log.prettyDebug("i18n", boot.done("语言环境确认"));
   }
 
   private initUser(): Promise<void> {
-    return withTiming(
+    return withBootTiming(
       "user",
-      "用户信息初始化",
+      "用户信息加载",
       async () => {
-        await this.stores.user.handleGetUserInfo();
+        await this.stores.user.initSession();
       },
       this.log
     );
   }
 
   private initDatabase(): Promise<void> {
-    return withTiming(
+    // 未登录时跳过数据库初始化（登录后会重新初始化）
+    if (!this.stores.user.userId) {
+      return Promise.resolve();
+    }
+    return withBootTiming(
       "db",
       "数据库初始化",
       () => initDatabase(this.stores.user.userId, { deferFTS: true }),
@@ -242,50 +346,23 @@ class MainManager {
   }
 
   private initChatStore(): Promise<void> {
-    return withTiming("chat", "聊天存储初始化", () => this.stores.chat.handleInitChat(), this.log);
-  }
-
-  /**
-   * 初始化定时任务（按需启用）
-   * @deprecated 暂时禁用，在 initClient 中取消注释 this.initScheduler() 来启用
-   */
-  // @ts-expect-error 保留备用，暂未启用
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  private initScheduler(): Promise<void> {
-    return withTiming(
-      "scheduler",
-      "定时任务初始化",
-      () =>
-        Promise.resolve().then(() => {
-          const scheduler = useGlobalScheduler({
-            onTick: ({ taskId }) => {
-              if (taskId === "refresh") {
-                this.syncFriends();
-              }
-            },
-            onCompleted: () => { /* 任务完成回调 */ },
-          });
-
-          // 定时刷新任务：每 30 秒执行
-          scheduler.startInterval("refresh", 30000, { immediate: true });
-        }),
-      this.log
-    );
+    return withBootTiming("chat", "会话存储初始化", () => this.stores.chat.handleInitChat(), this.log);
   }
 
   initImageCache() {
-    return withTiming("image", "图片缓存初始化", () => initAllCache(this.stores.user.userId), this.log);
+    return withBootTiming("image", "图片缓存初始化", () => initAllCache(this.stores.user.userId), this.log);
   }
 
   /**
    * 初始化 WebSocket 连接
    * - 先注册消息处理回调，再建立连接
    * - 添加用户认证参数
+   * - 保存取消订阅函数，启动重连状态监听
    */
   private async initWebSocket(): Promise<void> {
-    return withTiming(
+    return withBootTiming(
       "ws",
-      "WebSocket初始化",
+      "WebSocket 连接",
       async () => {
         const currentUserId = this.stores.user.userId;
         const accessToken = await this.stores.user.getAccess();
@@ -298,8 +375,10 @@ class MainManager {
         url.searchParams.append("uid", currentUserId);
         url.searchParams.append("token", accessToken);
 
-        onMessage((e: any) => {
-          this.log.prettyInfo("websocket", "收到 WebSocket 消息:", e);
+        // 保存取消订阅函数，避免事件泄漏
+        this.wsUnsubscribe?.();
+        this.wsUnsubscribe = onMessage((e: IMessageEnvelope) => {
+          this.log.prettyDebug("ws", "收到消息", e);
           this.handleMessage(e);
         });
 
@@ -310,27 +389,71 @@ class MainManager {
             data: "registrar",
             deviceType: import.meta.env.VITE_DEVICE_TYPE,
           },
-          heartbeat: { code: MessageType.HEART_BEAT.code, token: accessToken, data: "heartbeat" },
+          heartbeat: { code: MessageType.HEART_BEAT_PING.code, token: accessToken, data: "heartbeat" },
           interval: import.meta.env.VITE_API_SERVER_HEARTBEAT,
           protocol: import.meta.env.VITE_API_PROTOCOL_TYPE,
+        });
+
+        // 订阅重连事件（事件驱动，替代 3s 轮询）：重连后仅重置补发标记，
+        // 由随后到达的 REGISTER_SUCCESS 统一触发离线补发，避免在重新注册完成前补发导致丢失。
+        this.wsReconnectUnsubscribe?.();
+        this.wsReconnectUnsubscribe = onReconnect(() => {
+          this.log.prettyInfo("ws", "检测到 WebSocket 重连成功");
+          this.offlineReplayTriggered = false;
         });
       },
       this.log
     );
   }
 
+  /**
+   * 弹性初始化 WebSocket：带退避重试。
+   *
+   * 刷新页面后 access token 可能已过期或 Stronghold 尚未就绪，`getAccess()` 返回 null 使
+   * {@link initWebSocket} 抛错。原来是一次性 `.catch` 降级离线、永不重试 → 表现为“刷新后连不上”。
+   * 这里失败时先触发一次 token 刷新（异步，内部会 wsUpdateToken），再退避重试，直到成功或达上限。
+   */
+  private async initWebSocketResilient(attempt = 0): Promise<void> {
+    const MAX_ATTEMPTS = 8;
+    try {
+      await this.initWebSocket();
+      this.log.prettySuccess("ws", "WebSocket 初始化成功");
+    } catch (err) {
+      if (attempt >= MAX_ATTEMPTS) {
+        this.log.prettyWarn("ws", `WebSocket 初始化连续 ${MAX_ATTEMPTS} 次失败，降级为离线模式`, err);
+        return;
+      }
+      // token 缺失/过期：触发一次刷新（fire-and-forget，成功后会 wsUpdateToken，下一次重试即可拿到有效 token）
+      try { this.stores.user.refreshToken(); } catch { /* 刷新自身失败不阻断重试 */ }
+      const delay = Math.min(1000 * 2 ** attempt, 15000);
+      this.log.prettyWarn("ws", `WebSocket 初始化失败，${delay}ms 后重试（第 ${attempt + 1} 次）`, err);
+      this.wsInitRetryTimer = setTimeout(() => {
+        void this.initWebSocketResilient(attempt + 1);
+      }, delay);
+    }
+  }
+
   private initEventListeners(): void {
-    globalEventBus.on(Events.MESSAGE_RECALL, payload => {
+    const onRecall = (payload: any) => {
       this.stores.message.handleSendRecallMessage(payload);
-    });
-    globalEventBus.on(Events.MESSAGE_DELETE, payload => {
+    };
+    this.eventHandlers.set(Events.MESSAGE_RECALL, onRecall);
+    globalEventBus.on(Events.MESSAGE_RECALL, onRecall);
+
+    const onDelete = (payload: any) => {
       this.stores.message.handleDeleteMessageFromList(payload);
-    });
-    globalEventBus.on(Events.MESSAGE_UPDATE, payload => {
+    };
+    this.eventHandlers.set(Events.MESSAGE_DELETE, onDelete);
+    globalEventBus.on(Events.MESSAGE_DELETE, onDelete);
+
+    const onUpdate = (payload: any) => {
       if (!payload?.message || !payload?.patch) return;
       this.stores.message.handleUpdateMessage(payload.message, payload.patch);
-    });
-    globalEventBus.on(Events.GROUP_INVITE_APPROVE, async payload => {
+    };
+    this.eventHandlers.set(Events.MESSAGE_UPDATE, onUpdate);
+    globalEventBus.on(Events.MESSAGE_UPDATE, onUpdate);
+
+    const onGroupInvite = async (payload: any) => {
       if (!payload?.params) return;
       try {
         await this.stores.group.approveInvite(payload.params);
@@ -338,56 +461,79 @@ class MainManager {
       } catch (err) {
         payload.reject?.(err);
       }
-    });
+    };
+    this.eventHandlers.set(Events.GROUP_INVITE_APPROVE, onGroupInvite);
+    globalEventBus.on(Events.GROUP_INVITE_APPROVE, onGroupInvite);
   }
 
   // ==================== 后台任务 ====================
 
   private initBackgroundTasks(): void {
     scheduleIdleTask(async () => {
-      this.log.prettyInfo("background", "开始后台任务");
+      this.log.prettyInfo("background", boot.start("后台任务"));
 
       const firstWave = [this.initDownloadPath(), this.initSystemTray(), this.initShortcuts()];
       const firstResults = await Promise.allSettled(firstWave);
       firstResults.forEach((r, i) => {
-        if (r.status === "rejected") this.log.prettyWarn("background", `后台任务(优先) #${i} 失败`, r.reason);
+        if (r.status === "rejected") this.log.prettyWarn("background", `优先任务 #${i + 1} 失败`, r.reason);
       });
+    }, MainManager.IDLE_TASK_DELAY_FIRST);
 
-      scheduleIdleTask(() => {
-        void this.initImageCache().catch(err => {
-          this.log.prettyWarn("image", "图片缓存初始化失败", err);
-        });
-      }, 200);
+    scheduleIdleTask(() => {
+      this.initImageCache().catch(err => {
+        this.log.prettyWarn("image", "图片缓存初始化失败", err);
+      });
+    }, MainManager.IDLE_TASK_DELAY_SECOND);
 
-      scheduleIdleTask(async () => {
-        const secondWave = [this.syncAllData()];
-        const secondResults = await Promise.allSettled(secondWave);
-        secondResults.forEach((r, i) => {
-          if (r.status === "rejected") this.log.prettyWarn("background", `后台任务(延后) #${i} 失败`, r.reason);
-        });
-        this.log.prettySuccess("background", "后台任务完成");
-      }, 500);
-    });
+    scheduleIdleTask(async () => {
+      const secondWave = [this.syncAllData()];
+      const secondResults = await Promise.allSettled(secondWave);
+      secondResults.forEach((r, i) => {
+        if (r.status === "rejected") this.log.prettyWarn("background", `延后任务 #${i + 1} 失败`, r.reason);
+      });
+      this.log.prettySuccess("background", boot.done("后台任务"));
+    }, MainManager.IDLE_TASK_DELAY_THIRD);
   }
 
   private async initDownloadPath(): Promise<void> {
     if (ObjectUtils.isEmpty(this.stores.setting.file.path)) {
       this.stores.setting.file.path = await downloadDir();
-      this.log.prettyInfo("file", "下载目录:", this.stores.setting.file.path);
+      this.log.prettyDebug("file", "下载目录已设置", this.stores.setting.file.path);
     }
   }
 
   private async syncAllData(): Promise<void> {
-    return withTiming(
-      "sync",
-      "用户数据同步",
-      () => Promise.all([
+    return withBootTiming("sync", "远端数据同步", async () => {
+      // syncChatSessions 必须先完成（依赖会话数据）
+      await this.syncChatSessions();
+      // 离线消息和好友同步无依赖关系，可并行
+      await Promise.all([
         this.syncOfflineMessages(),
-        this.syncChatSessions(),
-        this.syncFriends(),
-      ]).then(() => { }),
-      this.log
-    );
+        Promise.resolve(this.syncFriends()),
+        this.syncGroupMemberCaches(),
+      ]);
+    }, this.log);
+  }
+
+  private async syncGroupMemberCaches(): Promise<void> {
+    const groupChats = (this.stores.chat.chatList || [])
+      .filter(chat => Number(chat.chatType) === MessageType.GROUP_MESSAGE.code && chat.toId != null);
+    if (!groupChats.length) return;
+
+    const groupIds = Array.from(new Set(groupChats.map(chat => String(chat.toId))));
+    const workerCount = Math.min(3, groupIds.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < groupIds.length) {
+        const groupId = groupIds[cursor++];
+        try {
+          await this.stores.group.syncMembersFromServer(groupId);
+        } catch (err) {
+          this.log.prettyWarn("group", `群成员缓存同步失败: ${groupId}`, err);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, worker));
   }
 
   private syncFriends(): void {
@@ -397,52 +543,112 @@ class MainManager {
     friend.loadContacts();
   }
 
-  private async syncOfflineMessages(): Promise<void> {
-    const { singleMessageMapper, groupMessageMapper } = this.mappers;
+  /** 触发服务端离线消息补发（需在 WS 注册成功后调用） */
+  private triggerOfflineReplay(): void {
+    if (this.offlineReplayTriggered) return;
     const ownerId = this.stores.user.userId;
+    if (!ownerId) return;
+    this.offlineReplayTriggered = true;
+    api.ReplayOfflineMessages({ userId: ownerId }).catch(err => {
+      this.offlineReplayTriggered = false;
+      this.log.prettyWarn("message", "离线消息补发失败", err);
+    });
+  }
 
-    const insertConfig = { ownerId, messageType: 0 };
+  private async syncOfflineMessages(): Promise<void> {
+    const { singleMessageMapper, groupMessageMapper, chatsMapper } = this.mappers;
+    const ownerId = this.stores.user.userId;
+    if (!ownerId) return;
 
-    // 处理私聊消息
-    singleMessageMapper.findLastMessage().then(lastRes => {
+    const chats: Chats[] = (await chatsMapper.selectList()) ?? [];
+    if (!chats.length) {
+      this.log.prettyDebug("message", boot.skip("无本地会话，历史消息"));
+      return;
+    }
 
-      const sequence = lastRes?.sequence ?? 0;
+    // Worker 池模式：固定并发数，共享 chat 迭代器
+    const chatIterator = chats[Symbol.iterator]();
+    const workerCount = Math.min(MainManager.MAX_CONCURRENT_SYNC, chats.length);
+    const workers = Array.from({ length: workerCount }, () =>
+      this.syncChatHistoryWorker(chatIterator, ownerId, singleMessageMapper, groupMessageMapper)
+    );
+    await Promise.all(workers);
 
-      api.GetSingleMessageList({ fromId: ownerId, sequence }).then(async res => {
+    this.log.prettySuccess("message", boot.done("消息历史同步"));
+  }
 
-        if (!res || !Array.isArray(res) || res.length === 0) {
-          this.log.prettyDebug("message", "无新私聊离线消息");
-          return;
+  /**
+   * 单个历史同步 Worker：从共享迭代器不断取 chat 处理，直到耗尽
+   */
+  private async syncChatHistoryWorker(
+    chatIterator: IterableIterator<Chats>,
+    ownerId: string,
+    singleMessageMapper: any,
+    groupMessageMapper: any,
+  ): Promise<void> {
+    for (const chat of chatIterator) {
+      try {
+        const sessionId = await resolveSessionId(chat, ownerId);
+        if (!sessionId) {
+          this.log.prettyWarn("message", `会话 ${chat.chatId} 缺少 sessionId，跳过历史同步`);
+          continue;
         }
 
-        insertConfig.messageType = MessageType.SINGLE_MESSAGE.code;
-        await singleMessageMapper.batchInsert(res as any, insertConfig);
-        singleMessageMapper.batchInsertFTS5(res as any, insertConfig, 200, this.exec);
+        const isSingle = chat.chatType === MessageType.SINGLE_MESSAGE.code;
+        const mapper = isSingle ? singleMessageMapper : groupMessageMapper;
+        const persistCtx = {
+          ownerId,
+          messageTypeCode: chat.chatType,
+          toId: chat.toId,
+          groupId: chat.toId,
+        };
+        let minSequence = isSingle
+          ? await singleMessageMapper.getMaxSequence(String(ownerId), String(chat.toId))
+          : await groupMessageMapper.getMaxSequence(String(ownerId), String(chat.toId));
 
-        this.log.prettyInfo("message", "私聊离线消息同步成功");
-      });
+        while (true) {
+          const query = {
+            messageTypeCode: chat.chatType,
+            chatType: toHistoryChatType(chat.chatType),
+            userId: ownerId,
+            sessionId,
+            minSequence,
+            limit: MainManager.HISTORY_PAGE_LIMIT,
+          };
 
-    });
+          const res = isSingle
+            ? await api.GetSingleMessageList(query)
+            : await api.GetGroupMessageList(query);
 
-    // 处理群聊消息
-    groupMessageMapper.findLastMessage().then(lastRes => {
+          if (!res?.length) break;
 
-      const sequence = lastRes?.sequence ?? 0;
+          const rows = isSingle
+            ? singleEntitiesFromHistory(res as MessageRecordVo[], persistCtx)
+            : groupEntitiesFromHistory(res as MessageRecordVo[], persistCtx);
 
-      api.GetGroupMessageList({ fromId: ownerId, sequence }).then(async res => {
+          await mapper.batchInsert(rows);
 
-        if (!res || !Array.isArray(res) || res.length === 0) {
-          this.log.prettyDebug("message", "无新群聊离线消息");
-          return;
+          const ftsRows = rows
+            .map(row => {
+              const text = messageBodyTextForFts(row.messageBody as string);
+              return text ? { ...row, messageBody: text } : null;
+            })
+            .filter((r): r is NonNullable<typeof r> => r != null);
+          if (ftsRows.length) {
+            mapper.batchInsertFTS5(ftsRows, undefined, 200, this.exec);
+          }
+
+          const maxSeq = res.reduce(
+            (max, m) => Math.max(max, Number((m as { sequence?: number }).sequence) || 0),
+            minSequence
+          );
+          if (maxSeq <= minSequence || res.length < MainManager.HISTORY_PAGE_LIMIT) break;
+          minSequence = maxSeq;
         }
-
-        insertConfig.messageType = MessageType.GROUP_MESSAGE.code;
-        await groupMessageMapper.batchInsert(res as any, insertConfig);
-        groupMessageMapper.batchInsertFTS5(res as any, insertConfig, 200, this.exec);
-
-        this.log.prettyInfo("message", "群聊离线消息同步成功");
-      });
-    });
+      } catch (err) {
+        this.log.prettyWarn("message", `会话 ${chat.chatId} 历史同步失败`, err);
+      }
+    }
   }
 
   private async syncChatSessions(): Promise<void> {
@@ -450,12 +656,14 @@ class MainManager {
     const { chat } = this.stores;
     const ownerId = this.stores.user.userId;
 
-    chatsMapper.findLastChat().then(async lastChat => {
+    try {
+      const lastChat = await chatsMapper.findLastChat();
       const sequence = lastChat?.[0]?.sequence ?? 0;
-      const res: any = await api.GetChatList({ fromId: ownerId, sequence });
+      const res: any = await api.GetChatList({ ownerId: ownerId, sequence });
 
       if (Array.isArray(res) && res.length > 0) {
-        const transformed = res.map((item: any) => {
+        ingestChatSessionList(res);
+        const rows = toChatEntities(res, (item) => {
           let parsedMessage = item.message;
           try {
             if (typeof item.message === "string" && item.message) {
@@ -464,22 +672,21 @@ class MainManager {
           } catch {
             /* 忽略解析错误 */
           }
-
-          const { messageContentType, ...rest } = item;
-          return { ...rest, message: this.formatMessagePreview(parsedMessage, messageContentType) };
+          return this.formatMessagePreview(parsedMessage, item.messageContentType as number);
         });
 
-        await chatsMapper.batchInsertOrUpdate(transformed);
-        chatsMapper.batchInsertOrUpdateFTS(transformed);
+        await chatsMapper.batchInsertOrUpdate(rows);
+        chatsMapper.batchInsertOrUpdateFTS(rows);
+        hydrateSessionIdCache(rows);
       }
-      this.log.prettyInfo("chat", "会话同步成功");
-    }).catch(async err => {
-      this.log.prettyInfo("chat", "会话同步错误", err);
-    }).finally(async () => {
-      // 重新加载并排序聊天列表
-      chat.chatList = await chatsMapper.selectList() ?? [];
+      this.log.prettySuccess("chat", boot.done("会话列表同步"));
+    } catch (err) {
+      this.log.prettyWarn("chat", boot.fail("会话列表同步"), err);
+    } finally {
+      chat.chatList = (await chatsMapper.selectList()) ?? [];
+      hydrateSessionIdCache(chat.chatList);
       chat.handleSortChatList();
-    });
+    }
   }
 
   private async initSystemTray(): Promise<void> {
@@ -533,100 +740,54 @@ class MainManager {
       trayLeave: calculateHideNotifyWindow,
     });
 
-    this.log.prettySuccess("tray", "系统托盘初始化成功");
+    this.log.prettySuccess("tray", boot.done("系统托盘"));
   }
 
   private async initShortcuts(): Promise<void> {
     useGlobalShortcut([
       {
         name: "screenshot",
-        combination: "Ctrl+Shift+M",
+        // 优先使用用户在设置里保存的组合，避免每次启动被硬编码默认值覆盖
+        combination: this.stores.setting.getShortcut("screenshot") || "Ctrl+Shift+M",
         handler: () => {
-          this.log.prettyInfo("shortcut", "开启截图");
-          CreateScreenWindow(screen.availWidth, screen.availHeight);
+          this.log.prettyDebug("shortcut", "触发截图快捷键");
+          // 使用完整屏幕尺寸（screen.width/height），而非 availWidth/availHeight，
+          // 后者排除了菜单栏与 Dock，会导致覆盖窗口盖不住这两块区域。
+          CreateScreenWindow(screen.width, screen.height);
         },
       },
     ]).init();
 
-    this.log.prettySuccess("shortcut", "快捷键初始化成功");
+    this.log.prettySuccess("shortcut", boot.done("全局快捷键"));
   }
 
   // ==================== 消息处理 ====================
 
-  private handleMessage(res: any): void {
+  private handleMessage(res: IMessageEnvelope): void {
     // 根据消息类型确定优先级
     const priority = this.getMessagePriority(res.code);
 
     // 使用消息队列 避免消息风暴
     this.messageQueue.push(res, priority).catch(error => {
-      this.log.prettyError("websocket", `消息队列处理失败: ${error instanceof Error ? error.message : String(error)}`);
+      this.log.prettyError("ws", `消息队列处理失败：${error instanceof Error ? error.message : String(error)}`);
     });
   }
 
-  private async processQueuedMessage(item: any): Promise<void> {
+  private async processQueuedMessage(item: IMessageEnvelope): Promise<void> {
     const { code, data } = item;
-
-    if (code === MessageType.REGISTER_SUCCESS.code || code === MessageType.HEART_BEAT_SUCCESS.code) {
+    const handler = code != null ? MainManager.MESSAGE_HANDLERS[code] : undefined;
+    if (handler) {
+      await handler(data, code as number, this, item);
       return;
     }
-
-    if (code === MessageType.REGISTER_FAILED.code) {
-      this.log.prettyError("websocket", "注册失败");
-      return;
-    }
-
-    if (code === MessageType.HEART_BEAT_FAILED.code) {
-      this.log.prettyWarn("websocket", "心跳失败");
-      return;
-    }
-
+    // 无 data 的未知消息直接忽略
     if (!data) return;
-
-    if (code === MessageType.FORCE_LOGOUT.code) {
-      return this.stores.user.forceLogout(data?.message || "您的账号在其他设备登录");
-    }
-    if (code === MessageType.LOGIN_EXPIRED.code) {
-      return this.stores.user.forceLogout("登录已过期，请重新登录");
-    }
-    if (code === MessageType.REFRESH_TOKEN.code) {
-      return this.stores.user.refreshToken();
-    }
-
-    if (code === MessageType.SINGLE_MESSAGE.code || code === MessageType.GROUP_MESSAGE.code) {
-      await this.handleChatMessage(code, data);
-      return;
-    }
-
-    if (code === MessageType.VIDEO_MESSAGE.code) {
-      this.stores.call.handleCallMessage(data);
-    }
-
-    if (code === MessageType.GROUP_OPERATION.code) {
-      this.stores.group.applyGroupOperation(code, data);
-    }
-
-    if (code === MessageType.MESSAGE_OPERATION.code) {
-      const message = IMessageAction.fromPlain(data);
-      this.stores.message.handleReCallMessage(message);
-    }
+    this.log.prettyWarn("ws", `未注册的消息处理器: code=${code}`);
   }
 
   /** 根据消息类型获取优先级 */
   private getMessagePriority(code: number): number {
-    // 紧急：强制登出、登录过期
-    if (code === MessageType.FORCE_LOGOUT.code || code === MessageType.LOGIN_EXPIRED.code) {
-      return Priority.URGENT;
-    }
-    // 高优先级：视频通话
-    if (code === MessageType.VIDEO_MESSAGE.code) {
-      return Priority.HIGH;
-    }
-    // 低优先级：心跳、注册响应
-    if (code === MessageType.HEART_BEAT_SUCCESS.code || code === MessageType.REGISTER_SUCCESS.code) {
-      return Priority.LOW;
-    }
-    // 普通：聊天消息等
-    return Priority.NORMAL;
+    return MainManager.MESSAGE_PRIORITIES[code] ?? Priority.NORMAL;
   }
 
   /**
@@ -636,7 +797,10 @@ class MainManager {
     if (!message) return null;
     if (code === MessageType.SINGLE_MESSAGE.code) {
       const single = message as IMSingleMessage;
-      const myId = this.stores.user.userId;
+      // myId 必须 String 归一：userId 运行时可能是 number（服务端返回），
+      // 否则 String(fromId) === myId(number) 恒 false，会把「自己发出」的消息
+      // 误判为对方消息，targetId 取成自己 → 不等于当前会话 toId → 消息不入列表。
+      const myId = String(this.stores.user.userId ?? "");
       return String(single.fromId) === myId ? single.toId : single.fromId;
     }
     if (code === MessageType.GROUP_MESSAGE.code) {
@@ -647,10 +811,17 @@ class MainManager {
 
   private async handleChatMessage(code: number, data: any): Promise<void> {
     const { chat, setting, message: messageStore } = this.stores;
+    this.log.prettyInfo("ws", "[接收] handleChatMessage 进入", { code, hasData: !!data });
     const message = IMessage.fromPlainByType(data);
+    this.log.prettyInfo("ws", "[接收] fromPlainByType 完成", {
+      messageId: message?.messageId,
+      contentType: message?.messageContentType,
+      bodyText: (message?.messageBody as { text?: string })?.text,
+    });
     if (!message) return;
 
     const targetId = this.resolveChatTargetId(message, code);
+    this.log.prettyInfo("ws", "[接收] 解析 targetId", { targetId, currentToId: chat.currentChat?.toId });
     if (targetId == null) return;
 
     if (setting.notification.message && (await appIsMinimizedOrHidden())) {
@@ -658,8 +829,116 @@ class MainManager {
     }
 
     const existingChat = chat.getChatByToId(targetId);
-    chat.handleCreateOrUpdateChat(message, existingChat ?? null);
-    messageStore.handleCreateMessage(targetId, message, code);
+    // 会话更新：await + try/catch，避免 async 拒绝被静默吞掉
+    try {
+      await chat.handleCreateOrUpdateChat(message, existingChat ?? null);
+    } catch (e) {
+      this.log.prettyError("ws", "[接收] 会话创建/更新失败", e);
+    }
+    try {
+      messageStore.handleCreateMessage(targetId, message, code);
+    } catch (e) {
+      this.log.prettyError("ws", "[接收] 写入消息失败", e);
+    }
+
+    // ACK：仅对“非自己发送”的实时消息确认；失败不阻塞、不回滚去重（ACK 幂等）
+    this.ackIfNeeded(message);
+  }
+
+  /**
+   * 业务实时通知（code=903）：服务端在好友/群等业务状态变更时推送，
+   * 客户端据此刷新对应本地列表，实现免手动刷新的实时同步。
+   * eventType 采用点分命名空间：friend.request.* / friend.relation.* / group.*。
+   */
+  private async handleBusinessNotification(event: BusinessNotificationEvent | undefined): Promise<void> {
+    const eventType = event?.eventType;
+    const route = resolveBusinessNotificationRoute(eventType);
+    if (!route) {
+      this.log.prettyDebug("ws", `未识别的业务通知类型: ${eventType ?? "<empty>"}`);
+      return;
+    }
+
+    const { friend, group } = this.stores;
+    const refresh: Record<typeof route.target, () => Promise<void>> = {
+      newFriends: () => friend.loadNewFriends(),
+      contacts: () => friend.loadContacts(),
+      groups: () => friend.loadGroups(),
+    };
+
+    try {
+      await refresh[route.target]();
+      const groupId = String(event?.attributes?.groupId ?? event?.entityId ?? "");
+      if (groupId && route.refreshGroupInfo) {
+        await group.loadGroupInfo(groupId);
+      }
+      if (groupId && route.refreshGroupMembers) {
+        await group.loadMembers(groupId);
+      }
+      this.log.prettyDebug("ws", `业务通知已应用: ${eventType}`);
+    } catch (err) {
+      this.log.prettyWarn("ws", `业务通知刷新失败: ${eventType}`, err);
+    }
+  }
+
+  /**
+   * 系统通知（code=900）：展示 title/content。与服务端约定一致——
+   * title/content/priority/silent 由服务端置于 attributes 下发。silent 时仅记录不打扰；
+   * priority>=2 视为重要，弹窗告警且不自动关闭。
+   */
+  private handleSystemNotification(event: BusinessNotificationEvent | undefined): void {
+    if (!event) return;
+    const attrs = event.attributes ?? {};
+    const title = String(attrs.title ?? "系统通知");
+    const content = String(attrs.content ?? "");
+    const silent = attrs.silent === true;
+    const priority = Number(attrs.priority ?? 0);
+
+    this.log.prettyInfo("ws", `系统通知: ${event.eventType}`, { title, content, priority, silent });
+    if (silent) return;
+
+    const important = priority >= 2;
+    // 优先系统级原生通知；不可用（插件未启用/无权限/环境不支持）时降级为应用内提示
+    void sendNativeNotification(title, content).then(shown => {
+      if (shown) return;
+      ElNotification({
+        title,
+        message: content,
+        type: important ? "warning" : "info",
+        duration: important ? 0 : 4500,
+        position: "top-right",
+      });
+    });
+  }
+
+  private ackIfNeeded(message: IMessage): void {
+    const myId = String(this.stores.user.userId ?? "");
+    if (!myId) return;
+    const fromId = String((message as any)?.fromId ?? "");
+    if (!fromId || fromId === myId) return;
+
+    const messageId = String((message as any)?.messageId ?? "");
+    if (!messageId) return;
+
+    if (this.ackedMessageIds.has(messageId)) return;
+    this.ackedMessageIds.add(messageId);
+    if (this.ackedMessageIds.size > MainManager.ACKED_IDS_MAX_SIZE) {
+      const first = this.ackedMessageIds.values().next().value as string | undefined;
+      if (first) this.ackedMessageIds.delete(first);
+    }
+
+    queueMicrotask(() => {
+      // 优先走长连接上行，并等待 connect 的 broker-confirm 回执；超时/失败再走 HTTP 兜底。
+      // ACK 幂等，允许重复确认，以换取断线窗口内不丢离线消息清理信号。
+      if (wsState.status === "open") {
+        const requestId = `ack-${messageId}-${Date.now()}`;
+        wsRequestRegistry
+          .track(requestId, 5_000)
+          .catch(() => api.AcknowledgeMessage({ messageId, userId: myId }).catch(() => undefined));
+        send({ code: MessageType.ACK.code, requestId, data: { messageId } });
+      } else {
+        api.AcknowledgeMessage({ messageId, userId: myId }).catch(() => undefined);
+      }
+    });
   }
 
   // ==================== 工具方法 ====================

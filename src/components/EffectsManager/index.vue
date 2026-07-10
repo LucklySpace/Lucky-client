@@ -190,7 +190,7 @@ function generateXPositions(targetCount: number, pad: number, usableW: number, m
     for (let attempt = 0; attempt < 40; attempt++) {
       const x = Math.round(pad + Math.random() * Math.max(0, usableW - size));
       let ok = true;
-      for (let prev of xs) {
+      for (const prev of xs) {
         if (Math.abs(prev - x) < minGap) {
           ok = false;
           break;

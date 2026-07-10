@@ -3,16 +3,16 @@
     <el-config-provider :locale="zhCn">
       <el-pagination
         v-if="isShow"
-        v-model:current-page="computedPage"
-        v-model:page-size="computedLimit"
+        v-model:currentPage="computedPage"
+        v-model:pageSize="computedLimit"
         :background="background"
         :layout="layout"
-        :page-sizes="pageSizes"
-        :pager-count="pagerCount"
+        :pageSizes="pageSizes"
+        :pagerCount="pagerCount"
         :total="total"
         small
-        @size-change="onSizeChange"
-        @current-change="onCurrentChange"
+        @sizeChange="onSizeChange"
+        @currentChange="onCurrentChange"
       />
     </el-config-provider>
   </div>

@@ -4,7 +4,7 @@ import type { Platform } from "@tauri-apps/plugin-os";
 import { platform as appPlatform } from "@tauri-apps/plugin-os";
 import { exit } from "@tauri-apps/plugin-process";
 import { ElMessageBox } from "element-plus";
-import { useLogger } from "./useLogger";
+import { logger } from "./useLogger";
 
 interface CloseOptions {
   force?: boolean;
@@ -35,7 +35,6 @@ function detectPlatform() {
 export function useSystemClose(emitClose?: () => void) {
   if (instance) return instance;
 
-  const log = useLogger();
   const settingStore = useSettingStore();
 
   /** 平台值：懒加载缓存 */
@@ -45,7 +44,7 @@ export function useSystemClose(emitClose?: () => void) {
   const ensurePlatform = (): Platform => {
     if (!_platform) {
       _platform = detectPlatform();
-      log.info?.(`Platform detected: ${_platform}`);
+      logger.info("system", `检测到平台：${_platform}`);
     }
     return _platform;
   };
@@ -55,11 +54,11 @@ export function useSystemClose(emitClose?: () => void) {
     const pref = settingStore.close;
 
     if (pref === "minimize") {
-      log.info?.("Close preference: minimize → hide main window");
+      logger.info("system", "关闭偏好：最小化 → 隐藏主窗口");
       return getCurrentWindow().hide();
     }
     if (pref === "exit") {
-      log.info?.("Close preference: exit → terminating app");
+      logger.info("system", "关闭偏好：退出 → 终止应用");
       return exit(0);
     }
 
@@ -77,11 +76,11 @@ export function useSystemClose(emitClose?: () => void) {
       });
 
       settingStore.close = "exit";
-      log.info?.("User confirmed exit → terminating app");
+      logger.info("system", "用户确认退出 → 终止应用");
       await exit(0);
     } catch {
       settingStore.close = "minimize";
-      log.info?.("User canceled exit → minimizing to tray");
+      logger.info("system", "用户取消退出 → 最小化到托盘");
       await getCurrentWindow().hide();
     }
   };
@@ -89,14 +88,14 @@ export function useSystemClose(emitClose?: () => void) {
   /** 处理非主窗口关闭逻辑（按标签区分） */
   const handleSpecialClose = async (label: string) => {
     if (label.includes("preview")) {
-      log.info?.(`Special window (${label}) → hide`);
+      logger.info("system", `特殊窗口（${label}）→ 隐藏`);
       return getCurrentWindow().hide();
     }
     if (label === "call") {
-      log.info?.(`Special window (${label}) → emit external close`);
+      logger.info("system", `特殊窗口（${label}）→ 触发外部关闭回调`);
       return emitClose?.();
     }
-    log.info?.(`Special window (${label}) → default close`);
+    logger.info("system", `特殊窗口（${label}）→ 默认关闭`);
     return getCurrentWindow().close();
   };
 

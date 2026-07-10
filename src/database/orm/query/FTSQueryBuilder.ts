@@ -1,4 +1,5 @@
-import { QueryBuilder, SqlFragment } from "./QueryBuilder";
+import type { SqlFragment } from "./QueryBuilder";
+import { QueryBuilder } from "./QueryBuilder";
 
 type FtsMode = "and" | "or" | "phrase";
 
@@ -28,7 +29,7 @@ export class FTSQueryBuilder<T> extends QueryBuilder<T> {
     if (!raw) return "";
 
     // 移除用户可能带的引号，避免语法问题
-    let cleaned = raw.replace(/["']/g, " ").trim();
+    const cleaned = raw.replace(/["']/g, " ").trim();
     if (!cleaned) return "";
 
     // 若包含空白字符（认为用户传入的是已经分词或多 token），按空格分割（不拆字符）
@@ -87,7 +88,6 @@ export class FTSQueryBuilder<T> extends QueryBuilder<T> {
     const expr = FTSQueryBuilder.buildMatchExpressionSync(keyword, mode);
     if (!expr) return this;
     // 使用父类的 match 方法（会把 MATCH ? 推入条件并参数化）
-    // @ts-ignore
     return this.match(this.ftsMatchColumn as keyof T, expr);
   }
 
@@ -98,7 +98,6 @@ export class FTSQueryBuilder<T> extends QueryBuilder<T> {
     if (!matchExpr || !(matchExpr = String(matchExpr).trim())) return this;
     const c = String(column);
     if (!this.isSafeIdentifier(c)) return this;
-    // @ts-ignore
     return this.match(c as keyof T, matchExpr);
   }
 
@@ -162,33 +161,25 @@ export class FTSQueryBuilder<T> extends QueryBuilder<T> {
     }
 
     // 注入 ranking
-    let finalSelects = [...normalizedSelects];
+    const finalSelects = [...normalizedSelects];
     if (this.rankingExprTemplate) {
       const rankExpr = this.rankingExprTemplate.replace(/\{table\}/g, table);
       finalSelects.push(`${rankExpr} AS rank`);
       // 注意：orderByClause 需要父类允许子类访问（protected），否则请用父类的 orderByDesc("rank" as any) 替代
-      // @ts-ignore
       if (!this.orderByClause && this.rankingOrder) {
-        // @ts-ignore
         this.orderByClause = `ORDER BY rank ${this.rankingOrder}`;
       }
     }
 
-    // @ts-ignore
     const whereFrag = this.getWhereClause();
 
     const sqlParts = [
       `SELECT ${finalSelects.join(", ")} FROM ${table}`,
       whereFrag.sql ? `WHERE ${whereFrag.sql}` : "",
-      // @ts-ignore
       this.groupByClause,
-      // @ts-ignore
       this.havingClause,
-      // @ts-ignore
       this.orderByClause,
-      // @ts-ignore
       this.lim !== undefined ? `LIMIT ${this.lim}` : "",
-      // @ts-ignore
       this.off !== undefined ? `OFFSET ${this.off}` : ""
     ].filter(Boolean);
 

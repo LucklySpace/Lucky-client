@@ -21,9 +21,74 @@ use std::{
     time::{Duration, Instant},
 };
 
-/**
- * https://docs.rs/screenshots/latest/screenshots/struct.Screen.html
- */
+// 参考：https://docs.rs/screenshots/latest/screenshots/struct.Screen.html
+
+// macOS 屏幕录制权限相关 CoreGraphics API。
+// 无权限时，系统截图 API 只能截到桌面壁纸与本应用自身窗口，其它应用的窗口
+// 会被隐私机制过滤掉（表现为“截图没内容/只有壁纸”）。
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+/// 检查是否已获得屏幕录制权限（仅 macOS；其它平台恒为 true）。
+#[tauri::command]
+pub fn check_screen_capture_permission() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        CGPreflightScreenCaptureAccess()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// 请求屏幕录制权限：首次调用会弹出系统授权引导对话框（仅 macOS）。
+/// 授权后通常需要重启应用才能生效。返回调用后当前是否已有权限。
+#[tauri::command]
+pub fn request_screen_capture_permission() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        CGRequestScreenCaptureAccess()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// 将指定窗口层级提升到菜单栏与 Dock 之上（仅 macOS）。
+///
+/// 截图覆盖窗口需要铺满整个屏幕并盖住系统 UI，但普通窗口即使 `always_on_top`
+/// 其层级（NSFloatingWindowLevel=3）也低于菜单栏(24)/Dock。这里把窗口层级提到
+/// NSScreenSaverWindowLevel(1000)，从而实现全屏覆盖，且无需进入原生全屏
+/// （macOS 原生全屏会新建独立 Space，导致无法正确截图）。
+#[tauri::command]
+pub fn set_window_above_menubar(window: tauri::WebviewWindow) -> Result<(), String> {
+    // cocoa 0.26 的 NSWindow API 已标记 deprecated（建议迁移 objc2），但功能稳定可用。
+    #[cfg(target_os = "macos")]
+    #[allow(deprecated)]
+    {
+        use cocoa::appkit::NSWindow;
+        use cocoa::base::id;
+        use cocoa::foundation::NSInteger;
+
+        let ns_window = window.ns_window().map_err(|e| e.to_string())? as id;
+        // NSScreenSaverWindowLevel = 1000
+        let level: NSInteger = 1000;
+        unsafe {
+            ns_window.setLevel_(level);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+    }
+    Ok(())
+}
 
 #[tauri::command]
 pub fn clipboard_image(app: AppHandle, url: String) -> Result<(), ClipboardError> {
@@ -432,7 +497,6 @@ pub fn capture_all_screens() -> Result<MultiScreenCapture, String> {
         return Err("No screens found".to_string());
     }
 
-    // 计算虚拟桌面边界
     let mut min_x = i32::MAX;
     let mut min_y = i32::MAX;
     let mut max_x = i32::MIN;
@@ -446,30 +510,38 @@ pub fn capture_all_screens() -> Result<MultiScreenCapture, String> {
         max_y = max_y.max(d.y + d.height as i32);
     }
 
-    // 串行捕获（保证稳定性，screenshots crate 在某些平台上并行可能有问题）
-    let mut captures: Vec<ScreenCapture> = Vec::with_capacity(screens.len());
+    let num_screens = screens.len();
+    let screen_infos: Vec<_> = screens.iter().map(|s| s.display_info).collect();
+    let results: Vec<std::sync::Mutex<Option<ScreenCapture>>> = (0..num_screens)
+        .map(|_| std::sync::Mutex::new(None))
+        .collect();
 
-    for screen in screens {
-        let d = screen.display_info;
-        match screen.capture() {
-            Ok(image) => {
-                captures.push(ScreenCapture {
-                    id: d.id,
-                    x: d.x,
-                    y: d.y,
-                    width: d.width,
-                    height: d.height,
-                    scale_factor: d.scale_factor,
-                    is_primary: d.is_primary,
-                    data: image.buffer().to_vec(), // PNG 格式
-                });
-            }
-            Err(e) => {
-                eprintln!("[capture_all_screens] screen {} failed: {}", d.id, e);
-                // 继续捕获其他屏幕
-            }
+    std::thread::scope(|s| {
+        for (i, info) in screen_infos.iter().enumerate() {
+            let slot = &results[i];
+            s.spawn(move || {
+                let screen = Screen::from_point(info.x, info.y).ok();
+                let capture = screen
+                    .and_then(|sc| sc.capture().ok())
+                    .map(|image| ScreenCapture {
+                        id: info.id,
+                        x: info.x,
+                        y: info.y,
+                        width: info.width,
+                        height: info.height,
+                        scale_factor: info.scale_factor,
+                        is_primary: info.is_primary,
+                        data: image.buffer().to_vec(),
+                    });
+                *slot.lock().unwrap() = capture;
+            });
         }
-    }
+    });
+
+    let captures: Vec<ScreenCapture> = results
+        .into_iter()
+        .filter_map(|m| m.into_inner().unwrap())
+        .collect();
 
     if captures.is_empty() {
         return Err("Failed to capture any screen".to_string());
@@ -595,7 +667,7 @@ pub fn screenshot(x: &str, y: &str, width: &str, height: &str) -> Result<String,
     Ok(general_purpose::STANDARD_NO_PAD.encode(image.buffer()))
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Copy)]
 pub struct DisplayInfo {
     pub id: u32,
     pub x: i32,

@@ -313,8 +313,7 @@
     // 清理：停止录制（若需要）、清理定时器、移除监听、释放 url 与 RAF
     try {
       await cancelScreenRecord();
-    } catch {
-    }
+    } catch { /* 取消失败可忽略 */ }
     stopTimer();
     if (rafId) cancelAnimationFrame(rafId);
     window.removeEventListener("resize", scheduleDraw);

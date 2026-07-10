@@ -287,7 +287,7 @@ function getByPath(obj: unknown, path: string): unknown {
     if (cur == null || typeof cur !== "object") return null;
 
     // 支持数组索引，如 parts[0]
-    const arrayMatch = seg.match(/^([^\[\]]+)\[(\d+)\]$/);
+    const arrayMatch = seg.match(/^([^[\]]+)\[(\d+)\]$/);
     if (arrayMatch) {
       const [, key, idx] = arrayMatch;
       cur = (cur as Record<string, unknown>)[key];

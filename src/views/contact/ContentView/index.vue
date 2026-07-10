@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ref } from "vue";
 
 const pluginContainer = ref<HTMLElement | null>(null);
+const log = useLogger();
 
 // 安全的 hostApi，仅暴露给插件受控的功能
 const createHostApi = (tag: string) => {
@@ -46,7 +47,7 @@ async function loadPlugin(manifestUrl: string) {
   // 3. 决定是否 sandbox（如果 manifest.trusted===false 可以用 iframe）
   if (!manifest.trusted) {
     // 简单示例：仍直接加载，但生产建议 iframe sandbox 或严格验证签名
-    console.warn("plugin not trusted — recommend iframe sandboxing");
+    log.warn("contact", "插件未受信任，建议使用 iframe 沙箱");
   }
 
   // 4. 动态加载插件脚本（entry 相对于 manifestUrl）
@@ -81,7 +82,7 @@ async function loadPlugin(manifestUrl: string) {
 
   // 9. 监听插件发出的事件（通过 hostApi 中的 window events）
   window.addEventListener(`plugin:${manifest.tag}:plugin-tick`, (ev: any) => {
-    console.log("tick from plugin", ev.detail);
+    log.debug("contact", "收到插件 tick 事件", ev.detail);
   });
 
   return el;

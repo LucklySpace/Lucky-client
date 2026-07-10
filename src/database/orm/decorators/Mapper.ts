@@ -1,5 +1,5 @@
 function Mapper(path: string) {
-  return function <T extends { new(...args: any[]): {} }>(constructor: T) {
+  return function <T extends { new(...args: any[]): object }>(constructor: T) {
 
     const url = new URL(path).pathname.replace(".ts", "");
     // 将当前模块路径存储在类的原型中

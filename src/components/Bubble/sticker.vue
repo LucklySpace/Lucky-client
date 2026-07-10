@@ -1,5 +1,6 @@
 <template>
-  <div :id="`message-${message.messageId}`" v-context-menu="menuConfig"
+  <div
+:id="`message-${message.messageId}`" v-context-menu="menuConfig"
     v-memo="[message.messageId, message.isOwner, stickerUrl]"
     :class="['bubble', message.type, { owner: message.isOwner }]" class="message-bubble image-bubble">
     <div class="image-wrapper">
@@ -16,8 +17,8 @@ import API from "@/api";
 import { Events } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useLogger } from "@/hooks/useLogger";
+import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
-import { storage } from "@/utils/Storage";
 import { ElMessageBox } from "element-plus";
 import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -44,7 +45,6 @@ const props = defineProps<{
 const stickerUrl = ref("");
 const { t } = useI18n();
 const logger = useLogger();
-const recallWindowMs = Number(import.meta.env.VITE_MESSAGE_RECALL_TIME) || 120000;
 const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 let lastRequestedStickerId = "";
 
@@ -69,7 +69,7 @@ const fetchStickerInfo = async () => {
   } catch (error) {
     if (lastRequestedStickerId !== stickerId) return;
     stickerUrl.value = body?.key || "";
-    logger.warn("Failed to fetch sticker info", stickerId, error);
+    logger.warn("bubble", "获取表情信息失败", stickerId, error);
   }
 };
 
@@ -81,20 +81,6 @@ watch(
   },
   { immediate: true }
 );
-
-// 判断当前用户是否为消息所有者
-function isOwnerOfMessage(item: any) {
-  if (!item) return false;
-  if (typeof item.isOwner === "boolean") return item.isOwner;
-  const currentUserId = storage.get("userId");
-  return String(item.fromId) === String(currentUserId);
-}
-
-function isWithinTwoMinutes(timestamp: number): boolean {
-  const now = Date.now();
-  const diff = Math.abs(now - timestamp);
-  return diff <= recallWindowMs;
-}
 
 const handleDelete = async (target: MessageItem) => {
   await ElMessageBox.confirm(
@@ -111,6 +97,7 @@ const handleDelete = async (target: MessageItem) => {
 };
 
 const actionHandlers: Record<string, (target: MessageItem) => void | Promise<void>> = {
+  forward: (target) => globalEventBus.emit(Events.MESSAGE_FORWARD, { messages: [target] }),
   delete: (target) => handleDelete(target),
   recall: (target) => {
     globalEventBus.emit(Events.MESSAGE_RECALL, target);
@@ -120,8 +107,11 @@ const actionHandlers: Record<string, (target: MessageItem) => void | Promise<voi
 const { menuConfig, setTarget } = useMessageContextMenu<MessageItem>({
   getOptions: (item) => {
     const target = item ?? props.message;
-    const options = [{ label: t("common.actions.delete"), value: "delete" }];
-    if (isOwnerOfMessage(target) && !!target.messageTime && isWithinTwoMinutes(target.messageTime)) {
+    const options = [
+      { label: t("common.actions.forward"), value: "forward" },
+      { label: t("common.actions.delete"), value: "delete" }
+    ];
+    if (canRecallMessage(target)) {
       options.push({ label: t("common.actions.recall"), value: "recall" });
     }
     return options;
@@ -146,6 +136,8 @@ const { menuConfig, setTarget } = useMessageContextMenu<MessageItem>({
   .image-wrapper {
     position: relative;
     display: flex;
+    box-sizing: border-box;
+    border: 1px solid var(--ui-border-regular, #d9dee5);
     border-radius: 5px;
     overflow: hidden;
     transition: transform 0.2s ease;
@@ -153,6 +145,7 @@ const { menuConfig, setTarget } = useMessageContextMenu<MessageItem>({
     min-width: 40px;
     justify-content: center;
     align-items: center;
+    background: var(--ui-bg-surface, #fff);
 
     img {
       display: block;
@@ -160,7 +153,7 @@ const { menuConfig, setTarget } = useMessageContextMenu<MessageItem>({
       max-height: 120px;
       object-fit: cover;
       cursor: pointer;
-      // border-radius: 2px;
+      border-radius: 4px;
       /* box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); */
     }
 

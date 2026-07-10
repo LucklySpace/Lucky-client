@@ -14,7 +14,8 @@
  * 依赖：npm install dompurify
  */
 
-import { Directive, DirectiveBinding } from "vue";
+import { logger } from "@/hooks/useLogger";
+import type { Directive, DirectiveBinding } from "vue";
 import type * as DOMPurifyType from "dompurify";
 import createDOMPurify from "dompurify";
 
@@ -87,8 +88,7 @@ function ensurePurify(): DOMPurifyType.DOMPurify {
       _purify.setConfig(_globalConfig);
     } catch (e) {
       if (process.env.NODE_ENV !== "production") {
-        // eslint-disable-next-line no-console
-        console.warn("[v-dompurify] setConfig error:", e);
+        logger.warn("dompurify", "setConfig 失败", e);
       }
     }
   }
@@ -126,8 +126,7 @@ function sanitizeSync(html: string, cfg?: DOMPurifyType.Config): string {
     return out;
   } catch (e) {
     if (process.env.NODE_ENV !== "production") {
-      // eslint-disable-next-line no-console
-      console.error("[v-dompurify] sanitizeSync error:", e);
+      logger.error("dompurify", "sanitizeSync 失败", e);
     }
     return _fallbackToRaw ? raw : "";
   }
@@ -179,8 +178,7 @@ export function createDomPurifyDirective(options?: DirectiveOptions): Directive 
     if (typeof window !== "undefined") ensurePurify();
   } catch (e) {
     if (process.env.NODE_ENV !== "production") {
-      // eslint-disable-next-line no-console
-      console.warn("[v-dompurify] createDomPurifyDirective ensurePurify failed:", e);
+      logger.warn("dompurify", "ensurePurify 失败", e);
     }
   }
 

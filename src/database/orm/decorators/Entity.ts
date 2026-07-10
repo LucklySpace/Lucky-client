@@ -4,7 +4,7 @@
  * @returns
  */
 function Entity(config: EntityConfig) {
-  return function <T extends { new(...args: any[]): {} }>(constructor: T) {
+  return function <T extends { new(...args: any[]): object }>(constructor: T) {
     // 定义表名
     constructor.prototype.getTableName = function() {
       return config.tableName;
@@ -22,7 +22,7 @@ function Entity(config: EntityConfig) {
       // 访问类的原型，获取所有字段的类型信息
       const instance: any = new constructor();
       for (const key in instance) {
-        if (instance.hasOwnProperty(key)) {
+        if (Object.prototype.hasOwnProperty.call(instance, key)) {
           const type = typeof instance[key];
           fieldTypes[key] = type;
         }

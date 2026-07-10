@@ -1,6 +1,7 @@
 import { MessageType, StoresEnum } from "@/constants";
-import { FTSQueryBuilder, PageResult, QueryBuilder, Segmenter, useMappers } from "@/database";
-import { useLogger } from "@/hooks/useLogger";
+import type { PageResult} from "@/database";
+import { FTSQueryBuilder, QueryBuilder, Segmenter, useMappers } from "@/database";
+import { logger } from "@/hooks/useLogger";
 import { extractMessageText, highlightTextByTokens } from "@/utils/Strings";
 import { defineStore } from "pinia";
 import { ref } from "vue";
@@ -17,6 +18,8 @@ interface ChatSearchResult {
   message?: string;
   messageTime?: number;
   count?: number;
+  /** 最近一条命中消息的 id，用于点击后跳转并高亮定位 */
+  messageId?: string;
 }
 
 /** 历史消息搜索的会话上下文 */
@@ -56,9 +59,10 @@ type AggInfo = {
   matchCount: number;
   lastMessageTime: number;
   lastMessage: string;
+  /** 最近一条命中消息的 id，用于点击后定位高亮 */
+  lastMessageId: string;
 };
 
-const logger = useLogger();
 
 // 使用 setup 语法重构 Pinia store
 export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
@@ -67,7 +71,8 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
   const recentItems = ref<any[]>([]);
 
   // mappers（DB 操作）
-  const { singleMessageMapper, groupMessageMapper, friendsMapper, chatsMapper } = useMappers();
+  const { singleMessageMapper, groupMessageMapper, friendsMapper, groupsMapper, chatsMapper } =
+    useMappers();
 
   /**
    * 清空搜索结果
@@ -77,27 +82,23 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
     recentItems.value = [];
   }
 
-  /**
-   * 联系人搜索：基于 Friends 表匹配 name/remark/location
-   */
+  /** 联系人搜索：name / alias / location */
   async function searchFriends(query: string) {
     const qb = new QueryBuilder<any>();
     qb.select("*")
       .like("name", query)
+      .or(q => q.like("alias", query))
       .or(q => q.like("location", query));
     return await friendsMapper.selectList(qb);
   }
 
-  /**
-   * 群组搜索：基于 Friends 表匹配 name/remark/location
-   * 注意：当前实现与 searchFriends 相同，可能需要根据实际表结构调整
-   */
+  /** 群组搜索：groupName / introduction */
   async function searchGroups(query: string) {
     const qb = new QueryBuilder<any>();
     qb.select("*")
-      .like("name", query)
-      .or(q => q.like("location", query));
-    return await friendsMapper.selectList(qb);
+      .like("groupName", query)
+      .or(q => q.like("introduction", query));
+    return await groupsMapper.selectList(qb);
   }
 
   /**
@@ -165,13 +166,14 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
       for (const r of rawMatches) {
         let agg = aggMap.get(r.toId);
         if (!agg) {
-          agg = { chatType: r.chatType, matchedMessageIds: [], matchCount: 0, lastMessageTime: 0, lastMessage: "" };
+          agg = { chatType: r.chatType, matchedMessageIds: [], matchCount: 0, lastMessageTime: 0, lastMessage: "", lastMessageId: "" };
           aggMap.set(r.toId, agg);
         }
         agg.matchCount++;
         if ((r.messageTime ?? 0) > agg.lastMessageTime) {
           agg.lastMessageTime = r.messageTime ?? 0;
           agg.lastMessage = extractMessageText(r.messageBody) ?? "";
+          agg.lastMessageId = r.messageId;
         }
       }
 
@@ -189,14 +191,14 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
         const agg = aggMap.get(toId)!;
         const chat = chatMap.get(toId);
         if (chat) {
-          merged.push({ ...chat, count: agg.matchCount, messageTime: agg.lastMessageTime, message: agg.lastMessage });
+          merged.push({ ...chat, count: agg.matchCount, messageTime: agg.lastMessageTime, message: agg.lastMessage, messageId: agg.lastMessageId });
         }
         if (merged.length >= MAX_RESULT_GROUPS) break;
       }
 
       return merged.sort((a, b) => (b.messageTime ?? 0) - (a.messageTime ?? 0));
     } catch (err) {
-      logger.error("[searchMessages] error:", err);
+      logger.error("search", "搜索消息失败", err);
       return [];
     }
   }
@@ -330,7 +332,7 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
 
       return { list, total: ftsPage.total ?? 0 };
     } catch (err) {
-      logger.error("[searchChatHistory] error:", err);
+      logger.error("search", "搜索聊天记录失败", err);
       return EMPTY_RESULT;
     }
   }

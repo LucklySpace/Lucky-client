@@ -16,6 +16,14 @@ class ChatsMapper extends BaseFTS5Mapper<Chats> {
   findLastChat(): Promise<any> {
     return this.querySql("findLastChat");
   }
+
+  /**
+   * 清空全部会话的消息预览与未读数（保留会话列表本身）
+   * @returns
+   */
+  clearAllPreviews(): Promise<any> {
+    return this.executeSql("clearAllPreviews");
+  }
 }
 
 export default ChatsMapper;

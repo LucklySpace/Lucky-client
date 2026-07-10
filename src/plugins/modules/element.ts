@@ -1,6 +1,6 @@
 import ElementPlus from "element-plus";
 import * as ElementPlusIconsVue from "@element-plus/icons-vue";
-import { App } from "vue";
+import type { App } from "vue";
 
 
 export default {

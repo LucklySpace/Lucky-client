@@ -3,7 +3,7 @@
  * @param config 虚拟表信息
  */
 function FTS5(config: FTS5Config) {
-  return function(constructor: Function) {
+  return function(constructor: new (...args: any[]) => object) {
     constructor.prototype.fts5TableName = config.virtual_name;
     constructor.prototype.fts5Fields = config.fields;
     constructor.prototype.fts5MatchField = config.match_field;

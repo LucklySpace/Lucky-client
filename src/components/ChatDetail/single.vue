@@ -1,15 +1,16 @@
 <template>
   <div class="single-container">
-    <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent>
+    <el-form ref="formRef" :model="form" :rules="rules" labelPosition="top" @submit.prevent>
       <!-- 头部个人信息区 -->
       <div class="header-section no-select">
-        <div class="avatar-wrapper" ref="popRef" @click="toggleAvatarPopover">
-          <Avatar :avatar="singleInfo.avatar" :name="singleInfo.remark || singleInfo.name" :width="64"
+        <div ref="popRef" class="avatar-wrapper" @click="toggleAvatarPopover">
+          <Avatar
+:avatar="singleInfo.avatar" :name="singleInfo.alias || singleInfo.name" :width="64"
             :borderRadius="8" />
         </div>
         <div class="info-details">
-          <div class="main-name">{{ singleInfo.remark || singleInfo.name }}</div>
-          <div v-if="singleInfo.remark" class="sub-name">昵称: {{ singleInfo.name }}</div>
+          <div class="main-name">{{ singleInfo.alias || singleInfo.name }}</div>
+          <div v-if="singleInfo.alias" class="sub-name">昵称: {{ singleInfo.name }}</div>
         </div>
       </div>
 
@@ -21,7 +22,7 @@
         <div class="setting-item clickable" @click="startEditRemark">
           <span class="label">{{ $t('business.profile.fields.remark') }}</span>
           <div class="content">
-            <span class="value">{{ form.remark || singleInfo.name || $t('common.status.noData') }}</span>
+            <span class="value">{{ form.alias || singleInfo.name || $t('common.status.noData') }}</span>
             <el-icon class="arrow-icon">
               <ArrowRight />
             </el-icon>
@@ -71,18 +72,23 @@
     </el-form>
   </div>
 
-  <HistoryDialog :visible="historyDialogParam.showDialog" :title="$t('pages.chat.toolbar.history')"
+  <HistoryDialog
+:visible="historyDialogParam.showDialog" :title="$t('pages.chat.toolbar.history')"
     @handleClose="toggleHistoryDialog" />
 
-  <el-dialog v-model="remarkDialogVisible" :title="$t('business.profile.fields.remark')" width="360px">
-    <el-input v-model="remarkDraft" maxlength="30" show-word-limit />
+  <el-dialog
+v-model="remarkDialogVisible" :title="$t('business.profile.fields.remark')" width="420px"
+    class="modern-remark-dialog">
+    <div class="remark-dialog-body">
+      <el-input v-model="remarkDraft" maxlength="30" showWordLimit class="remark-dialog-input" />
+    </div>
     <template #footer>
-      <el-button @click="remarkDialogVisible = false">{{ $t('components.dialog.buttons.cancel') }}</el-button>
       <el-button type="primary" @click="saveRemark">{{ $t('components.dialog.buttons.confirm') }}</el-button>
+      <el-button @click="remarkDialogVisible = false">{{ $t('components.dialog.buttons.cancel') }}</el-button>
     </template>
   </el-dialog>
 
-  <el-popover ref="InfoRef" :virtual-ref="popRef" placement="right-end" trigger="click" virtual-triggering width="240">
+  <el-popover ref="InfoRef" :virtualRef="popRef" placement="right-end" trigger="click" virtualTriggering width="240">
     <UserPopover :contact="userInfo" />
   </el-popover>
 </template>
@@ -92,25 +98,27 @@ import Avatar from '@/components/Avatar/index.vue';
 import HistoryDialog from '@/components/History/index.vue';
 import UserPopover from '@/components/UserPopover/index.vue';
 import { Events, MAX_REMARK_LEN } from '@/constants';
-import Chats from '@/database/entity/Chats';
+import type Chats from '@/database/entity/Chats';
 import { globalEventBus } from '@/hooks/useEventBus';
+import { useLogger } from '@/hooks/useLogger';
 import { useChatStore } from '@/store/modules/chat';
 import { useFriendsStore } from '@/store/modules/friends';
-import type { PopoverInstance } from 'element-plus';
-import { ElMessage, ElMessageBox, FormInstance, FormRules } from 'element-plus';
+import type { PopoverInstance , FormInstance, FormRules } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 
 const { t: $t } = useI18n();
+const logger = useLogger();
 const chatStore = useChatStore();
 const friendStore = useFriendsStore();
 
 const formRef = ref<FormInstance>();
 
 const form = ref({
-  remark: ''
+  alias: ''
 });
 
 const rules = ref<FormRules>({
-  remark: [{ required: false, message: '', trigger: 'blur' }]
+  alias: [{ required: false, message: '', trigger: 'blur' }]
 });
 
 const fromId = computed(() => String(chatStore.currentChat?.toId ?? ''));
@@ -119,11 +127,12 @@ const emit = defineEmits(['handleDeleteContact', 'handleClearFriendMessage']);
 
 const singleInfo = computed(() => {
   const { currentChat } = chatStore;
+  const info = userInfo.value;
   return {
     userId: currentChat?.toId,
-    name: currentChat?.name,
-    avatar: currentChat?.avatar,
-    remark: (currentChat as any)?.remark
+    name: info?.name ?? currentChat?.name,
+    avatar: info?.avatar ?? currentChat?.avatar,
+    alias: info?.alias,
   };
 });
 
@@ -139,7 +148,7 @@ const remarkDialogVisible = ref(false);
 const remarkDraft = ref('');
 
 const startEditRemark = () => {
-  remarkDraft.value = singleInfo.value.remark ?? singleInfo.value.name ?? '';
+  remarkDraft.value = singleInfo.value.alias ?? singleInfo.value.name ?? '';
   remarkDialogVisible.value = true;
 };
 
@@ -155,11 +164,11 @@ const saveRemark = async () => {
   }
   try {
     await friendStore.updateFriendRemark(fromId.value, next);
-    form.value.remark = next;
+    form.value.alias = next;
     remarkDialogVisible.value = false;
     ElMessage.success('备注保存成功');
   } catch (error) {
-    console.error('保存备注失败:', error);
+    logger.error('chat', '保存备注失败', error);
     ElMessage.error('保存备注失败');
   }
 };
@@ -197,7 +206,7 @@ const loadUserInfo = async () => {
   const id = chatStore.currentChat?.toId;
   if (!id) return;
   userInfo.value = await friendStore.handleGetContactInfo(id);
-  form.value.remark = userInfo.value?.remark ?? '';
+  form.value.alias = userInfo.value?.alias ?? '';
 };
 
 const onBusChatChanged = (payload: any) => {
@@ -381,5 +390,35 @@ const handleDeleteContact = () => {
 
 .custom-switch {
   --el-switch-on-color: #409eff;
+}
+
+:deep(.modern-remark-dialog) {
+  .el-dialog__body {
+    padding-top: 20px !important;
+  }
+
+  .el-dialog__footer {
+    .el-button {
+      min-width: 82px;
+      height: 34px;
+      border-radius: 6px;
+      font-weight: 400;
+    }
+  }
+}
+
+.remark-dialog-body {
+  .remark-dialog-input {
+    :deep(.el-input__wrapper) {
+      height: 42px;
+      border-radius: 8px;
+      background: #fff;
+      box-shadow: 0 0 0 1px #d9dee5 inset;
+    }
+
+    :deep(.el-input__wrapper.is-focus) {
+      box-shadow: 0 0 0 1px var(--content-active-color, #409eff) inset;
+    }
+  }
 }
 </style>

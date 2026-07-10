@@ -4,7 +4,8 @@
       <div class="title">{{ $t("business.notification.newMessages", { count: totalNumber }) }}</div>
 
       <div v-if="chatStore.getHaveMessageChat.length" class="list-div">
-        <div v-for="item in chatStore.getHaveMessageChat" :key="item.name" class="list-item"
+        <div
+v-for="item in chatStore.getHaveMessageChat" :key="item.name" class="list-item"
           @click="onRead(item)">
           <el-row height="48" style="width: 100%">
             <el-col :span="6">
@@ -35,7 +36,7 @@
 <script lang="ts" setup>
 import Avatar from "@/components/Avatar/index.vue";
 import { StoresEnum } from "@/constants/index";
-import Chats from "@/database/entity/Chats";
+import type Chats from "@/database/entity/Chats";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { useChatStore } from "@/store/modules/chat";
 import { hideNotifyWindow } from "@/windows/notify";

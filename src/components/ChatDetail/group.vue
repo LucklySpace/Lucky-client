@@ -1,7 +1,7 @@
 <template>
   <el-scrollbar :height="chatHeight">
     <div class="group-container">
-      <el-form :model="groupInfoData" label-position="top" @submit.prevent>
+      <el-form :model="groupInfoData" labelPosition="top" @submit.prevent>
         <!-- 搜索群成员 -->
         <div class="search-section">
           <el-input v-model="ui.search" class="group-search" clearable
@@ -63,13 +63,13 @@
             </div>
           </div>
 
-          <div class="setting-item" :class="{ clickable: canEditNotice }" @click="openGroupNoticeDialog">
+          <div class="setting-item notice-item clickable" @click="openGroupNoticeDialog">
             <span class="label">{{ $t("business.group.details.notice") }}</span>
             <div class="content notice-content">
-              <span class="value notice-text">{{
+              <span class="value notice-text" :class="{ empty: !groupInfoData.notification }">{{
                 groupInfoData.notification || $t("business.group.notice.empty")
               }}</span>
-              <el-icon v-if="canEditNotice" class="arrow-icon">
+              <el-icon class="arrow-icon">
                 <ArrowRight />
               </el-icon>
             </div>
@@ -151,8 +151,8 @@
       </el-form>
 
       <!-- 邀请成员弹窗 -->
-      <el-dialog v-model="ui.dialogs.invite" :destroy-on-close="true" class="invite-dialog"
-        :title="$t('components.search.inviteMembers')" width="550px">
+      <el-dialog v-model="ui.dialogs.invite" :destroyOnClose="true" class="invite-dialog"
+        :title="$t('components.search.inviteMembers')" width="600px">
         <SelectContact @handleAddGroupMember="handleAddGroupMember" @handleClose="handleInviteDialog"></SelectContact>
       </el-dialog>
 
@@ -165,13 +165,6 @@
         class="member-action-dialog">
         <div v-if="selectedMember" class="member-action-content">
           <UserPopover :contact="selectedContact" :isMe="selectedIsMe" :groupRoleText="selectedMemberRoleText" />
-          <!-- <div v-if="canManageMember" class="member-info">
-            <Avatar :avatar="selectedMember.avatar" :name="selectedMember.name" :width="48" :borderRadius="8" />
-            <div class="member-detail">
-              <div class="name">{{ selectedMember.alias || selectedMember.name }}</div>
-              <div class="role-text">{{ getRoleText(selectedMember.role) }}</div>
-            </div>
-          </div> -->
           <div v-if="
             canManageMember &&
             selectedMember &&
@@ -216,19 +209,27 @@
 
       <el-dialog v-model="ui.dialogs.groupName" :title="$t('business.group.details.name')" width="360px"
         class="group-name-dialog">
-        <el-input v-model="ui.edit.name.value" maxlength="30" show-word-limit />
+        <el-input v-model="ui.edit.name.value" maxlength="30" showWordLimit />
         <template #footer>
           <el-button @click="ui.dialogs.groupName = false">{{ $t("business.group.buttons.cancel") }}</el-button>
           <el-button type="primary" @click="saveGroupName">{{ $t("business.group.buttons.confirm") }}</el-button>
         </template>
       </el-dialog>
 
-      <el-dialog v-model="ui.dialogs.groupNotice" :title="$t('business.group.details.notice')" width="420px"
+      <el-dialog v-model="ui.dialogs.groupNotice" :title="$t('business.group.details.notice')" width="460px"
         class="group-notice-dialog">
-        <el-input v-model="ui.edit.notice.value" type="textarea" :rows="4" maxlength="200" show-word-limit />
+        <div class="group-notice-panel">
+          <el-input v-if="canEditNotice" v-model="ui.edit.notice.value" class="notice-editor" type="textarea" :rows="6"
+            maxlength="200" showWordLimit resize="none" :placeholder="$t('business.group.notice.empty')" />
+          <div v-else class="notice-view" :class="{ empty: !groupInfoData.notification }">
+            {{ groupInfoData.notification || $t("business.group.notice.empty") }}
+          </div>
+        </div>
         <template #footer>
+          <el-button v-if="canEditNotice" type="primary" @click="saveGroupNotice">
+            {{ $t("business.group.buttons.confirm") }}
+          </el-button>
           <el-button @click="ui.dialogs.groupNotice = false">{{ $t("business.group.buttons.cancel") }}</el-button>
-          <el-button type="primary" @click="saveGroupNotice">{{ $t("business.group.buttons.confirm") }}</el-button>
         </template>
       </el-dialog>
 
@@ -287,7 +288,7 @@
               <div v-for="member in removableMembers" :key="member.userId" class="remove-item"
                 :class="{ selected: ui.selectedRemoveMembers.includes(member.userId) }"
                 @click="toggleRemoveMember(member.userId)">
-                <el-checkbox :model-value="ui.selectedRemoveMembers.includes(member.userId)" @click.stop />
+                <el-checkbox :modelValue="ui.selectedRemoveMembers.includes(member.userId)" @click.stop />
                 <Avatar :avatar="member.avatar" :name="member.name" :width="36" :borderRadius="6" />
                 <span class="name">{{ member.alias || member.name }}</span>
               </div>
@@ -311,14 +312,14 @@ import Avatar from "@/components/Avatar/index.vue";
 import HistoryDialog from "@/components/History/index.vue";
 import SelectContact from "@/components/SelectContact/index.vue";
 import UserPopover from "@/components/UserPopover/index.vue";
-import { Events, GroupJoinMode, GroupMemberRole, GroupMuteStatus, MessageContentType, MessageType } from "@/constants";
-import Chats from "@/database/entity/Chats";
+import { Events, GroupJoinMode, GroupMemberRole, GroupMuteStatus, MessageType } from "@/constants";
+import type Chats from "@/database/entity/Chats";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useChatStore } from "@/store/modules/chat";
 import { useFriendsStore } from "@/store/modules/friends";
 import { useGroupStore, type GroupMember } from "@/store/modules/group";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 const { t: $t } = useI18n();
@@ -486,12 +487,10 @@ const getRoleText = (role?: number) => {
 };
 
 // ==================== 事件处理 ====================
-const onNoPermission = () => {
-  ElMessage.warning($t("business.group.empty.noSelection"));
-};
-
 const onBusGroupRenamed = (payload: any) => {
-  if (payload && chatStore.currentChat && String(payload.groupId) === String(chatStore.currentChat.chatId)) {
+  if (payload && chatStore.currentChat
+    && (String(payload.groupId) === String(chatStore.currentChat.toId)
+      || String(payload.chatId) === String(chatStore.currentChat.chatId))) {
     nextTick(() => {
       groupInfoData.name = payload.groupName ?? groupInfoData.name;
     });
@@ -509,9 +508,14 @@ const onBusChatChanged = (payload: any) => {
 
 const onBusGroupNoticeChanged = (payload: any) => {
   if (!payload) return;
-  const cid = chatStore.currentChat?.chatId;
-  const target = payload.chatId ?? payload.groupId;
-  if (!cid || (target && String(target) !== String(cid))) return;
+  const currentChat = chatStore.currentChat;
+  const currentChatId = currentChat?.chatId;
+  const currentGroupId = currentChat?.toId;
+  const targetChatId = payload.chatId;
+  const targetGroupId = payload.groupId;
+  if (!currentChatId && !currentGroupId) return;
+  if (targetChatId && currentChatId && String(targetChatId) !== String(currentChatId)) return;
+  if (!targetChatId && targetGroupId && currentGroupId && String(targetGroupId) !== String(currentGroupId)) return;
   nextTick(() => {
     if (payload.content !== undefined) groupInfoData.notification = payload.content || "";
   });
@@ -519,12 +523,24 @@ const onBusGroupNoticeChanged = (payload: any) => {
 
 function updateGroupInfoData() {
   const currentChat = chatStore.currentChat;
-  if (currentChat && currentChat.chatType == MessageType.GROUP_MESSAGE.code) {
+  if (currentChat && currentChat.chatType === MessageType.GROUP_MESSAGE.code) {
     groupInfoData.name = currentChat.name ?? "";
     groupInfoData.notification = (currentChat as any).notification || "";
     groupInfoData.joinMode = groupStore.info?.applyJoinType ?? GroupJoinMode.APPROVAL.code;
   }
 }
+
+watch(
+  () => [
+    chatStore.currentChat?.chatId,
+    chatStore.currentChat?.toId,
+    chatStore.currentChat?.name,
+    (chatStore.currentChat as any)?.notification,
+    groupStore.info?.applyJoinType,
+  ],
+  updateGroupInfoData,
+  { immediate: true }
+);
 
 onMounted(() => {
   updateGroupInfoData();
@@ -561,8 +577,7 @@ const handleAddGroupMember = async (arr: any) => {
 
   await groupStore.inviteMembers({
     groupId,
-    memberIds: arr.map((m: any) => m.friendId || m.userId || m),
-    type: MessageContentType.INVITE_TO_GROUP.code,
+    memberIds: arr.map((id: string | number) => String(id)),
   });
   ui.dialogs.invite = false;
   ElMessage.success($t("business.group.messages.inviteSent"));
@@ -773,18 +788,31 @@ const confirmTransferOwner = async () => {
 };
 
 const updateGroupInfo = async (payload: { groupName?: string; notification?: string }) => {
-  const chatId = chatStore.currentChat?.chatId;
-  const groupId = chatStore.currentChat?.toId;
-  if (!chatId || !groupId) return;
+  const currentChat = chatStore.currentChat;
+  const chatId = currentChat?.chatId;
+  const groupId = currentChat?.toId;
+  if (!currentChat || currentChat.chatType !== MessageType.GROUP_MESSAGE.code || !groupId) {
+    ElMessage.warning($t("business.group.empty.noSelection"));
+    return false;
+  }
   try {
     const result = await groupStore.updateGroupInfo({ groupId: String(groupId), ...payload }, chatId);
     if (result) {
       if (payload.groupName !== undefined) groupInfoData.name = payload.groupName;
       if (payload.notification !== undefined) groupInfoData.notification = payload.notification;
+      await chatStore.handleUpdateChatMeta(
+        { chatId, toId: groupId, chatType: MessageType.GROUP_MESSAGE.code },
+        {
+          ...(payload.groupName !== undefined ? { name: payload.groupName } : {}),
+          ...(payload.notification !== undefined ? { notification: payload.notification } : {}),
+        }
+      );
       ElMessage.success($t("business.group.messages.groupInfoUpdated"));
     }
+    return result;
   } catch (e) {
     ElMessage.error($t("business.group.messages.updateFailed"));
+    return false;
   }
 };
 
@@ -808,21 +836,24 @@ const saveGroupName = async () => {
 };
 
 const openGroupNoticeDialog = () => {
-  if (!canEditNotice.value) {
-    onNoPermission();
+  const groupId = getCurrentGroupId();
+  if (!groupId) {
+    ElMessage.warning($t("business.group.empty.noSelection"));
     return;
   }
-  ui.edit.notice.value = groupInfoData.notification;
+  ui.edit.notice.value = groupInfoData.notification || "";
   ui.dialogs.groupNotice = true;
 };
 
 const saveGroupNotice = async () => {
-  if (ui.edit.notice.value === groupInfoData.notification) {
+  if (!canEditNotice.value) return;
+  const nextNotice = ui.edit.notice.value.trim();
+  if (nextNotice === (groupInfoData.notification || "").trim()) {
     ui.dialogs.groupNotice = false;
     return;
   }
-  await updateGroupInfo({ notification: ui.edit.notice.value });
-  ui.dialogs.groupNotice = false;
+  const ok = await updateGroupInfo({ notification: nextNotice });
+  if (ok) ui.dialogs.groupNotice = false;
 };
 
 // ==================== 其他操作 ====================
@@ -1020,9 +1051,10 @@ const handleQuitGroup = () => {
       text-align: right;
 
       &.notice-content {
-        flex-direction: column;
-        align-items: flex-end;
-        width: 100%;
+        flex: 1;
+        min-width: 0;
+        max-width: 68%;
+        justify-content: flex-end;
       }
 
       .value {
@@ -1034,10 +1066,17 @@ const handleQuitGroup = () => {
         -webkit-box-orient: vertical;
 
         &.notice-text {
-          -webkit-line-clamp: 3;
-          line-clamp: 3;
+          display: block;
+          max-width: 100%;
+          white-space: nowrap;
+          -webkit-line-clamp: initial;
+          line-clamp: initial;
           text-align: right;
           line-height: 1.4;
+
+          &.empty {
+            color: #a8abb2;
+          }
         }
       }
 
@@ -1046,6 +1085,40 @@ const handleQuitGroup = () => {
         color: #ccc;
         flex-shrink: 0;
       }
+    }
+  }
+}
+
+.group-notice-panel {
+  .notice-editor {
+    :deep(.el-textarea__inner) {
+      min-height: 132px !important;
+      padding: 12px 14px;
+      border-radius: 8px;
+      line-height: 1.65;
+      color: #30343b;
+      box-shadow: 0 0 0 1px #dcdfe6 inset;
+      resize: none;
+
+      &:focus {
+        box-shadow: 0 0 0 1px #409eff inset;
+      }
+    }
+  }
+
+  .notice-view {
+    min-height: 132px;
+    padding: 14px 16px;
+    border: 1px solid #eceff3;
+    border-radius: 8px;
+    background: #fafbfc;
+    color: #30343b;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-break: break-word;
+
+    &.empty {
+      color: #9aa1ad;
     }
   }
 }
@@ -1080,14 +1153,23 @@ const handleQuitGroup = () => {
 :deep(.member-action-dialog),
 :deep(.transfer-dialog),
 :deep(.join-mode-dialog),
-:deep(.remove-member-dialog) {
-  .el-dialog__header {
-    padding-bottom: 10px;
-    border-bottom: 1px solid #f0f2f5;
-  }
-
+:deep(.remove-member-dialog),
+:deep(.group-notice-dialog) {
   .el-dialog__body {
-    padding: 16px 20px;
+    padding-top: 20px !important;
+  }
+}
+
+:deep(.invite-dialog .el-dialog__body) {
+  padding: 18px 28px 20px !important;
+}
+
+:deep(.group-notice-dialog .el-dialog__footer) {
+  .el-button {
+    min-width: 82px;
+    height: 34px;
+    border-radius: 6px;
+    font-weight: 400;
   }
 }
 

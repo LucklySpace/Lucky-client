@@ -26,7 +26,7 @@ const md = new MarkdownIt({
       try {
         const copyHtml = `<div id="copy" data-copy='${str}' style="position: absolute; right: 10px; top: 5px; color: #fff;cursor: pointer;">复制</div>`
         return `<pre style="position: relative;">${copyHtml}<code class="hljs">${hljs.highlight(lang, str, true).value}</code></pre>`
-      } catch (__) {}
+      } catch (__) { /* 高亮失败回退为空，交由默认渲染 */ }
     }
     return ``
   }

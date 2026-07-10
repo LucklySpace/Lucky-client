@@ -1,11 +1,11 @@
 <template>
   <el-container>
-    <t-side></t-side>
+    <TSide></TSide>
 
     <el-container class="main-container">
-      <t-header></t-header>
+      <THeader></THeader>
 
-      <t-main></t-main>
+      <TMain></TMain>
 
       <el-footer></el-footer>
     </el-container>
@@ -69,7 +69,11 @@
 <style lang="scss" scoped>
   .el-container {
     height: 100%;
+    width: 100%;
     z-index: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
 
     .el-footer {
       height: 0px;
@@ -78,5 +82,9 @@
 
   .main-container {
     border: var(--main-border-color) solid 1px;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
   }
 </style>

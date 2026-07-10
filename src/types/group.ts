@@ -10,7 +10,7 @@
  * @description 对应后端返回的群成员数据
  */
 export interface GroupMember {
-  /** 用户 ID */
+  /** 用户 ID（全局统一按字符串处理，store 入库时已 String 归一化） */
   userId: string;
   /** 用户昵称 */
   name: string;
@@ -38,7 +38,7 @@ export interface GroupMember {
  */
 export interface GroupInfo {
   /** 群组 ID */
-  groupId: string;
+  groupId: string | number;
   /** 群名称 */
   groupName?: string;
   /** 群头像 */
@@ -48,7 +48,7 @@ export interface GroupInfo {
   /** 群公告 */
   notification?: string;
   /** 群主 ID */
-  ownerId?: string;
+  ownerId?: string | number;
   /** 加入方式: 0-禁止申请, 1-需要审批, 2-自由加入 */
   applyJoinType?: number;
   /** 全员禁言: 0-禁言, 1-正常 */
@@ -56,7 +56,7 @@ export interface GroupInfo {
   /** 群类型: 0-公开群, 1-私有群 */
   groupType?: number;
   /** 群状态: 0-解散, 1-正常 */
-  status?: number;
+  groupStatus?: number;
   /** 群成员数量 */
   memberCount?: number;
   /** 创建时间 */
@@ -71,14 +71,12 @@ export interface GroupInfo {
  */
 export interface GroupInviteParams {
   /** 群聊 ID（创建群聊时可不传） */
-  groupId?: string;
-  /** 用户 ID（操作者） */
-  userId?: string;
+  groupId?: string | number;
+  /** 用户 ID（操作者，默认当前用户） */
+  userId?: string | number;
   /** 被邀请用户 ID 列表 */
   memberIds: string[];
-  /** 邀请类型 */
-  type: number;
-  /** 邀请信息 */
+  /** 邀请附言（GroupInviteMembersCommandDto.message） */
   message?: string;
   /** 群名称（创建群聊时使用） */
   groupName?: string;
@@ -94,9 +92,9 @@ export interface GroupApproveParams {
   /** 邀请请求 ID */
   requestId: string;
   /** 群组 ID */
-  groupId: string;
+  groupId: string | number;
   /** 用户 ID（当前操作者） */
-  userId?: string;
+  userId?: string | number;
   /** 邀请人 ID */
   inviterId?: string;
   /** 审批状态: 0-待处理, 1-同意, 2-拒绝 */
@@ -113,9 +111,9 @@ export interface GroupApproveParams {
  */
 export interface GroupMemberActionParams {
   /** 群组 ID */
-  groupId: string;
+  groupId: string | number;
   /** 操作者用户 ID */
-  userId?: string;
+  userId?: string | number;
   /** 目标用户 ID（被操作的成员） */
   targetUserId: string;
   /** 成员角色: 0-群主, 1-管理员, 2-普通成员, 3-禁言成员 */
@@ -136,9 +134,9 @@ export interface GroupMemberActionParams {
  */
 export interface GroupSettingParams {
   /** 群组 ID */
-  groupId: string;
+  groupId: string | number;
   /** 操作者用户 ID */
-  userId?: string;
+  userId?: string | number;
   /** 群名称 */
   groupName?: string;
   /** 群头像 */
@@ -159,9 +157,9 @@ export interface GroupSettingParams {
  */
 export interface GroupQueryParams {
   /** 群组 ID */
-  groupId: string;
+  groupId: string | number;
   /** 用户 ID */
-  userId?: string;
+  userId?: string | number;
 }
 
 // ==================== API 响应类型 ====================

@@ -1,7 +1,7 @@
+import { logger } from "@/hooks/useLogger";
 import ClipboardManager from "@/utils/Clipboard"; // 你已有的剪贴板管理器
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import { onBeforeUnmount, ref, shallowReactive } from "vue";
 import type { MultiScreenCapture, MultiScreenInfo, ScreenshotAPI, ScreenshotPlugin, ToolType } from "./types";
 import { createUseCanvasTool } from "./useCanvasTool";
@@ -73,8 +73,6 @@ export function useScreenshot() {
   let resizeDir: ResizeDir = null;
   const resizeHandleSize = 8; // CSS px
   const resizeHandleHitPadding = 6; // CSS px, 扩大命中范围但不放大视觉控制点
-  // 截图原图（Image 元素）
-  let screenshotImage: HTMLImageElement | null = null;
   // 插件系统
   const plugins: ScreenshotPlugin[] = [];
 
@@ -95,41 +93,23 @@ export function useScreenshot() {
           fn(...args);
         } catch (e) {
           // 插件运行错误不要影响主流程
-          console.error("[screenshot][plugin error]", e);
+          logger.error("screenshot", "插件运行错误", e);
         }
       }
     }
   }
 
-  // --- 初始化画布尺寸与上下文 ---
+  // --- 初始化画布上下文 ---
+  // 主画布（img/mask/draw）的物理尺寸与坐标缩放比统一在 captureFullScreen 中按真实截屏结果设定，
+  // 避免此处依赖 get_display_info 单位而与实际截屏尺寸不一致导致 Retina 模糊。
   async function initCanvases() {
     if (!imgCanvas.value || !maskCanvas.value || !drawCanvas.value || !magnifierCanvas.value) return;
 
-    // 使用虚拟桌面尺寸（多屏）或屏幕尺寸（单屏）
-    const factor = window.devicePixelRatio || 1 || (await getCurrentWebviewWindow().scaleFactor());
-    const canvasW = state.virtualWidth > 0 ? state.virtualWidth : Math.round(screen.width * factor);
-    const canvasH = state.virtualHeight > 0 ? state.virtualHeight : Math.round(screen.height * factor);
-
-    // 设置画布 size（像素大小）并使用 css 100% 来适配屏幕显示
-    imgCanvas.value.width = canvasW;
-    imgCanvas.value.height = canvasH;
-    maskCanvas.value.width = canvasW;
-    maskCanvas.value.height = canvasH;
-    drawCanvas.value.width = canvasW;
-    drawCanvas.value.height = canvasH;
-
-    // contexts
     imgCtx.value = imgCanvas.value.getContext("2d");
     maskCtx.value = maskCanvas.value.getContext("2d");
     drawCtx.value = drawCanvas.value.getContext("2d", { willReadFrequently: true });
     magnifierCtx.value = magnifierCanvas.value.getContext("2d", { willReadFrequently: true });
 
-    // 通过实际渲染尺寸反推缩放比例，避免任务栏/多屏导致偏移
-    const rect = maskCanvas.value.getBoundingClientRect();
-    state.scaleX = rect.width > 0 ? canvasW / rect.width : factor;
-    state.scaleY = rect.height > 0 ? canvasH / rect.height : factor;
-
-    // 初始化放大镜尺寸
     magnifierCanvas.value.width = magnifierConfig.size;
     magnifierCanvas.value.height = magnifierConfig.size;
   }
@@ -143,131 +123,80 @@ export function useScreenshot() {
       state.virtualHeight = info.virtual_height;
       return info;
     } catch (e) {
-      console.log("[screenshot] get_display_info failed", e);
+      logger.debug("screenshot", "获取显示器信息失败", e);
       return null;
     }
   }
 
-  async function fitWindowToVirtualDesktop(info: MultiScreenInfo) {
-    try {
-      const win = getCurrentWebviewWindow();
-      await win.setDecorations(false);
-      await win.setPosition(new PhysicalPosition(info.virtual_x, info.virtual_y));
-      await win.setSize(new PhysicalSize(info.virtual_width, info.virtual_height));
-    } catch (e) {
-      console.log("[screenshot] fit window failed", e);
-    }
-  }
-
-  async function drawScreenBytes(data: number[], dx: number, dy: number, w: number, h: number) {
-    if (!imgCtx.value) return;
-    const blob = new Blob([new Uint8Array(data)], { type: "image/png" });
-    try {
-      const bitmap = await createImageBitmap(blob);
-      imgCtx.value.drawImage(bitmap, dx, dy, w, h);
-      if ((bitmap as any).close) (bitmap as any).close();
-    } catch {
-      const url = URL.createObjectURL(blob);
-      await new Promise<void>((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => {
-          imgCtx.value?.drawImage(img, dx, dy, w, h);
-          URL.revokeObjectURL(url);
-          resolve();
-        };
-        img.onerror = e => {
-          URL.revokeObjectURL(url);
-          reject(e);
-        };
-        img.src = url;
-      });
-    }
-  }
-
-  // --- 发起本地截屏（优先多屏拼接，失败则回退旧API） ---
+  // --- 发起本地截屏 ---
   async function captureFullScreen(info?: MultiScreenInfo | null) {
     const displayInfo = info ?? (await getDisplayInfoSafe());
-    if (displayInfo) {
-      try {
-        const capture = await invoke<MultiScreenCapture>("capture_all_screens");
-        // 使用 capture 返回的虚拟桌面信息（以防与 displayInfo 不一致）
-        const virtualX = capture.virtual_x ?? displayInfo.virtual_x;
-        const virtualY = capture.virtual_y ?? displayInfo.virtual_y;
-        const virtualW = capture.virtual_width ?? displayInfo.virtual_width;
-        const virtualH = capture.virtual_height ?? displayInfo.virtual_height;
+    if (!displayInfo) {
+      logger.error("screenshot", "无法获取显示器信息");
+      return;
+    }
 
-        state.virtualX = virtualX;
-        state.virtualY = virtualY;
-        state.virtualWidth = virtualW;
-        state.virtualHeight = virtualH;
+    const capture = await invoke<MultiScreenCapture>("capture_all_screens");
+    const virtualX = capture.virtual_x ?? displayInfo.virtual_x;
+    const virtualY = capture.virtual_y ?? displayInfo.virtual_y;
+    const virtualW = capture.virtual_width ?? displayInfo.virtual_width;
+    const virtualH = capture.virtual_height ?? displayInfo.virtual_height;
 
-        const canvasW = imgCanvas.value?.width || virtualW;
-        const canvasH = imgCanvas.value?.height || virtualH;
+    state.virtualX = virtualX;
+    state.virtualY = virtualY;
+    state.virtualWidth = virtualW;
+    state.virtualHeight = virtualH;
 
-        imgCtx.value?.clearRect(0, 0, canvasW, canvasH);
+    // 先解码所有屏位图（物理像素）。用「位图物理宽 / 屏逻辑宽」得到真实缩放比，
+    // 不依赖 get_display_info 返回的是逻辑还是物理单位，从根本上避免 Retina 模糊。
+    const items = await Promise.all(
+      capture.screens.map(async s => {
+        const blob = new Blob([new Uint8Array(s.data)], { type: "image/png" });
+        const bitmap = await createImageBitmap(blob);
+        const scale = s.width > 0 ? bitmap.width / s.width : window.devicePixelRatio || 1;
+        return { s, bitmap, scale };
+      })
+    );
 
-        for (const s of capture.screens) {
-          const dx = s.x - virtualX;
-          const dy = s.y - virtualY;
-          await drawScreenBytes(s.data, dx, dy, s.width, s.height);
-        }
+    // 以主屏缩放作为画布 DPR 基准（多屏混合 DPI 时以主屏为准）
+    const dpr = items.find(i => i.s.is_primary)?.scale ?? items[0]?.scale ?? (window.devicePixelRatio || 1);
 
-        // 默认绘制全屏蒙版
-        drawMask();
-
-        // 绘制全屏绿色边框
-        drawRectangle(0, 0, canvasW, canvasH, 1);
-
-        if (plugins.some(p => p.onCapture)) {
-          const preview = new Image();
-          preview.src = (imgCanvas.value as HTMLCanvasElement).toDataURL("image/png");
-          preview.onload = () => {
-            emitPluginEvent("onCapture", { width: canvasW, height: canvasH, image: preview });
-          };
-        }
-        screenshotImage = null;
-        return;
-      } catch (e) {
-        console.log("[screenshot] capture_all_screens failed, fallback to old api", e);
+    // 画布使用物理像素尺寸；CSS 再把它缩放显示到窗口逻辑尺寸 → Retina 下清晰不糊。
+    const canvasW = Math.max(1, Math.round(virtualW * dpr));
+    const canvasH = Math.max(1, Math.round(virtualH * dpr));
+    for (const c of [imgCanvas.value, maskCanvas.value, drawCanvas.value]) {
+      if (c) {
+        c.width = canvasW;
+        c.height = canvasH;
       }
     }
 
-    // fallback：旧单屏 API
-    let pos: any;
-    try {
-      pos = await invoke("get_mouse_position"); // 你现有的 native 调用
-    } catch (e) {
-      console.log(e);
+    // 画布尺寸变化后，按实际显示尺寸重算坐标缩放比（框选/放大镜坐标换算依赖它）
+    const rect = maskCanvas.value?.getBoundingClientRect();
+    state.scaleX = rect && rect.width > 0 ? canvasW / rect.width : dpr;
+    state.scaleY = rect && rect.height > 0 ? canvasH / rect.height : dpr;
+
+    imgCtx.value?.clearRect(0, 0, canvasW, canvasH);
+
+    // 逐屏绘制：逻辑坐标 × dpr 得物理坐标，位图缩放到该屏物理尺寸（通常 1:1，不损失清晰度）。
+    for (const { s, bitmap } of items) {
+      const dx = Math.round((s.x - virtualX) * dpr);
+      const dy = Math.round((s.y - virtualY) * dpr);
+      const dw = Math.round(s.width * dpr);
+      const dh = Math.round(s.height * dpr);
+      imgCtx.value?.drawImage(bitmap, dx, dy, dw, dh);
+      bitmap.close();
     }
-    const factor = state.scaleX || (await getCurrentWebviewWindow().scaleFactor());
-    const canvasW = Math.round(screen.width * factor);
-    const canvasH = Math.round(screen.height * factor);
 
-    const config = {
-      x: `${pos[0]}`,
-      y: `${pos[1]}`,
-      width: `${canvasW}`,
-      height: `${canvasH}`,
-    };
-    let base64: string;
-    try {
-      base64 = await invoke<string>("screenshot", config);
-      // 将 base64 转成 Image
-      screenshotImage = new Image();
-      screenshotImage.src = `data:image/png;base64,${base64}`;
-      screenshotImage.onload = () => {
-        imgCtx.value?.drawImage(screenshotImage as any, 0, 0, canvasW, canvasH);
+    drawMask();
+    drawRectangle(0, 0, canvasW, canvasH, 1);
 
-        // 默认绘制全屏蒙版
-        drawMask();
-
-        // 绘制全屏绿色边框
-        drawRectangle(0, 0, canvasW, canvasH, 1);
-
-        emitPluginEvent("onCapture", { width: canvasW, height: canvasH, image: screenshotImage });
+    if (plugins.some(p => p.onCapture)) {
+      const preview = new Image();
+      preview.src = (imgCanvas.value as HTMLCanvasElement).toDataURL("image/png");
+      preview.onload = () => {
+        emitPluginEvent("onCapture", { width: canvasW, height: canvasH, image: preview });
       };
-    } catch (e) {
-      console.log(e);
     }
   }
 
@@ -676,7 +605,7 @@ export function useScreenshot() {
     const availableW = window.innerWidth;
 
     let topPos = maxY + 10 + groupH > availableH ? minY - 10 - groupH : maxY + 10;
-    let leftPos = maxX + groupW > availableW ? maxX - groupW : minX;
+    const leftPos = maxX + groupW > availableW ? maxX - groupW : minX;
 
     if (Math.abs(maxY - minY) + groupH + 10 > window.innerHeight) {
       topPos = window.innerHeight - groupH - 10;
@@ -769,9 +698,6 @@ export function useScreenshot() {
     maskCtx.value?.clearRect(0, 0, maskCanvas.value!.width, maskCanvas.value!.height);
     imgCtx.value?.clearRect(0, 0, imgCanvas.value!.width, imgCanvas.value!.height);
 
-    screenshotImage = null;
-
-    // 隐藏放大镜 & 按钮
     if (magnifier.value) magnifier.value.style.display = "none";
     state.showButtonGroup = false;
 
@@ -783,7 +709,7 @@ export function useScreenshot() {
       w.close();
     } catch (e) {
       // ignore
-      console.log("close window failed", e);
+      logger.debug("screenshot", "关闭窗口失败", e);
     }
   }
 
@@ -817,31 +743,46 @@ export function useScreenshot() {
       try {
         plugin.onRegister({ api: publicAPI });
       } catch (e) {
-        console.warn("[screenshot] plugin onRegister fail", e);
+        logger.warn("screenshot", "插件 onRegister 失败", e);
       }
     }
   }
 
-  // 启动截屏（初始化 + 进行截图）
+  // 启动截屏（先截屏，后显示覆盖窗口）
+  //
+  // 关键设计（对标主流 tauri 截图，如 Snipaste / xcap 方案）：
+  // 1. 覆盖窗口由 CreateScreenWindow 以 visible:false 无边框铺满虚拟桌面的方式创建；
+  // 2. 在窗口仍不可见时先完成原生截屏，避免把遮罩层截进画面；
+  // 3. 绝不使用 setFullscreen —— macOS 上它会创建独立全屏 Space，窗口变为不透明，
+  //    导致截到的是这个灰色全屏窗口本身而非真实桌面；
+  // 4. 背景与遮罩绘制完成后再 show()，保证首帧即为最终画面、无闪烁。
   async function start() {
-    const displayInfo = await getDisplayInfoSafe();
-    if (displayInfo && displayInfo.screens && displayInfo.screens.length > 1) {
-      await fitWindowToVirtualDesktop(displayInfo);
-    } else {
-      // 单屏时保持原策略（覆盖任务栏，避免工作区缩放偏移）
+    const win = getCurrentWebviewWindow();
+    try {
+      const displayInfo = await getDisplayInfoSafe();
+      await initCanvases();
+      // 先在不可见状态下完成截屏与背景/遮罩绘制
+      await captureFullScreen(displayInfo);
+      // macOS：将窗口层级提升到菜单栏与 Dock 之上，实现全屏覆盖（非原生全屏，避免新建 Space）
       try {
-        await getCurrentWebviewWindow().setFullscreen(true);
-      } catch { }
+        await invoke("set_window_above_menubar");
+      } catch (e) {
+        logger.debug("screenshot", "提升窗口层级失败（非 macOS 或不支持）", e);
+      }
+      // 再显示覆盖窗口
+      await win.show();
+      await win.setFocus();
+    } catch (e) {
+      logger.error("screenshot", "启动截图失败", e);
+      // 兜底：启动失败时关闭截图窗口，由 webview-close 恢复主窗口
+      try { await win.close(); } catch { /* 窗口可能已关闭，忽略 */ }
+      return;
     }
-    await initCanvases();
-    await captureFullScreen(displayInfo);
 
-    // 挂载事件监听（mask canvas 上）
     maskCanvas.value?.addEventListener("mousedown", handleMaskMouseDown);
     maskCanvas.value?.addEventListener("mousemove", handleMaskMouseMove);
     maskCanvas.value?.addEventListener("mouseup", handleMaskMouseUp);
 
-    // 注册键盘快捷（esc 关闭等）可以在插件中注册或在组件里使用 useGlobalShortcut
     emitPluginEvent("onStart", state);
   }
 

@@ -1,7 +1,8 @@
 <template>
   <div :class="{ 'badge-status': status, 'font-size': `${fontSize}px` }" class="m-badge">
     <template v-if="status || color">
-      <span :class="[`status-${status || color}`, { 'dot-ripple': ripple }]" :style="[customStyle, offsetStyle]"
+      <span
+:class="[`status-${status || color}`, { 'dot-ripple': ripple }]" :style="[customStyle, offsetStyle]"
         class="u-status-dot"></span>
       <span class="u-status-text">
         <slot>{{ text }}</slot>
@@ -15,7 +16,8 @@
         <slot name="count"></slot>
       </span>
       <Transition v-else name="zoom">
-        <div v-show="showZero || count !== 0 || dot"
+        <div
+v-show="showZero || count !== 0 || dot"
           :class="{ 'small-num': count < 10, 'only-number': !showContent, 'only-dot': dot && !showZero }"
           :style="[countStyle, offsetStyle]" :title="title || String(count)" class="m-badge-count">
           <span v-if="!dot" class="m-number" style="transition: none 0s ease 0s">
@@ -98,6 +100,7 @@ const customStyle = computed(() => {
       backgroundColor: props.color
     };
   }
+  return {};
 });
 
 /** 位置偏移样式，通过 props.offset 调整圆点/角标坐标 */

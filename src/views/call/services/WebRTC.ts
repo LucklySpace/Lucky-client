@@ -1,4 +1,4 @@
-import Log from "../../../utils/Log.ts";
+import { logger } from "@/hooks/useLogger";
 import HttpClient from "@/views/call/services/Http.ts";
 //import { useLogger } from "./useLogger";
 
@@ -62,13 +62,13 @@ export default class WebRTC {
    */
   async publish(key: string, localVideoRef: HTMLVideoElement, useScreen = false): Promise<void> {
     if (!this.hasUserMedia()) {
-      Log.colorLog("webrtc", "不支持获取视频，请检查运行环境（navigator.mediaDevices 未实现）", "info");
+      logger.info("webrtc", "不支持获取视频，请检查运行环境（navigator.mediaDevices 未实现）");
       return;
     }
 
     try {
       if (this.peer !== null) {
-        Log.colorLog("webrtc", "已开始推流（peer 已存在）", "info");
+        logger.info("webrtc", "已开始推流（peer 已存在）");
         return;
       }
 
@@ -91,9 +91,9 @@ export default class WebRTC {
           this.audioContext = noiseSuppressionResult.audioContext;
           this.noiseProcessor = noiseSuppressionResult.processor;
           this.noiseSuppressionCleanup = noiseSuppressionResult.cleanup;
-          Log.colorLog("webrtc", `降噪应用成功 `, "info");
+          logger.info("webrtc", `降噪应用成功 `);
         } catch (error) {
-          Log.colorLog("webrtc", `降噪应用失败，继续使用原始音频: ${error}`, "warn");
+          logger.warn("webrtc", `降噪应用失败，继续使用原始音频: ${error}`);
         }
       }
 
@@ -121,15 +121,15 @@ export default class WebRTC {
         // Trickle ICE：如果需要可以把 candidate 发送到信令服务器
         // 保守处理：此处仅打印日志，不改变原有 SDP HTTP 交换流程
         if (ev.candidate) {
-          Log.colorLog("webrtc", `onicecandidate: ${JSON.stringify(ev.candidate)}`, "trace");
+          logger.trace("webrtc", `onicecandidate: ${JSON.stringify(ev.candidate)}`);
         }
       };
 
       this.peer.onconnectionstatechange = () => {
-        Log.colorLog("webrtc", `peer connectionState: ${this.peer?.connectionState}`, "info");
+        logger.info("webrtc", `peer connectionState: ${this.peer?.connectionState}`);
       };
       this.peer.oniceconnectionstatechange = () => {
-        Log.colorLog("webrtc", `peer iceConnectionState: ${this.peer?.iceConnectionState}`, "info");
+        logger.info("webrtc", `peer iceConnectionState: ${this.peer?.iceConnectionState}`);
       };
 
       // 保守：保留你原来添加 transceiver 的方式（不修改逻辑）
@@ -142,7 +142,7 @@ export default class WebRTC {
           this.peer?.addTrack(track, localStream);
         } catch (err) {
           // 某些环境下 addTrack 可能失败，打印日志但继续
-          Log.colorLog("webrtc", `addTrack 出错: ${err}`, "warn");
+          logger.warn("webrtc", `addTrack 出错: ${err}`);
         }
       });
 
@@ -153,14 +153,14 @@ export default class WebRTC {
       // 发送 HTTP 请求取 answer（保留原有数据格式）
       Http.post(httpURL, { api: httpURL, streamurl: webrtcURL, sdp: offer.sdp })
         .then(async (data: any) => {
-          Log.prettyInfo("webrtc", "publish推流成功");
+          logger.info("webrtc", "publish推流成功");
           await this.peer?.setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: data.sdp }));
         })
         .catch(err => {
-          Log.prettyError("webrtc", `publish SDP交换失败:${err}`);
+          logger.error("webrtc", `publish SDP交换失败:${err}`);
         });
     } catch (error: any) {
-      Log.colorLog("webrtc", `publish 推流过程出现错误: ${error?.message ?? error}`, "error");
+      logger.error("webrtc", `publish 推流过程出现错误: ${error?.message ?? error}`);
       throw error;
     }
   }
@@ -174,7 +174,7 @@ export default class WebRTC {
     try {
       // 防止重复拉流
       if (this.remotePeers[key] && this.remoteVideoRefs[key]) {
-        Log.colorLog("webrtc", `${key} pull 已经存在`, "warn");
+        logger.warn("webrtc", `${key} pull 已经存在`);
         this.removePull(key);
       }
 
@@ -202,22 +202,22 @@ export default class WebRTC {
             rv.play().catch(() => {});
           }
         } catch (err) {
-          Log.colorLog("webrtc", `ontrack 处理失败: ${err}`, "warn");
+          logger.warn("webrtc", `ontrack 处理失败: ${err}`);
         }
       };
 
       pc.onicecandidate = (ev: RTCPeerConnectionIceEvent) => {
         if (ev.candidate) {
-          Log.colorLog("webrtc", `remote onicecandidate: ${JSON.stringify(ev.candidate)}`, "trace");
+          logger.trace("webrtc", `remote onicecandidate: ${JSON.stringify(ev.candidate)}`);
         }
       };
 
       pc.onconnectionstatechange = () => {
-        Log.colorLog("webrtc", `remote peer[${key}] connectionState: ${pc.connectionState}`, "info");
+        logger.info("webrtc", `remote peer[${key}] connectionState: ${pc.connectionState}`);
       };
 
       pc.oniceconnectionstatechange = () => {
-        Log.colorLog("webrtc", `remote peer[${key}] iceState: ${pc.iceConnectionState}`, "info");
+        logger.info("webrtc", `remote peer[${key}] iceState: ${pc.iceConnectionState}`);
       };
 
       // 保守：保留原有添加 transceiver 逻辑
@@ -231,14 +231,14 @@ export default class WebRTC {
       // 通过 HTTP 与服务端交换 SDP
       Http.post(httpURL, { api: httpURL, streamurl: webrtcURL, sdp: offer.sdp })
         .then(async (data: any) => {
-          Log.prettyInfo("webrtc", "拉流成功");
+          logger.info("webrtc", "拉流成功");
           await pc.setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: data.sdp }));
         })
         .catch(err => {
-          Log.prettyError("webrtc", `pull SDP交换失败:${err}`);
+          logger.error("webrtc", `pull SDP交换失败:${err}`);
         });
     } catch (error: any) {
-      Log.colorLog("webrtc", `pull 拉流过程出现错误: ${error?.message ?? error}`, "error");
+      logger.error("webrtc", `pull 拉流过程出现错误: ${error?.message ?? error}`);
       throw error;
     }
   }
@@ -263,15 +263,15 @@ export default class WebRTC {
           });
         } catch (err) {
           // 某些环境下 pc.getSenders() 可能异常，忽略但记录
-          Log.colorLog("webrtc", `getSenders 停止轨道异常: ${err}`, "warn");
+          logger.warn("webrtc", `getSenders 停止轨道异常: ${err}`);
         }
         // 关闭连接并移除引用
         pc.close();
       } catch (err) {
-        Log.colorLog("webrtc", `关闭 remote peer[${key}] 出错: ${err}`, "warn");
+        logger.warn("webrtc", `关闭 remote peer[${key}] 出错: ${err}`);
       } finally {
         delete this.remotePeers[key];
-        Log.colorLog("webrtc", `${key} pull 已移除`, "info");
+        logger.info("webrtc", `${key} pull 已移除`);
       }
     }
 
@@ -286,7 +286,7 @@ export default class WebRTC {
       delete this.remoteVideoRefs[key];
     }
 
-    Log.colorLog("webrtc", `${key} pull 移除完成`, "info");
+    logger.info("webrtc", `${key} pull 移除完成`);
   }
 
   /**
@@ -305,11 +305,11 @@ export default class WebRTC {
       if (this.peer) {
         try {
           this.peer.getSenders().forEach(s => s.track?.stop());
-        } catch (e) {}
+        } catch (e) { logger.debug("webrtc", "停止发送端轨道出错(忽略)", e); }
         this.peer.close();
       }
     } catch (e) {
-      Log.colorLog("webrtc", `close 出错: ${e}`, "warn");
+      logger.warn("webrtc", `close 出错: ${e}`);
     } finally {
       this.peer = null;
     }
@@ -323,7 +323,7 @@ export default class WebRTC {
       this.audioContext = null;
       this.noiseProcessor = null;
     } catch (e) {
-      Log.colorLog("webrtc", `清理降噪资源出错: ${e}`, "warn");
+      logger.warn("webrtc", `清理降噪资源出错: ${e}`);
     }
 
     // 停止本地流与屏幕流
@@ -331,12 +331,12 @@ export default class WebRTC {
       this.localVideoTracks.forEach(t => t.stop());
       this.localAudioTracks.forEach(t => t.stop());
       if (this.screenStream) this._stopStreamTracks(this.screenStream);
-    } catch (e) {}
+    } catch (e) { logger.debug("webrtc", "停止本地/屏幕流轨道出错(忽略)", e); }
     this.localAudioTracks = [];
     this.localVideoTracks = [];
     this.screenStream = null;
     if (this.localVideoRef) this.localVideoRef.srcObject = null;
-    Log.colorLog("webrtc", "已完全关闭连接与流", "info");
+    logger.info("webrtc", "已完全关闭连接与流");
   }
 
   /**
@@ -366,10 +366,10 @@ export default class WebRTC {
 
     try {
       await Promise.all(queue);
-      Log.colorLog("webrtc", "设置分辨率成功", "info");
+      logger.info("webrtc", "设置分辨率成功");
       return true;
     } catch (error) {
-      Log.colorLog("webrtc", `设置分辨率失败: ${error}`, "warn");
+      logger.warn("webrtc", `设置分辨率失败: ${error}`);
       return false;
     }
   }
@@ -392,7 +392,7 @@ export default class WebRTC {
    */
   toggleCamera(enable: boolean): void {
     if (!this.localVideoTracks || this.localVideoTracks.length === 0) {
-      Log.colorLog("webrtc", "toggleCamera: 本地 video tracks 为空", "warn");
+      logger.warn("webrtc", "toggleCamera: 本地 video tracks 为空");
       return;
     }
     this.localVideoTracks.forEach(track => {
@@ -405,7 +405,7 @@ export default class WebRTC {
    */
   toggleMicrophone(enable: boolean): void {
     if (!this.localAudioTracks || this.localAudioTracks.length === 0) {
-      Log.colorLog("webrtc", "toggleMicrophone: 本地 audio tracks 为空", "warn");
+      logger.warn("webrtc", "toggleMicrophone: 本地 audio tracks 为空");
       return;
     }
     // 1) 直接启/禁用找到的 track（覆盖缓存与 preview）
@@ -431,7 +431,7 @@ export default class WebRTC {
           }
         });
       } catch (e) {
-        Log.colorLog("webrtc", `toggleMicrophone: peer.getSenders() 处理异常: ${e}`, "warn");
+        logger.warn("webrtc", `toggleMicrophone: peer.getSenders() 处理异常: ${e}`);
       }
     }
   }
@@ -444,7 +444,7 @@ export default class WebRTC {
     if (rv) {
       rv.volume = enable ? 1 : 0;
     } else {
-      Log.colorLog("webrtc", `toggleSpeaker: 未找到远端 video 元素 key=${key}`, "warn");
+      logger.warn("webrtc", `toggleSpeaker: 未找到远端 video 元素 key=${key}`);
     }
   }
 
@@ -454,7 +454,7 @@ export default class WebRTC {
    */
   setNoiseSuppressionEnabled(enable: boolean): void {
     this.noiseSuppressionEnabled = enable;
-    Log.colorLog("webrtc", `降噪功能${enable ? "已启用" : "已禁用"}`, "info");
+    logger.info("webrtc", `降噪功能${enable ? "已启用" : "已禁用"}`);
   }
 
   /**
@@ -488,7 +488,7 @@ export default class WebRTC {
   public async setQuality(preset: QualityKey): Promise<boolean> {
     const cfg = QUALITY_PRESETS[preset];
     if (!cfg) {
-      Log.colorLog("webrtc", `setQuality: unknown preset ${preset}`, "warn");
+      logger.warn("webrtc", `setQuality: unknown preset ${preset}`);
       return false;
     }
 
@@ -504,7 +504,7 @@ export default class WebRTC {
     }
 
     if (!track) {
-      Log.colorLog("webrtc", "setQuality: 未找到本地 video track 可用", "warn");
+      logger.warn("webrtc", "setQuality: 未找到本地 video track 可用");
       return false;
     }
 
@@ -522,13 +522,12 @@ export default class WebRTC {
         frameRate: { ideal: targetFrameRate }
       } as any);
 
-      Log.colorLog(
+      logger.info(
         "webrtc",
-        `setQuality: applyConstraints 成功 -> ${preset} (${targetWidth}x${targetHeight}@${targetFrameRate})`,
-        "info"
+        `setQuality: applyConstraints 成功 -> ${preset} (${targetWidth}x${targetHeight}@${targetFrameRate})`
       );
     } catch (err) {
-      Log.colorLog("webrtc", `setQuality: applyConstraints 失败，设备可能不支持请求分辨率: ${err}`, "warn");
+      logger.warn("webrtc", `setQuality: applyConstraints 失败，设备可能不支持请求分辨率: ${err}`);
       // 继续尝试设置编码码率（有时服务器端/浏览器会在编码端做降级）
     }
 
@@ -549,19 +548,18 @@ export default class WebRTC {
           params.encodings[0].maxBitrate = QUALITY_PRESETS[preset].bitrate;
 
           await sender.setParameters(params);
-          Log.colorLog(
+          logger.info(
             "webrtc",
-            `setQuality: sender.setParameters 成功，maxBitrate=${params.encodings[0].maxBitrate}`,
-            "info"
+            `setQuality: sender.setParameters 成功，maxBitrate=${params.encodings[0].maxBitrate}`
           );
         } else {
-          Log.colorLog("webrtc", "setQuality: 未找到 video sender，无法设置编码参数", "warn");
+          logger.warn("webrtc", "setQuality: 未找到 video sender，无法设置编码参数");
         }
       } else {
-        Log.colorLog("webrtc", "setQuality: peer 未初始化，跳过 setParameters（将在 publish 时生效）", "info");
+        logger.info("webrtc", "setQuality: peer 未初始化，跳过 setParameters（将在 publish 时生效）");
       }
     } catch (err) {
-      Log.colorLog("webrtc", `setQuality: 设置编码参数失败: ${err}`, "warn");
+      logger.warn("webrtc", `setQuality: 设置编码参数失败: ${err}`);
       // 不抛出错误，让方法返回 false 或 true 表示“已尝试”
     }
 
@@ -623,7 +621,7 @@ export default class WebRTC {
         this.stopScreenShare().catch(() => {});
       });
     } catch (err) {
-      Log.colorLog("webrtc", `startScreenShare 失败: ${err}`, "error");
+      logger.error("webrtc", `startScreenShare 失败: ${err}`);
       throw err;
     }
   }
@@ -645,7 +643,7 @@ export default class WebRTC {
         // 恢复本地预览为摄像头流（如果 localVideoRef 存在）
         if (this.localVideoRef) {
           const m = new MediaStream();
-          camTrack && m.addTrack(camTrack);
+          if (camTrack) m.addTrack(camTrack);
           this.localAudioTracks.forEach(t => m.addTrack(t));
           this.localVideoRef.srcObject = m;
         }
@@ -656,7 +654,7 @@ export default class WebRTC {
         }
       }
     } catch (err) {
-      Log.colorLog("webrtc", `stopScreenShare 错误: ${err}`, "warn");
+      logger.warn("webrtc", `stopScreenShare 错误: ${err}`);
       throw err;
     }
   }
@@ -698,7 +696,7 @@ export default class WebRTC {
       }
 
       // 加载RNNoise处理器模块
-      const processorUrl = new URL("./rnnoise-processor.js", import.meta.url);
+      const processorUrl = new URL("../../../utils/rnnoise-processor.js", import.meta.url);
       await audioContext.audioWorklet.addModule(processorUrl.href);
 
       // 创建音频节点
@@ -719,9 +717,9 @@ export default class WebRTC {
       // 监听处理器消息（用于调试和状态监控）
       processor.port.onmessage = event => {
         if (event.data.type === "status") {
-          Log.colorLog("webrtc", `RNNoise状态: ${event.data.message}`, "info");
+          logger.info("webrtc", `RNNoise状态: ${event.data.message}`);
         } else if (event.data.type === "error") {
-          Log.colorLog("webrtc", `RNNoise错误: ${event.data.message}`, "error");
+          logger.error("webrtc", `RNNoise错误: ${event.data.message}`);
         }
       };
 
@@ -751,13 +749,13 @@ export default class WebRTC {
           processor.disconnect();
           processor.port.close();
           audioContext.close();
-          Log.colorLog("webrtc", "RNNoise降噪资源已清理", "info");
+          logger.info("webrtc", "RNNoise降噪资源已清理");
         } catch (error) {
-          Log.colorLog("webrtc", `清理RNNoise资源时出错: ${error}`, "warn");
+          logger.warn("webrtc", `清理RNNoise资源时出错: ${error}`);
         }
       };
 
-      Log.colorLog("webrtc", "RNNoise降噪已成功应用", "info");
+      logger.info("webrtc", "RNNoise降噪已成功应用");
 
       return {
         processedStream,
@@ -766,7 +764,7 @@ export default class WebRTC {
         cleanup
       };
     } catch (error) {
-      Log.colorLog("webrtc", `应用RNNoise降噪失败: ${error}`, "error");
+      logger.error("webrtc", `应用RNNoise降噪失败: ${error}`);
       throw error;
     }
   }
@@ -795,7 +793,7 @@ export default class WebRTC {
         this.screenStream = ds;
         return ds;
       } catch (e) {
-        Log.colorLog("webrtc", `getDisplayMedia 失败: ${e}`, "warn");
+        logger.warn("webrtc", `getDisplayMedia 失败: ${e}`);
         throw e;
       }
     }
@@ -808,7 +806,7 @@ export default class WebRTC {
     try {
       return await navigator.mediaDevices.getUserMedia(baseConstraints);
     } catch (err: any) {
-      Log.colorLog("webrtc", `getUserMedia 失败: ${err?.name}`, "warn");
+      logger.warn("webrtc", `getUserMedia 失败: ${err?.name}`);
       // 简要回退：枚举设备并选择第一个可用设备
       if (err?.name === "NotFoundError" || err?.name === "OverconstrainedError") {
         const devices = await navigator.mediaDevices.enumerateDevices();
@@ -836,18 +834,18 @@ export default class WebRTC {
       if (sender) {
         // replaceTrack 可以接收 null（用于停止发送），这里替换为新 track
         await sender.replaceTrack(newTrack);
-        Log.colorLog("webrtc", `_replaceSenderTrack: replaced ${kind} sender`, "info");
+        logger.info("webrtc", `_replaceSenderTrack: replaced ${kind} sender`);
       } else {
         // 降级：直接 addTrack（注意：可能产生额外 sender）
         const ms = new MediaStream([newTrack]);
         try {
           this.peer.addTrack(newTrack, ms);
         } catch (e) {
-          Log.colorLog("webrtc", `替换/添加 sender 失败: ${e}`, "warn");
+          logger.warn("webrtc", `替换/添加 sender 失败: ${e}`);
         }
       }
     } catch (err) {
-      Log.colorLog("webrtc", `_replaceSenderTrack 出错: ${err}`, "warn");
+      logger.warn("webrtc", `_replaceSenderTrack 出错: ${err}`);
       throw err;
     }
   }
@@ -858,9 +856,9 @@ export default class WebRTC {
       stream.getTracks().forEach(t => {
         try {
           t.stop();
-        } catch (e) {}
+        } catch (e) { logger.debug("webrtc", "停止轨道出错(忽略)", e); }
       });
-    } catch (e) {}
+    } catch (e) { logger.debug("webrtc", "遍历轨道出错(忽略)", e); }
   }
 }
 

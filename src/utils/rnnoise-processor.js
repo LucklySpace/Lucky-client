@@ -29,10 +29,11 @@ class RnnoiseProcessor extends AudioWorkletProcessor {
 
       if (this.rnnoise) {
         this.initialized = true;
-        console.log("RNNoise processor initialized successfully");
+        // AudioWorklet 上下文无法使用应用 logger
+        console.debug("[rnnoise] 降噪模块初始化完成");
       }
     } catch (error) {
-      console.error("Failed to initialize RNNoise:", error);
+      console.error("[rnnoise] 降噪模块初始化失败:", error);
     }
   }
 
@@ -61,7 +62,7 @@ class RnnoiseProcessor extends AudioWorkletProcessor {
     }
   }
 
-  process(inputs, outputs, parameters) {
+  process(inputs, outputs, _parameters) {
     const input = inputs[0];
     const output = outputs[0];
 
@@ -133,7 +134,7 @@ class RnnoiseProcessor extends AudioWorkletProcessor {
       this.inputBuffer.set(this.outputBuffer);
 
     } catch (error) {
-      console.error("Error processing frame:", error);
+      console.error("[rnnoise] 音频帧处理失败:", error);
     }
   }
 

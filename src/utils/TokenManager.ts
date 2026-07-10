@@ -1,8 +1,21 @@
 // token-manager.ts
 import { appDataDir, join } from "@tauri-apps/api/path";
-import { load as loadStore, Store } from "@tauri-apps/plugin-store";
-import { Client, Stronghold, Store as StrongholdStore } from "@tauri-apps/plugin-stronghold";
+import type { Store } from "@tauri-apps/plugin-store";
+import { load as loadStore } from "@tauri-apps/plugin-store";
+import type { Client, Store as StrongholdStore } from "@tauri-apps/plugin-stronghold";
+import { Stronghold } from "@tauri-apps/plugin-stronghold";
+import CryptoJS from "crypto-js";
+import { logger } from "@/hooks/useLogger";
 import { storage } from "./Storage";
+import { normalizeTokenExpiry } from "./jwt";
+
+const APP_KEY_SALT = "lucky-im-client-vault-v1";
+
+async function deriveVaultPassword(): Promise<string> {
+    const userId = resolveStoredUserId();
+    const seed = userId ? `${APP_KEY_SALT}:${userId}` : APP_KEY_SALT;
+    return CryptoJS.SHA256(seed).toString();
+}
 
 /** Token 数据定义 */
 export interface TokenPayload {
@@ -17,15 +30,11 @@ export type StorageBackend = "store" | "stronghold";
 
 // 常量配置
 const CONF = {
-    // Tauri Store 配置
     STORE_FILE: "auth.json",
-    // Stronghold 配置
     VAULT: "auth.hold",
     CLIENT: "auth_client",
-    // 通用配置
     KEY: "auth_token",
-    PASS: "vault-password-placeholder", // ⚠️ 生产环境请替换为安全的派生密码
-    THRESHOLD: 5 * 60 * 1000, // 5分钟缓冲
+    THRESHOLD: 5 * 60 * 1000,
 };
 
 /** 存储适配器接口 */
@@ -36,8 +45,9 @@ interface StorageAdapter {
 }
 
 const resolveStoredUserId = (): string | null => {
-    const userId = storage.get("userId");
-    if (!userId || typeof userId !== "string") return null;
+    const raw = storage.get("userId");
+    if (raw === null || raw === undefined) return null;
+    const userId = typeof raw === "string" ? raw : String(raw);
     const normalized = userId.trim();
     return normalized ? normalized : null;
 };
@@ -84,7 +94,7 @@ class StrongholdAdapter implements StorageAdapter {
             throw new Error("Missing userId for token storage");
         }
         const path = await join(await appDataDir(), "users", userId, CONF.VAULT);
-        const sh = await Stronghold.load(path, CONF.PASS);
+        const sh = await Stronghold.load(path, await deriveVaultPassword());
 
         let client: Client;
         try {
@@ -137,6 +147,8 @@ class TokenManager {
     private adapter: StorageAdapter;
     // 当前后端类型
     private backend: StorageBackend;
+    // 是否已尝试过明文→加密迁移（避免每次 get 都探测旧存储）
+    private legacyMigrationChecked = false;
 
     constructor(backend: StorageBackend = "store") {
         this.backend = backend;
@@ -161,17 +173,49 @@ class TokenManager {
         return this.backend;
     }
 
-    /** 存储 Token */
+    /** 存储 Token（过期时间以 JWT exp 为准归一化，避免客户端与服务端判定不一致） */
     async set(payload: TokenPayload) {
-        this.mem = payload;
-        await this.adapter.set(payload);
+        const normalized = normalizeTokenExpiry(payload);
+        this.mem = normalized;
+        await this.adapter.set(normalized);
+    }
+
+    /**
+     * 一次性迁移：将历史明文 Store 中的令牌搬入加密 Stronghold，随后清除明文副本。
+     * 迁移失败静默降级（用户重新登录即可），不阻断主流程。
+     */
+    private async migrateLegacyPlaintext(): Promise<TokenPayload | null> {
+        try {
+            const legacy = new TauriStoreAdapter();
+            const old = await legacy.get();
+            if (!old?.accessToken) {
+                return null;
+            }
+            const normalized = normalizeTokenExpiry(old);
+            await this.adapter.set(normalized);
+            await legacy.clear();
+            return normalized;
+        } catch {
+            return null;
+        }
     }
 
     /** 获取 Token (优先读内存，无内存读磁盘) */
     async get(): Promise<TokenPayload | null> {
         if (this.mem) return this.mem;
         if (!resolveStoredUserId()) return null;
-        this.mem = await this.adapter.get();
+        // 存储读取绝不抛出：底层后端（如 Stronghold 加载）失败时降级为未认证，
+        // 避免请求拦截器 await getAccess 抛错导致所有 HTTP 请求无法发出。
+        try {
+            this.mem = await this.adapter.get();
+            if (!this.mem && this.backend === "stronghold" && !this.legacyMigrationChecked) {
+                this.legacyMigrationChecked = true;
+                this.mem = await this.migrateLegacyPlaintext();
+            }
+        } catch (e) {
+            logger.error("token", "读取令牌失败，降级为未认证", e);
+            return null;
+        }
         return this.mem;
     }
 
@@ -212,6 +256,8 @@ class TokenManager {
     }
 }
 
-// 默认使用 Tauri Store（快速），如需安全加密可传入 "stronghold"
+// 默认使用 Tauri Store（快速、经运行时验证稳定）。
+// 注：Stronghold 加密后端与明文→加密迁移逻辑已就绪，但需在目标 Tauri 构建中完成运行时联调
+// （plugin/argon2 salt 路径等）后再切换，避免其加载失败阻断令牌读取进而使 HTTP 全部发不出。
 export const tokenManager = new TokenManager("store");
 export default tokenManager;

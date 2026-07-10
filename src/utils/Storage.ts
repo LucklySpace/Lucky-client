@@ -1,3 +1,5 @@
+import { logger } from "@/hooks/useLogger";
+
 /**
  * 缓存数据项接口
  */
@@ -61,7 +63,7 @@ export class Storage {
 
       return value;
     } catch (error) {
-      console.warn(`Storage get error for key "${key}":`, error);
+      logger.warn("storage", `读取缓存失败，键: ${key}`, error);
       return def as T;
     }
   }
@@ -76,7 +78,7 @@ export class Storage {
       const item: StorageItem<T> = { value };
       this.storage.setItem(this.cacheKey(key), JSON.stringify(item));
     } catch (error) {
-      console.error(`Storage set error for key "${key}":`, error);
+      logger.error("storage", `写入缓存失败，键: ${key}`, error);
     }
   }
 
@@ -94,7 +96,7 @@ export class Storage {
       };
       this.storage.setItem(this.cacheKey(key), JSON.stringify(item));
     } catch (error) {
-      console.error(`Storage setExpire error for key "${key}":`, error);
+      logger.error("storage", `写入带过期时间的缓存失败，键: ${key}`, error);
     }
   }
 
@@ -106,7 +108,7 @@ export class Storage {
     try {
       this.storage.removeItem(this.cacheKey(key));
     } catch (error) {
-      console.error(`Storage remove error for key "${key}":`, error);
+      logger.error("storage", `删除缓存失败，键: ${key}`, error);
     }
   }
 
@@ -117,7 +119,7 @@ export class Storage {
     try {
       this.storage.clear();
     } catch (error) {
-      console.error("Storage clear error:", error);
+      logger.error("storage", "清空缓存失败", error);
     }
   }
 
@@ -156,7 +158,7 @@ export class Cookies {
     secure: boolean = false
   ): void {
     if (!key) {
-      console.warn("Cookie key cannot be empty");
+      logger.warn("storage", "Cookie 键名不能为空");
       return;
     }
 
@@ -270,19 +272,19 @@ export class IndexedDBHelper<T = any> {
         
         if (!db.objectStoreNames.contains(this.storeName)) {
           db.createObjectStore(this.storeName, { keyPath: this.keyPath });
-          console.info(`IndexedDB: Created object store "${this.storeName}"`);
+          logger.info("storage", `IndexedDB 已创建对象存储: ${this.storeName}`);
         }
       };
 
       request.onsuccess = (event: Event) => {
         this.db = (event.target as IDBOpenDBRequest).result;
-        console.info(`IndexedDB: Database "${this.dbName}" opened successfully`);
+        logger.info("storage", `IndexedDB 数据库已打开: ${this.dbName}`);
         resolve(this.db);
       };
 
       request.onerror = (event: Event) => {
         const error = (event.target as IDBOpenDBRequest).error;
-        console.error(`IndexedDB: Failed to open database "${this.dbName}"`, error);
+        logger.error("storage", `IndexedDB 打开数据库失败: ${this.dbName}`, error);
         reject(error);
       };
     });
@@ -306,7 +308,7 @@ export class IndexedDBHelper<T = any> {
       };
 
       request.onerror = () => {
-        console.error("IndexedDB: Error adding/updating data", request.error);
+        logger.error("storage", "IndexedDB 添加或更新数据失败", request.error);
         reject(request.error);
       };
     });
@@ -330,7 +332,7 @@ export class IndexedDBHelper<T = any> {
       };
 
       request.onerror = () => {
-        console.error("IndexedDB: Error retrieving data", request.error);
+        logger.error("storage", "IndexedDB 读取数据失败", request.error);
         reject(request.error);
       };
     });
@@ -353,7 +355,7 @@ export class IndexedDBHelper<T = any> {
       };
 
       request.onerror = () => {
-        console.error("IndexedDB: Error getting all data", request.error);
+        logger.error("storage", "IndexedDB 获取全部数据失败", request.error);
         reject(request.error);
       };
     });
@@ -377,7 +379,7 @@ export class IndexedDBHelper<T = any> {
       };
 
       request.onerror = () => {
-        console.error("IndexedDB: Error deleting data", request.error);
+        logger.error("storage", "IndexedDB 删除数据失败", request.error);
         reject(request.error);
       };
     });
@@ -396,12 +398,12 @@ export class IndexedDBHelper<T = any> {
       const request = store.clear();
 
       request.onsuccess = () => {
-        console.info(`IndexedDB: Store "${this.storeName}" cleared successfully`);
+        logger.info("storage", `IndexedDB 对象存储已清空: ${this.storeName}`);
         resolve();
       };
 
       request.onerror = () => {
-        console.error("IndexedDB: Error clearing store", request.error);
+        logger.error("storage", "IndexedDB 清空对象存储失败", request.error);
         reject(request.error);
       };
     });
@@ -414,7 +416,7 @@ export class IndexedDBHelper<T = any> {
     if (this.db) {
       this.db.close();
       this.db = null;
-      console.info(`IndexedDB: Database "${this.dbName}" connection closed`);
+      logger.info("storage", `IndexedDB 数据库连接已关闭: ${this.dbName}`);
     }
   }
 }

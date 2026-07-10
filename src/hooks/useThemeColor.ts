@@ -28,7 +28,7 @@ export function useThemeColor() {
    * @param theme 要切换的主题
    */
   const setHtmlTheme = async (theme: "light" | "dark", cx = 10, cy = 10) => {
-    if (document.documentElement.getAttribute("data-theme") == theme) return;
+    if (document.documentElement.getAttribute("data-theme") === theme) return;
     if (!("startViewTransition" in document)) {
       // 不支持 ViewTransition，直接切换
       setTheme(theme);

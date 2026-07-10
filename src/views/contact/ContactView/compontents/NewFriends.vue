@@ -8,10 +8,11 @@
           {{ pendingCount }}
         </el-tag>
       </div>
-      <el-button :loading="isRefreshing" circle size="small" @click="refresh">
-        <el-icon>
+      <el-button :loading="isRefreshing" class="friend-requests__refresh" size="small" @click="refresh">
+        <el-icon :size="15">
           <Refresh />
         </el-icon>
+        <span>{{ $t("common.actions.refresh") }}</span>
       </el-button>
     </header>
 
@@ -23,13 +24,16 @@
         </div>
 
         <transition-group v-else class="friend-requests__list" name="list" tag="ul">
-          <li v-for="req in requests" :key="req.id" class="friend-requests__item">
+          <li v-for="req in requests" :key="req.id" class="friend-requests__item" :class="getItemClass(req)">
             <!-- 用户头像 -->
-            <Avatar :avatar="req.avatar || ''" :name="req.name" :width="48" />
+            <Avatar :avatar="req.avatar || ''" :name="req.name" :width="44" :borderRadius="8" />
 
             <!-- 请求信息 -->
             <div class="friend-requests__info">
-              <div class="friend-requests__name">{{ req.name || $t("common.status.unknown") }}</div>
+              <div class="friend-requests__name-row">
+                <span class="friend-requests__name">{{ req.name || $t("common.status.unknown") }}</span>
+                <span v-if="isPending(req)" class="friend-requests__pending">{{ PENDING.type }}</span>
+              </div>
               <div class="friend-requests__message" :class="{ 'friend-requests__message--empty': !req.message }">
                 {{ req.message || $t("business.friend.requests.defaultMessage") }}
               </div>
@@ -44,32 +48,34 @@
                   type="primary"
                   @click="handleApprove(req, ACCEPTED.code)"
                 >
-                  <el-icon :size="16">
+                  <el-icon :size="14">
                     <Check />
                   </el-icon>
+                  <span>{{ $t("common.actions.accept") }}</span>
                 </el-button>
                 <el-button
                   :loading="isLoading(req.id, 'reject')"
                   size="small"
                   @click="handleApprove(req, REJECTED.code)"
                 >
-                  <el-icon :size="16">
+                  <el-icon :size="14">
                     <Close />
                   </el-icon>
+                  <span>{{ $t("common.actions.reject") }}</span>
                 </el-button>
               </template>
 
               <div v-else class="friend-requests__status" :class="getStatusClass(req)">
-                <el-icon v-if="isAccepted(req)" :style="{ color: 'rgb(133, 206, 97)' }">
+                <el-icon v-if="isAccepted(req)">
                   <CircleCheck />
                 </el-icon>
-                <el-icon v-else :style="{ color: 'rgb(166, 169, 173)' }">
+                <el-icon v-else>
                   <CircleClose />
                 </el-icon>
-                <span v-if="isAccepted(req)" :style="{ color: 'rgb(133, 206, 97)' }">
+                <span v-if="isAccepted(req)">
                   {{ $t("business.friend.status.accepted") }}
                 </span>
-                <span v-else :style="{ color: 'rgb(166, 169, 173)' }">
+                <span v-else>
                   {{ $t("business.friend.status.rejected") }}
                 </span>
               </div>
@@ -107,6 +113,7 @@
   const { t } = useI18n();
   const { PENDING, ACCEPTED, REJECTED } = FriendRequestStatus;
   const friendStore = useFriendsStore();
+  const log = useLogger();
 
   // ===================== 状态变量 =====================
 
@@ -131,6 +138,9 @@
 
   const getStatusClass = (req: FriendRequest): string =>
     isAccepted(req) ? "friend-requests__status--accepted" : "friend-requests__status--rejected";
+
+  const getItemClass = (req: FriendRequest): string =>
+    isPending(req) ? "friend-requests__item--pending" : "friend-requests__item--done";
 
   const isLoading = (id: string, action: ActionType): boolean => loadingMap[id]?.[action] ?? false;
 
@@ -170,7 +180,7 @@
 
       ElMessage.success(isAccept ? ACCEPTED.type : REJECTED.type);
     } catch (err) {
-      console.error("Approve contact error:", err);
+      log.error("contact", "同意联系人请求失败", err);
       ElMessage.error(t("business.friend.requests.actionFailed"));
     } finally {
       if (loadingMap[req.id]) loadingMap[req.id]![action] = false;
@@ -183,7 +193,7 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: var(--content-bg-color, #f9fafb);
+    background: var(--ui-bg-page);
     overflow: hidden;
 
     &__header {
@@ -191,10 +201,9 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 16px 20px;
-      background: var(--header-bg-color, #ffffff);
-      border-bottom: 1px solid var(--main-border-color, #e5e7eb);
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+      padding: 14px 24px;
+      background: var(--ui-bg-surface);
+      border-bottom: 1px solid var(--ui-border-light);
       z-index: 10;
 
       &-left {
@@ -207,15 +216,29 @@
     &__title {
       margin: 0;
       font-size: 18px;
-      font-weight: 700;
-      color: var(--header-font-color, #111827);
+      font-weight: 600;
+      color: var(--ui-text-primary);
+      line-height: 26px;
     }
 
     &__count {
-      height: 18px;
-      padding: 0 6px;
-      font-size: 11px;
-      font-weight: 600;
+      height: 20px;
+      padding: 0 7px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    &__refresh {
+      height: 32px;
+      padding: 0 12px;
+      color: var(--ui-text-regular);
+      border-color: var(--ui-border-regular);
+      border-radius: var(--ui-radius-sm);
+      font-weight: 400;
+
+      .el-icon {
+        margin-right: 5px;
+      }
     }
 
     &__body {
@@ -224,33 +247,62 @@
     }
 
     &__empty {
-      padding-top: 60px;
+      padding-top: 88px;
     }
 
     &__list {
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      padding: 16px 20px;
-      margin: 0;
+      gap: 0;
+      width: min(720px, calc(100% - 56px));
+      margin: 24px auto;
+      padding: 0;
+      overflow: hidden;
+      background: var(--ui-bg-surface);
+      border: 1px solid var(--ui-border-light);
+      border-radius: var(--ui-radius-md);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.035);
       list-style: none;
     }
 
     &__item {
       display: flex;
       align-items: center;
-      gap: 16px;
-      padding: 14px;
-      background: var(--header-bg-color, #ffffff);
-      border: 1px solid var(--main-border-color, #f0f2f5);
-      border-radius: 12px;
-      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.02);
+      gap: 14px;
+      min-height: 76px;
+      padding: 14px 18px;
+      background: var(--ui-bg-surface);
+      border-bottom: 1px solid var(--ui-border-light);
+      transition: background-color 0.16s ease;
+
+      &:last-child {
+        border-bottom: 0;
+      }
 
       &:hover {
-        border-color: var(--side-active-bg-color, #409eff);
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
-        transform: translateY(-1px);
+        background: var(--ui-bg-muted);
+      }
+
+      &--pending {
+        position: relative;
+
+        &::before {
+          content: "";
+          position: absolute;
+          left: 0;
+          top: 16px;
+          bottom: 16px;
+          width: 3px;
+          background: var(--content-active-color, #409eff);
+          border-radius: 0 999px 999px 0;
+        }
+      }
+
+      &--done {
+        .friend-requests__name,
+        .friend-requests__message {
+          color: #8a929c;
+        }
       }
     }
 
@@ -259,20 +311,40 @@
       min-width: 0;
     }
 
+    &__name-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
     &__name {
+      min-width: 0;
       font-size: 15px;
-      font-weight: 600;
-      color: var(--header-font-color, #1a1a1a);
+      font-weight: 500;
+      color: var(--ui-text-primary);
+      line-height: 22px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
+    &__pending {
+      flex-shrink: 0;
+      height: 20px;
+      padding: 0 7px;
+      color: var(--content-active-color, #409eff);
+      font-size: 12px;
+      line-height: 20px;
+      background: #ecf5ff;
+      border-radius: 999px;
+    }
+
     &__message {
       margin-top: 4px;
       font-size: 13px;
-      color: var(--content-message-font-color, #6b7280);
-      line-height: 1.4;
+      color: var(--ui-text-secondary);
+      line-height: 20px;
       display: -webkit-box;
       -webkit-line-clamp: 1;
       line-clamp: 1;
@@ -280,7 +352,7 @@
       overflow: hidden;
 
       &--empty {
-        color: var(--content-message-font-color, #9ca3af);
+        color: #a0a7b0;
         font-style: italic;
       }
     }
@@ -288,31 +360,69 @@
     &__actions {
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 8px;
       flex-shrink: 0;
+
+      .el-button {
+        height: 32px;
+        min-width: 72px;
+        padding: 0 12px;
+        border-radius: 6px;
+        font-size: 13px;
+        font-weight: 400;
+
+        .el-icon {
+          margin-right: 4px;
+        }
+      }
     }
 
     &__status {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 5px;
+      min-width: 72px;
+      justify-content: flex-end;
       font-size: 13px;
-      font-weight: 500;
-      padding: 4px 10px;
-      border-radius: 6px;
+      font-weight: 400;
 
       &--accepted {
-        // color: var(--success-color);
-        // background: rgba(16, 185, 129, 0.08);
+        color: #4f8f38;
       }
 
       &--rejected {
-        // color: var(--main-red-color, #ef4444);
-        // background: rgba(239, 68, 68, 0.08);
+        color: #8a929c;
       }
 
       .el-icon {
-        font-size: 16px;
+        font-size: 15px;
+      }
+    }
+  }
+
+  @media (max-width: 720px) {
+    .friend-requests {
+      &__header {
+        padding: 16px 20px;
+      }
+
+      &__list {
+        width: 100%;
+        margin: 0;
+        border-width: 1px 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+
+      &__item {
+        padding: 13px 16px;
+      }
+
+      &__actions {
+        .el-button {
+          min-width: 60px;
+          padding: 0 10px;
+        }
       }
     }
   }

@@ -1,10 +1,10 @@
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { closeWindow } from "@/windows/utils";
+import { logger } from "@/hooks/useLogger";
+import { createWebviewWindow, destroyWindow } from "@/windows/utils";
 
 export async function openOverlay(x: number, y: number) {
-  await closeWindow("overlay");
+  await destroyWindow("overlay");
 
-  const overlay = new WebviewWindow("overlay", {
+  const overlay = await createWebviewWindow("overlay", {
     url: "/overlay", // 你的 Vue 页面
     width: 300,
     height: 200,
@@ -18,9 +18,7 @@ export async function openOverlay(x: number, y: number) {
     shadow: false // 不要窗口阴影（更像浮层）
   });
 
-  overlay.once("tauri://webview-created", () => {
-    console.log("Overlay created");
-  });
+  logger.debug("overlay", "浮层窗口已创建");
 
   return overlay;
 }

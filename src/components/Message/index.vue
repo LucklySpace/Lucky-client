@@ -14,12 +14,13 @@
       </div>
     </section>
 
-    <!-- 非系统消息：头像/昵称/气泡/气泡弹出 -->
-    <section v-else :class="['msg__row', { 'msg__row--owner': message.isOwner }]">
+    <template v-else>
       <div v-if="more || time" class="msg__meta">
-        <button v-if="more" :aria-label="$t('components.message.loadMoreHistory')" class="msg__more no-select"
+        <button
+v-if="more" :aria-label="$t('components.message.loadMoreHistory')" class="msg__more no-select"
+          :disabled="loadingMore"
           type="button" @click="handleMoreMessage">
-          <span>{{ $t("components.message.loadMore") }}</span>
+          <span>{{ loadingMore ? "加载中..." : $t("components.message.loadMore") }}</span>
         </button>
 
         <time v-if="time" :datetime="new Date(message.messageTime).toISOString()" class="msg__time no-select">
@@ -27,10 +28,33 @@
         </time>
       </div>
 
+      <!-- 非系统消息：头像/昵称/气泡/气泡弹出 -->
+      <section
+        :class="[
+          'msg__row',
+          {
+            'msg__row--owner': message.isOwner,
+            'msg__row--selecting': selectionActive,
+            'msg__row--selected': selectionActive && selected
+          }
+        ]"
+        @click.capture="onRowClick"
+      >
+        <button
+          v-if="selectionActive"
+          class="msg__select no-select"
+          :class="{ 'msg__select--checked': selected }"
+          type="button"
+          :aria-pressed="selected"
+          @click.stop="toggleSelect(message as never)">
+          <span class="msg__select-dot"></span>
+        </button>
+
       <!-- 左侧头像（仅当非本人） -->
-      <span v-show="!message.isOwner" ref="leftAvatarRef" @click="handleSelectAvatar"
-        class="msg__avatar msg__avatar--left lazy-img no-select">
-        <Avatar :avatar="message.avatar" :name="message.remark ?? message.name" :width="35"></Avatar>
+      <span
+v-show="!message.isOwner" ref="leftAvatarRef" class="msg__avatar msg__avatar--left lazy-img no-select"
+        @click="handleSelectAvatar">
+        <Avatar :avatar="message.avatar" :name="message.alias ?? message.name" :width="35"></Avatar>
 
         <!-- {{ message.avatar }}, {{ message.name }} -->
       </span>
@@ -59,8 +83,9 @@
       </div>
 
       <!-- 右侧头像（仅本人） -->
-      <span v-show="message.isOwner" @click="handleSelectAvatar"
-        class="msg__avatar msg__avatar--right lazy-img no-select">
+      <span
+v-show="message.isOwner" class="msg__avatar msg__avatar--right lazy-img no-select"
+        @click="handleSelectAvatar">
         <Avatar ref="rightAvatarRef" :avatar="message.avatar" :name="message.name" :width="35" :borderRadius="3">
         </Avatar>
       </span>
@@ -72,15 +97,17 @@
         loading="lazy"
         @click="handleSelectAvatar"
       /> -->
-    </section>
+      </section>
+    </template>
 
     <!-- 头像弹出 -->
-    <el-popover ref="avatarPopoverRef" :auto-close="5000" :offset="-15"
-      :placement="message?.isOwner ? 'left-end' : 'right-end'" :show-arrow="false"
-      :virtual-ref="message.isOwner ? rightAvatarRef : leftAvatarRef" popper-class="msg__popover" trigger="click"
-      virtual-triggering width="250">
+    <el-popover
+ref="avatarPopoverRef" :autoClose="5000" :offset="12"
+      :placement="message?.isOwner ? 'left-start' : 'right-start'" :showArrow="false"
+      :virtualRef="message.isOwner ? rightAvatarRef : leftAvatarRef" popperClass="msg__popover" trigger="click"
+      virtualTriggering width="250">
       <template #default>
-        <UserPopover :contact="userInfo" :is-me="message.isOwner" />
+        <UserPopover :contact="userInfo" :isMe="message.isOwner" />
       </template>
     </el-popover>
   </article>
@@ -92,6 +119,7 @@ import ImageBubble from "@/components/Bubble/image.vue";
 import TextBubble from "@/components/Bubble/text.vue";
 import VideoBubble from "@/components/Bubble/video.vue";
 import { MessageContentType } from "@/constants";
+import { useMessageSelection } from "@/hooks/useMessageSelection";
 import { useTimeFormat } from "@/hooks/useTimeFormat";
 import { useFriendsStore } from "@/store/modules/friends";
 import { useUserStore } from "@/store/modules/user";
@@ -99,6 +127,7 @@ const FileBubble = defineAsyncComponent(() => import("@/components/Bubble/file.v
 const AudioBubble = defineAsyncComponent(() => import("@/components/Bubble/audio.vue"));
 const StickerBubble = defineAsyncComponent(() => import("@/components/Bubble/sticker.vue"));
 const TipBubble = defineAsyncComponent(() => import("@/components/Bubble/tip.vue"));
+const ForwardCardBubble = defineAsyncComponent(() => import("@/components/Bubble/ForwardCard.vue"));
 const GroupInviteBubble = defineAsyncComponent(() => import("@/components/Bubble/groupInvite.vue"));
 const UserPopover = defineAsyncComponent(() => import("@/components/UserPopover/index.vue"));
 
@@ -127,10 +156,25 @@ const props = defineProps({
     required: true,
     default: false,
   },
+  loadingMore: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 const { message } = toRefs(props);
 const userInfo = ref();
+
+// 多选模式：选择态下点击整行切换勾选，拦截气泡本身的交互
+const { active: selectionActive, isSelected: isMsgSelected, toggle: toggleSelect } = useMessageSelection();
+const selected = computed(() => isMsgSelected(props.message?.messageId));
+function onRowClick(e: MouseEvent) {
+  if (!selectionActive.value) return;
+  if ((e.target as HTMLElement | null)?.closest?.(".msg__select")) return;
+  e.stopPropagation();
+  e.preventDefault();
+  toggleSelect(props.message as never);
+}
 
 const emit = defineEmits(["handleMoreMessage"]);
 
@@ -142,6 +186,7 @@ const componentMap: any = {
   [MessageContentType.FILE.code]: FileBubble,
   [MessageContentType.STICKER.code]: StickerBubble,
   [MessageContentType.INVITE_TO_GROUP.code]: GroupInviteBubble,
+  [MessageContentType.FORWARD.code]: ForwardCardBubble,
   [MessageContentType.TIP.code]: TipBubble,
   [MessageContentType.RECALL_MESSAGE.code]: TipBubble,
 };
@@ -166,6 +211,57 @@ const handleSelectAvatar = async () => {
 </script>
 
 <style lang="scss" scoped>
+/* 多选模式：勾选框列 + 选择态整行可点 */
+.msg__row--selecting {
+  cursor: pointer;
+}
+
+.msg__row--selected {
+  background: rgba(0, 0, 0, 0.045);
+}
+
+.msg__select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 36px;
+  padding: 0;
+  margin-top: 20px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+
+  &-dot {
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    border: 2px solid #aeb4bb;
+    border-radius: 50%;
+    background: #fff;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+  }
+
+  &--checked &-dot {
+    position: relative;
+    background: #07c160;
+    border-color: #07c160;
+
+    &::after {
+      content: "";
+      position: absolute;
+      left: 4px;
+      top: 1px;
+      width: 4px;
+      height: 8px;
+      border: solid #fff;
+      border-width: 0 2px 2px 0;
+      transform: rotate(45deg);
+    }
+  }
+}
+
 // 基础变量（可扩展为全局变量）
 $avatar-size: 40px;
 $avatar-size-sm: 36px;
@@ -197,7 +293,17 @@ $transition-fast: 0.2s;
     }
   }
 
-  // ---------- 主行：meta + body ----------
+  &__meta {
+    width: 100%;
+    display: grid;
+    grid-template-rows: auto auto;
+    justify-items: center;
+    row-gap: 8px;
+    padding: 6px $meta-padding-x 2px;
+    box-sizing: border-box;
+  }
+
+  // ---------- 主行：checkbox + avatar + body ----------
   &__row {
     display: flex;
     flex-wrap: wrap;
@@ -217,23 +323,6 @@ $transition-fast: 0.2s;
     //&--owner {
     // 通过子元素 .msg__content--owner 来推到右侧
     //}
-
-    // meta 行（占满整行，居中）
-    &>.msg__meta {
-      order: 0;
-      width: 100%;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      gap: 12px;
-      padding: 0 $meta-padding-x;
-
-      // 更细致的 grid 布局支持两行显示（more + time）
-      display: grid;
-      grid-template-rows: auto auto;
-      row-gap: 8px;
-      justify-items: center;
-    }
 
     // 头像（左右两个变体）
     &>.msg__avatar {
@@ -349,6 +438,12 @@ $transition-fast: 0.2s;
 
     &:active {
       transform: translateY(0);
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.62;
+      transform: none;
     }
   }
 

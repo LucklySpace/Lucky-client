@@ -3,9 +3,10 @@
  * 处理光标、选区、内容解析、草稿管理、文件队列等
  */
 
-import { IMessagePart } from "@/models";
+import type { IMessagePart } from "@/models";
 import { storage } from "@/utils/Storage";
-import { computed, nextTick, ref, Ref } from "vue";
+import type { Ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 
 // ==================== 文件队列项类型 ====================
 
@@ -26,6 +27,21 @@ const ZERO_WIDTH_REGEX = /[\u200B\uFEFF\u200C\u200D]/g;
 
 // 草稿存储 key
 const DRAFT_STORAGE_KEY = "chat_drafts";
+
+/**
+ * 草稿 HTML 是否含实际内容：纯文本 / 图片表情 / @提及 chip 才算有内容。
+ * 空编辑器产生的 `<br>`、`<div><br></div>`、`&nbsp;`、零宽字符等一律视为空——
+ * 避免「没有内容却显示草稿」。与编辑器 hasTextContent() 口径一致（文本或 img/mention）。
+ */
+export const draftHtmlHasContent = (html?: string | null): boolean => {
+  if (!html) return false;
+  if (/<img\b/i.test(html)) return true; // 图片 / 自定义表情
+  const text = html
+    .replace(/<[^>]*>/g, "") // 去标签（含 <br>、<div> 等）
+    .replace(/&nbsp;/gi, " ")
+    .replace(/[​﻿\s]/g, ""); // 去零宽 + 所有空白
+  return text.length > 0;
+};
 
 type DetectedFileKind = "image" | "video" | "file";
 
@@ -170,9 +186,10 @@ class DraftManager {
     const id = String(chatId);
     if (!id) return;
 
-    if (html?.trim()) {
+    if (draftHtmlHasContent(html)) {
       this.draftMap[id] = html;
     } else {
+      // 空内容（<br>/空白/仅零宽字符）不存草稿，避免残留导致「无内容却显示草稿」
       delete this.draftMap[id];
     }
     this.persist();
@@ -191,10 +208,10 @@ class DraftManager {
     return { ...this.draftMap };
   }
 
-  /** 检查是否有草稿 */
+  /** 检查是否有草稿（以实际内容为准，空 HTML 不算） */
   has(chatId: string | number): boolean {
     this.init();
-    return !!this.draftMap[String(chatId)]?.trim();
+    return draftHtmlHasContent(this.draftMap[String(chatId)]);
   }
 
   /** 持久化到存储 */
@@ -443,6 +460,15 @@ export function useInputEditor(options: UseInputEditorOptions) {
 
   /** 获取编辑器内容 */
   const getContent = (): string => editorRef.value?.innerHTML ?? "";
+
+  /** 是否存在可发送的文本内容 */
+  const hasTextContent = (): boolean => {
+    const el = editorRef.value;
+    if (!el) return false;
+    const text = stripZero(el.innerText || el.textContent || "").trim();
+    if (text.length > 0) return true;
+    return !!el.querySelector("span.active-text, img");
+  };
 
   // ==================== 内容解析 ====================
 
@@ -698,6 +724,7 @@ export function useInputEditor(options: UseInputEditorOptions) {
     clearContent,
     setContent,
     getContent,
+    hasTextContent,
     // 解析
     extractParts,
     hasMentionAll,

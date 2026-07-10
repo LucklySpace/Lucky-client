@@ -1,10 +1,12 @@
 <template>
   <div aria-label="视频列表" class="video-grid" role="list">
     <!-- 保持原 v-for 遍历顺序：participantIds -->
-    <div v-for="userId in participantIds" :key="userId" :aria-label="`视频单元：${userDisplayName(userId)}`"
+    <div
+v-for="userId in participantIds" :key="userId" :aria-label="`视频单元：${userDisplayName(userId)}`"
       class="video-cell" role="listitem">
       <!-- video 元素：大小由 .video-window 控制（100% 宽度 + aspect） -->
-      <video :ref="el => onVideoRef(el, userId)" :aria-label="`视频：${userDisplayName(userId)}`" :muted="userId === id"
+      <video
+:ref="el => onVideoRef(el, userId)" :aria-label="`视频：${userDisplayName(userId)}`" :muted="userId === id"
         autoplay class="video-window" controlslist="nodownload noremoteplayback" playsinline></video>
 
       <!-- 左下角静音徽章（不影响布局） -->
@@ -23,6 +25,8 @@
 <script lang="ts" setup>
 import { computed } from "vue";
 import type { Participant } from "@/types/env";
+
+const log = useLogger();
 
 const props = defineProps<{
   participants: Map<string, Participant> | Participant[] | string[] | null | undefined;
@@ -86,9 +90,7 @@ function onVideoRef(el: Element | null | any, userId: string) {
   try {
     props.setRef?.(videoEl, userId);
   } catch (err) {
-    // 防御性日志：避免在渲染流程抛出错误
-    // eslint-disable-next-line no-console
-    console.warn("VideoGrid.setRef 回调错误:", err);
+    log.warn("call", "VideoGrid setRef 回调错误", err);
   }
 }
 

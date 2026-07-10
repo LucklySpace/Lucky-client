@@ -1,6 +1,6 @@
 import { BaseDirectory, exists, mkdir, writeTextFile, readTextFile, readDir } from "@tauri-apps/plugin-fs";
 import { fetch } from "@tauri-apps/plugin-http";
-import { useLogger } from "@/hooks/useLogger";
+import { logger } from "@/hooks/useLogger";
 
 /**
  * 语言包元信息
@@ -44,7 +44,6 @@ export class LanguageManager {
   private static instance: LanguageManager | null = null;
   private readonly baseDir = BaseDirectory.AppData;
   private readonly i18nDir = "i18n";
-  private readonly logger = useLogger();
 
   /**
    * 远程语言包列表 URL（可配置）
@@ -101,14 +100,14 @@ export class LanguageManager {
               downloadUrl: "" // 本地安装的没有下载地址
             });
           } catch (error) {
-            this.logger.error(`解析语言包失败: ${file.name}`, error);
+            logger.error("i18n", `解析语言包失败：${file.name}`, error);
           }
         }
       }
 
       return languages;
     } catch (error) {
-      this.logger.error("获取已安装语言包列表失败", error);
+      logger.error("i18n", "获取已安装语言包列表失败", error);
       return [];
     }
   }
@@ -130,7 +129,7 @@ export class LanguageManager {
       const data = await response.json();
       return (data.languages || []) as LanguagePackMeta[];
     } catch (error) {
-      this.logger.error("获取远程语言包列表失败", error);
+      logger.error("i18n", "获取远程语言包列表失败", error);
       // 返回内置语言包作为降级方案
       return this.getBuiltInLanguages();
     }
@@ -167,7 +166,7 @@ export class LanguageManager {
   ): Promise<boolean> {
     try {
       onProgress?.(0, 1);
-      this.logger.info(`开始下载语言包: ${languageMeta.name} (${languageMeta.locale})`);
+      logger.info("i18n", `开始下载语言包：${languageMeta.name}（${languageMeta.locale}）`);
 
       // 确保 i18n 目录存在
       await this.ensureI18nDir();
@@ -199,10 +198,10 @@ export class LanguageManager {
       await this.saveLanguagePack(pack);
       onProgress?.(1, 1);
 
-      this.logger.info(`语言包下载成功: ${languageMeta.name}`);
+      logger.info("i18n", `语言包下载成功：${languageMeta.name}`);
       return true;
     } catch (error) {
-      this.logger.error(`下载语言包失败: ${languageMeta.name}`, error);
+      logger.error("i18n", `下载语言包失败：${languageMeta.name}`, error);
       throw error;
     }
   }
@@ -227,7 +226,7 @@ export class LanguageManager {
       await this.saveLanguagePack(pack as LanguagePackFile);
       return true;
     } catch (error) {
-      this.logger.error(`复制内置语言包失败: ${languageMeta.locale}`, error);
+      logger.error("i18n", `复制内置语言包失败：${languageMeta.locale}`, error);
       throw error;
     }
   }
@@ -257,16 +256,16 @@ export class LanguageManager {
       const fileExists = await exists(filePath, { baseDir: this.baseDir });
 
       if (!fileExists) {
-        this.logger.warn(`语言包不存在: ${locale}`);
+        logger.warn("i18n", `语言包不存在：${locale}`);
         return false;
       }
 
       // Tauri plugin-fs 没有 remove 方法，需要通过 Rust 端实现
       // 这里暂时只是标记，实际删除可以在 Rust 端实现
-      this.logger.info(`标记删除语言包: ${locale}`);
+      logger.info("i18n", `标记删除语言包：${locale}`);
       return true;
     } catch (error) {
-      this.logger.error(`删除语言包失败: ${locale}`, error);
+      logger.error("i18n", `删除语言包失败：${locale}`, error);
       throw error;
     }
   }
@@ -288,7 +287,7 @@ export class LanguageManager {
       // 简单版本比较（实际项目中可以使用 semver 库）
       return this.compareVersion(local.version, remoteVersion) < 0;
     } catch (error) {
-      this.logger.error(`检查更新失败: ${locale}`, error);
+      logger.error("i18n", `检查更新失败：${locale}`, error);
       return false;
     }
   }

@@ -1,15 +1,15 @@
 <template>
   <el-dialog
-    :close-on-click-modal="false"
-    :model-value="visible"
+    :closeOnClickModal="false"
+    :modelValue="visible"
     :title="title"
     class="setting-dialog no-select"
-    destroy-on-close
+    destroyOnClose
     style="height: 70%"
     width="65%"
     @close="emitClose"
   >
-    <el-tabs class="tabs" tab-position="left">
+    <el-tabs class="tabs" tabPosition="left">
       <el-tab-pane v-for="tab in tabs" :key="tab.name" :label="tab.label">
         <Suspense>
           <template #default>
@@ -70,6 +70,11 @@
       name: "shortcut",
       label: t("pages.settings.tabs.shortcut"),
       component: defineAsyncComponent(() => import("@/components/Setting/Shortcut.vue"))
+    },
+    {
+      name: "plugins",
+      label: t("pages.settings.tabs.plugins"),
+      component: defineAsyncComponent(() => import("@/components/Setting/Plugins.vue"))
     },
     {
       name: "about",

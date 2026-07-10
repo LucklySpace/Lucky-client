@@ -1,4 +1,6 @@
-import Database, { QueryResult } from "@tauri-apps/plugin-sql";
+import { logger } from "@/hooks/useLogger";
+import type { QueryResult } from "@tauri-apps/plugin-sql";
+import Database from "@tauri-apps/plugin-sql";
 import { mkdir, exists } from "@tauri-apps/plugin-fs";
 import { appDataDir, join } from "@tauri-apps/api/path";
 
@@ -28,6 +30,22 @@ export class DatabaseManager {
     }
   }
 
+  /**
+   * 设置全局用户ID并重置连接
+   * @param userId 用户ID（支持 string | number，自动转换）
+   */
+  public static async setUserId(userId: string | number) {
+    const normalized = String(userId).trim();
+    if (this.userId === normalized) return;
+    this.userId = normalized;
+    // 关闭所有现有连接
+    for (const instance of this.instances.values()) {
+      await instance.close();
+    }
+    // 清空实例池，下次 getInstance 会创建新实例
+    this.instances.clear();
+  }
+
   /** 底层连接对象 */
   private conn: Database | null = null;
   /** 当前数据库标识，用于 close */
@@ -35,21 +53,6 @@ export class DatabaseManager {
 
   /** 私有构造，强制通过 getInstance 获取 */
   private constructor(private opts: DatabaseManagerOptions) {
-  }
-
-  /**
-   * 设置全局用户ID并重置连接
-   * @param userId 用户ID
-   */
-  public static async setUserId(userId: string) {
-    if (this.userId === userId) return;
-    this.userId = userId;
-    // 关闭所有现有连接
-    for (const instance of this.instances.values()) {
-      await instance.close();
-    }
-    // 清空实例池，下次 getInstance 会创建新实例
-    this.instances.clear();
   }
 
   /**
@@ -165,15 +168,43 @@ export class DatabaseManager {
         // Use absolute path instead
         dbPath = `${prefix}${fullUserDir}/${fileName}`
       } catch (e) {
-        console.error("Failed to create user database directory", e);
+        logger.error("db", "创建用户数据库目录失败", e);
       }
 
-      console.log('dbPath', dbPath);
+      logger.debug("db", "数据库路径", dbPath);
     }
 
     this.connPath = `${dbPath}`;
 
     this.conn = await Database.load(this.connPath);
+    await this.applyPragmas(this.conn);
     return this.conn;
+  }
+
+  /**
+   * 连接建立后一次性应用性能相关 PRAGMA（对标主流 IM 本地库调优）。
+   * - WAL：读写并发、写入更快，避免读写互斥
+   * - synchronous=NORMAL：WAL 下兼顾安全与吞吐
+   * - busy_timeout：并发写入时自动重试，避免 SQLITE_BUSY
+   * - temp_store=MEMORY / cache_size / mmap_size：减少临时文件与磁盘 IO
+   * 任一失败仅告警、不阻断（部分平台/驱动可能不支持某项）。
+   */
+  private async applyPragmas(conn: Database): Promise<void> {
+    const pragmas = [
+      "PRAGMA journal_mode = WAL;",
+      "PRAGMA synchronous = NORMAL;",
+      "PRAGMA busy_timeout = 5000;",
+      "PRAGMA foreign_keys = ON;",
+      "PRAGMA temp_store = MEMORY;",
+      "PRAGMA cache_size = -8000;", // 约 8MB 页缓存（负值单位为 KB）
+      "PRAGMA mmap_size = 134217728;", // 128MB 内存映射
+    ];
+    for (const p of pragmas) {
+      try {
+        await conn.execute(p);
+      } catch (e) {
+        logger.warn("db", `PRAGMA 应用失败（已忽略）: ${p}`, e);
+      }
+    }
   }
 }

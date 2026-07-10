@@ -1,6 +1,7 @@
 import vue from "@vitejs/plugin-vue";
 import path from "path";
-import { ConfigEnv, defineConfig, loadEnv, UserConfig } from "vite";
+import type { ConfigEnv, UserConfig } from "vite";
+import { defineConfig } from "vite";
 
 import vueDevTools from "vite-plugin-vue-devtools";
 import AutoImport from "unplugin-auto-import/vite";
@@ -15,8 +16,7 @@ import { createSvgIconsPlugin } from "vite-plugin-svg-icons";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }: ConfigEnv): UserConfig => {
-  const viteEnv = loadEnv(mode, process.cwd());
+export default defineConfig(({ mode: _mode }: ConfigEnv): UserConfig => {
   return {
     assetsInclude: ["**/*.xml"], // https://cn.vitejs.dev/config/#server-host
     plugins: [
@@ -26,6 +26,9 @@ export default defineConfig(({ mode }: ConfigEnv): UserConfig => {
       AutoImport({
         // 自动导入 Vue 相关函数，如：ref, shallowReactive, toRef 等
         imports: ["vue", "@vueuse/core", "pinia", "vue-router", "vue-i18n"],
+        // 自动导入 hooks 目录下的 composable（如 useLogger）。缺此配置会使未显式 import
+        // useLogger 的文件运行时抛 ReferenceError: Can't find variable: useLogger
+        dirs: ["src/hooks"],
         resolvers: [
           // 自动导入 Element Plus 相关函数，如：ElMessage, ElMessageBox... (带样式)
           ElementPlusResolver({ importStyle: "sass" }),
@@ -44,15 +47,12 @@ export default defineConfig(({ mode }: ConfigEnv): UserConfig => {
         // 指定自动导入函数TS类型声明文件路径 (false:关闭自动生成)
         dts: false,
         // 自动导入你自己的模块
-        include: [/\.[tj]sx?$/, /\.vue$/, /\.vue\?vue/, /\.md$/],
-        dirs: [
-          "src/hooks" // 自动导入 hooks 目录下的函数
-        ]
+        include: [/\.[tj]sx?$/, /\.vue$/, /\.vue\?vue/, /\.md$/]
         // dts: "src/types/auto-imports.d.ts",
       }),
       // 打包代码视图分析工具
       visualizer({
-        open: true, // 注意这里要设置为true，否则无效，如果存在本地服务端口，将在打包后自动展示
+        open: false,
         gzipSize: true,
         filename: "stats.html", //分析图生成的文件名
         brotliSize: true
@@ -67,8 +67,7 @@ export default defineConfig(({ mode }: ConfigEnv): UserConfig => {
             enabledCollections: ["ep"]
           })
         ],
-        // 指定自定义组件位置(默认:src/components)
-        dirs: ["src/components", "src/**/components"],
+        globs: ["src/components/**/*.vue", "src/**/components/**/*.vue", "!src/components/Setting/Notification.vue", "!src/components/Bubble/sticker.vue"],
         // 指定自动导入组件TS类型声明文件路径 (false:关闭自动生成)
         dts: false
         // dts: "src/types/components.d.ts",
@@ -83,10 +82,13 @@ export default defineConfig(({ mode }: ConfigEnv): UserConfig => {
     base: "./",
     resolve: {
       //设置别名
-      alias: {
-        "@": path.resolve(__dirname, "src"),
-        "vue-i18n": "vue-i18n/dist/vue-i18n.cjs.js"
-      },
+      alias: [
+        { find: "@", replacement: path.resolve(__dirname, "src") },
+        { find: /^@vue-office\/docx$/, replacement: "@vue-office/docx/lib/v3/index.js" },
+        { find: /^@vue-office\/excel$/, replacement: "@vue-office/excel/lib/v3/index.js" },
+        { find: /^@vue-office\/pdf$/, replacement: "@vue-office/pdf/lib/v3/index.js" },
+        { find: "vue-i18n", replacement: "vue-i18n/dist/vue-i18n.cjs.js" }
+      ],
       extensions: [".mjs", ".js", ".ts", ".jsx", ".tsx", ".json", ".vue", ".xml"]
     },
     // to make use of `TAURI_DEBUG` and other env variables

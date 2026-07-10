@@ -7,9 +7,11 @@ import {
     StoresEnum
 } from "@/constants";
 import { useMappers } from "@/database";
-import Chats from "@/database/entity/Chats";
+import type Chats from "@/database/entity/Chats";
+import { toGroupMemberEntities, toGroupMemberEntity, toGroupMemberMap } from "@/database/sync/toEntity";
 import { globalEventBus } from "@/hooks/useEventBus";
-import { GroupOperationMessageBody } from "@/models";
+import { logger } from "@/hooks/useLogger";
+import type { GroupOperationMessageBody } from "@/models";
 import type {
     GroupApproveParams,
     GroupInfo,
@@ -20,6 +22,7 @@ import type {
     GroupState
 } from "@/types/group";
 import { safeExecute } from "@/utils/ExceptionHandler";
+import { unwrapGroupMembers } from "@/utils/groupCommand";
 import { storage } from "@/utils/Storage";
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
@@ -41,9 +44,8 @@ export type {
 
 export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
     // ==================== 依赖 ====================
-    const { chatsMapper } = useMappers();
+    const { chatsMapper, groupsMapper, groupMembersMapper } = useMappers();
     const userStore = useUserStore();
-    const log = useLogger();
 
     // ==================== 状态 ====================
     const state = reactive<GroupState>({
@@ -61,6 +63,58 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
 
     const exec = <T>(fn: () => Promise<T>, opts?: { op?: string; fallback?: T }) =>
         safeExecute(fn, { operation: opts?.op, fallback: opts?.fallback, silent: !opts?.op });
+
+    const normalizeMemberMap = (members: Record<string, GroupMember>): Record<string, GroupMember> => {
+        const out: Record<string, GroupMember> = {};
+        for (const [key, value] of Object.entries(members || {})) {
+            if (!value) continue;
+            const userId = String(value.userId ?? key);
+            out[userId] = {
+                ...value,
+                userId,
+                name: value.name || value.alias || userId,
+            };
+        }
+        return out;
+    };
+
+    const setMemberMap = (members: Record<string, GroupMember>) => {
+        state.members = normalizeMemberMap(members);
+    };
+
+    const loadCachedMembers = async (groupId: string): Promise<boolean> => {
+        const rows = await groupMembersMapper.findByGroupId(groupId);
+        if (!rows.length) return false;
+        setMemberMap(toGroupMemberMap(rows));
+        return true;
+    };
+
+    const persistMember = (groupId: string | number, member: GroupMember | Record<string, unknown>) => {
+        const row = toGroupMemberEntity(groupId, member);
+        if (!row.id) return;
+        void groupMembersMapper.insertOrUpdate(row as any).catch(err => {
+            logger.warn("group", "群成员本地缓存写入失败", err);
+        });
+    };
+
+    const persistCurrentMember = (groupId: string | number, userId: string | number) => {
+        const member = state.members[String(userId)];
+        if (member) persistMember(groupId, member);
+    };
+
+    const normalizeInviteMemberIds = (memberIds: Array<string | number>): string[] => {
+        const seen = new Set<string>();
+        const ids: string[] = [];
+        for (const raw of memberIds || []) {
+            const id = String(raw ?? "").trim();
+            if (!id || id === String(ownerId.value ?? "") || state.members[id] || seen.has(id)) {
+                continue;
+            }
+            seen.add(id);
+            ids.push(id);
+        }
+        return ids;
+    };
 
     // ==================== 计算属性 ====================
     const getters = {
@@ -151,16 +205,36 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
      * 加载群成员列表
      * @param groupId 群组 ID
      */
+    const syncMembersFromServer = async (
+        groupId: string,
+        opts: { activate?: boolean } = {}
+    ): Promise<Record<string, GroupMember>> => {
+        const res = await exec(
+            () => api.GetGroupMember({ groupId, userId: ownerId.value }),
+            { op: "syncGroupMembers" }
+        );
+        if (!res) return {};
+
+        const members = normalizeMemberMap(unwrapGroupMembers(res));
+        const rows = toGroupMemberEntities(groupId, Object.values(members));
+        await groupMembersMapper.removeByGroupId(groupId);
+        if (rows.length) {
+            await groupMembersMapper.batchInsertOrUpdate(rows as any, undefined, 300);
+        }
+        if (opts.activate) {
+            setMemberMap(members);
+        }
+        return members;
+    };
+
     const loadMembers = async (groupId: string): Promise<void> => {
         if (!groupId) return;
 
         state.loading = true;
         currentGroupId.value = groupId;
 
-        const res = await exec(() => api.GetGroupMember({ groupId: groupId }), { op: "loadGroupMembers" });
-        if (res) {
-            state.members = res as Record<string, GroupMember>;
-        }
+        await exec(() => loadCachedMembers(groupId), { op: "loadCachedGroupMembers", fallback: false });
+        await syncMembersFromServer(groupId, { activate: true });
 
         state.loading = false;
     };
@@ -173,14 +247,17 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
         if (!groupId) return null;
 
         state.loading = true;
-        const res = await exec(() => api.GetGroupInfo({ groupId }), { op: "loadGroupInfo" }) as GroupInfo | null;
+        const res = await exec(
+            () => api.GetGroupInfo({ groupId, userId: ownerId.value }),
+            { op: "loadGroupInfo" }
+        );
 
         if (res) {
             state.info = res;
         }
 
         state.loading = false;
-        return res;
+        return res ?? null;
     };
 
     /**
@@ -188,16 +265,24 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
      * @param params 邀请参数
      */
     const inviteMembers = async (params: GroupInviteParams): Promise<void> => {
-        if (!params.memberIds?.length) return;
+        const groupId = String(params.groupId ?? currentGroupId.value ?? "");
+        if (!groupId) return;
 
-        await exec(() => api.InviteGroupMember({
-            groupId: params.groupId ?? currentGroupId.value ?? "",
+        const memberIds = normalizeInviteMemberIds(params.memberIds);
+        if (!memberIds.length) return;
+
+        const result = await exec(() => api.InviteGroupMember({
+            groupId,
             userId: ownerId.value,
-            memberIds: params.memberIds,
-            type: params.type ?? MessageContentType.INVITE_TO_GROUP.code,
+            memberIds,
             message: params.message,
-            groupName: params.groupName
         }), { op: "inviteGroupMembers" });
+        if (result === undefined) return;
+
+        await Promise.all([
+            syncMembersFromServer(groupId, { activate: currentGroupId.value === groupId }),
+            loadGroupInfo(groupId),
+        ]);
     };
 
     /**
@@ -205,13 +290,20 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
      * @param params 审批参数
      */
     const approveInvite = async (params: GroupApproveParams): Promise<void> => {
-        await exec(() => api.ApproveGroup({
+        const result = await exec(() => api.ApproveGroup({
             requestId: params.requestId,
             groupId: params.groupId,
             userId: ownerId.value,
             inviterId: params.inviterId,
             approveStatus: params.approveStatus
         }), { op: "approveGroupInvite" });
+        if (result !== undefined && params.groupId) {
+            const groupId = String(params.groupId);
+            await Promise.all([
+                syncMembersFromServer(groupId, { activate: currentGroupId.value === groupId }),
+                loadGroupInfo(groupId),
+            ]);
+        }
     };
 
     /**
@@ -235,6 +327,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             if (state.members[params.targetUserId]) {
                 delete state.members[params.targetUserId];
             }
+            await groupMembersMapper.removeMember(params.groupId, params.targetUserId);
             return true;
         }
         return false;
@@ -260,7 +353,8 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
         if (result !== undefined) {
             // 更新本地成员角色
             if (state.members[params.targetUserId]) {
-                state.members[params.targetUserId].role = params.role;
+                state.members[params.targetUserId].role = params.role ?? GroupMemberRole.ADMIN.code;
+                persistCurrentMember(params.groupId, params.targetUserId);
             }
             return true;
         }
@@ -288,9 +382,11 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             const me = ownerId.value;
             if (state.members[me]) {
                 state.members[me].role = GroupMemberRole.MEMBER.code;
+                persistCurrentMember(params.groupId, me);
             }
             if (state.members[params.targetUserId]) {
                 state.members[params.targetUserId].role = GroupMemberRole.OWNER.code;
+                persistCurrentMember(params.groupId, params.targetUserId);
             }
             return true;
         }
@@ -324,6 +420,8 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 } else {
                     state.members[params.targetUserId].muteEndTime = undefined;
                 }
+                state.members[params.targetUserId].muteDuration = params.muteDuration;
+                persistCurrentMember(params.groupId, params.targetUserId);
             }
             return true;
         }
@@ -347,6 +445,8 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             // 更新本地成员信息
             if (state.members[params.targetUserId]) {
                 if (params.alias) state.members[params.targetUserId].alias = params.alias;
+                if (params.remark) state.members[params.targetUserId].remark = params.remark;
+                persistCurrentMember(params.groupId, params.targetUserId);
             }
             return true;
         }
@@ -364,28 +464,27 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
         params: GroupSettingParams,
         chatId?: string | number
     ): Promise<boolean> => {
-        const payload: any = {
+        const payload = {
             groupId: params.groupId,
-            userId: ownerId.value
+            userId: ownerId.value,
+            ...(params.groupName ? { groupName: params.groupName } : {}),
+            ...(params.avatar ? { avatar: params.avatar } : {}),
+            ...(params.introduction ? { introduction: params.introduction } : {}),
+            ...(params.notification !== undefined ? { notification: params.notification } : {}),
         };
 
-        if (params.groupName) payload.groupName = params.groupName;
-        if (params.avatar) payload.avatar = params.avatar;
-        if (params.introduction) payload.introduction = params.introduction;
-        if (params.notification) payload.notification = params.notification;
-
-        const result = await api.updateGroupInfo(payload);
+        const result = await api.UpdateGroupInfo(payload);
         if (!result) {
             state.error = "更新群信息失败";
             return false;
         }
 
         // 更新本地状态
-        if (state.info && state.info.groupId === params.groupId) {
+        if (state.info && String(state.info.groupId) === String(params.groupId)) {
             if (params.groupName) state.info.groupName = params.groupName;
             if (params.avatar) state.info.avatar = params.avatar;
             if (params.introduction) state.info.introduction = params.introduction;
-            if (params.notification) state.info.notification = params.notification;
+            if (params.notification !== undefined) state.info.notification = params.notification;
         }
 
         // 更新 friends store 中的群列表
@@ -393,11 +492,11 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
         const gIdx = friendsStore.groups.findIndex((g: any) => String(g.groupId) === String(params.groupId));
         if (gIdx !== -1) {
             if (params.groupName) friendsStore.groups[gIdx].groupName = params.groupName;
-            if (params.notification) (friendsStore.groups[gIdx] as any).notification = params.notification;
+            if (params.notification !== undefined) (friendsStore.groups[gIdx] as any).notification = params.notification;
         }
         if (friendsStore.shipInfo && String((friendsStore.shipInfo as any).groupId) === String(params.groupId)) {
             if (params.groupName) (friendsStore.shipInfo as any).groupName = params.groupName;
-            if (params.notification) (friendsStore.shipInfo as any).notification = params.notification;
+            if (params.notification !== undefined) (friendsStore.shipInfo as any).notification = params.notification;
         }
 
         // 更新 chats 数据库
@@ -406,18 +505,34 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             await chatsMapper.updateById(chatKey, { name: params.groupName } as Chats);
             await chatsMapper.insertOrUpdateFTS({ chatId: chatKey, name: params.groupName } as any);
         }
-        if (params.notification) {
+        if (params.notification !== undefined) {
             await chatsMapper.updateById(chatKey, { notification: params.notification } as any);
+        }
+
+        const groupPatch: Record<string, unknown> = { groupId: String(params.groupId) };
+        if (params.groupName) groupPatch.groupName = params.groupName;
+        if (params.avatar) groupPatch.avatar = params.avatar;
+        if (params.introduction) groupPatch.introduction = params.introduction;
+        if (params.notification !== undefined) groupPatch.notification = params.notification;
+        if (Object.keys(groupPatch).length > 1) {
+            await groupsMapper.insertOrUpdate(groupPatch as any);
+            if (params.groupName) {
+                await groupsMapper.insertOrUpdateFTS({
+                    groupId: params.groupId,
+                    groupName: params.groupName,
+                } as any);
+            }
         }
 
         // 发送事件通知
         if (params.groupName) {
             globalEventBus.emit(Events.GROUP_RENAMED as any, {
                 groupId: params.groupId,
+                chatId: chatKey,
                 groupName: params.groupName
             });
         }
-        if (params.notification) {
+        if (params.notification !== undefined) {
             globalEventBus.emit(Events.GROUP_NOTICE_CHANGED as any, {
                 groupId: params.groupId,
                 chatId: chatKey,
@@ -532,24 +647,29 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 if (o.targetUserId && state.members[o.targetUserId]) {
                     delete state.members[o.targetUserId];
                 }
+                if (o.targetUserId) void groupMembersMapper.removeMember(o.groupId, o.targetUserId);
             },
             [MessageContentType.PROMOTE_TO_ADMIN.code]: (o) => {
                 if (o.targetUserId && state.members[o.targetUserId]) {
                     state.members[o.targetUserId].role = GroupMemberRole.ADMIN.code;
+                    persistCurrentMember(o.groupId, o.targetUserId);
                 }
             },
             [MessageContentType.DEMOTE_FROM_ADMIN.code]: (o) => {
                 if (o.targetUserId && state.members[o.targetUserId]) {
                     state.members[o.targetUserId].role = GroupMemberRole.MEMBER.code;
+                    persistCurrentMember(o.groupId, o.targetUserId);
                 }
             },
             [MessageContentType.TRANSFER_GROUP_OWNER.code]: (o) => {
                 const prevOwner = o.operatorId;
                 if (prevOwner && state.members[prevOwner]) {
                     state.members[prevOwner].role = GroupMemberRole.MEMBER.code;
+                    persistCurrentMember(o.groupId, prevOwner);
                 }
                 if (o.targetUserId && state.members[o.targetUserId]) {
                     state.members[o.targetUserId].role = GroupMemberRole.OWNER.code;
+                    persistCurrentMember(o.groupId, o.targetUserId);
                 }
             },
             [MessageContentType.MUTE_MEMBER.code]: (o) => {
@@ -557,12 +677,16 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                     state.members[o.targetUserId].mute = GroupMuteStatus.MUTED.code;
                     const dur = Number((o.extra?.muteDuration as any) ?? 0);
                     state.members[o.targetUserId].muteEndTime = dur > 0 ? Date.now() + dur * 1000 : undefined;
+                    state.members[o.targetUserId].muteDuration = dur;
+                    persistCurrentMember(o.groupId, o.targetUserId);
                 }
             },
             [MessageContentType.UNMUTE_MEMBER.code]: (o) => {
                 if (o.targetUserId && state.members[o.targetUserId]) {
                     state.members[o.targetUserId].mute = GroupMuteStatus.NORMAL.code;
                     state.members[o.targetUserId].muteEndTime = undefined;
+                    state.members[o.targetUserId].muteDuration = undefined;
+                    persistCurrentMember(o.groupId, o.targetUserId);
                 }
             },
             [MessageContentType.MUTE_ALL.code]: (o) => {
@@ -579,6 +703,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 const newRole = Number((o.extra?.newRole as any) ?? GroupMemberRole.MEMBER.code);
                 if (o.targetUserId && state.members[o.targetUserId]) {
                     state.members[o.targetUserId].role = newRole;
+                    persistCurrentMember(o.groupId, o.targetUserId);
                 }
             },
             [MessageContentType.SET_GROUP_INFO.code]: (o) => {
@@ -588,10 +713,18 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 }
             },
             [MessageContentType.SET_GROUP_ANNOUNCEMENT.code]: (o) => {
+                // 远端公告变更：与本地 setAnnouncement 口径完全一致，
+                // 同步群信息(内存) + 会话实体(内存/DB) + 广播事件，使公告横幅/弹窗实时刷新（含清空）
                 const content = String((o.extra?.announcement as any) ?? o.description ?? "");
-                if (state.info && state.info.groupId === o.groupId && content) {
+                if (state.info && state.info.groupId === o.groupId) {
                     state.info.notification = content;
                 }
+                void chatsMapper.updateById(o.groupId, { notification: content } as any);
+                globalEventBus.emit(Events.GROUP_NOTICE_CHANGED as any, {
+                    groupId: o.groupId,
+                    chatId: o.groupId,
+                    content
+                });
             },
             [MessageContentType.SET_GROUP_JOIN_MODE.code]: (o) => {
                 const mode = Number((o.extra?.joinMode as any) ?? state.info?.applyJoinType ?? 0);
@@ -605,6 +738,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                     state.info = null;
                     currentGroupId.value = null;
                 }
+                void groupMembersMapper.removeByGroupId(o.groupId);
             },
             [MessageContentType.JOIN_GROUP.code]: (o) => {
                 void loadMembers(o.groupId);
@@ -613,6 +747,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 if (o.targetUserId && state.members[o.targetUserId]) {
                     delete state.members[o.targetUserId];
                 }
+                if (o.targetUserId) void groupMembersMapper.removeMember(o.groupId, o.targetUserId);
             },
         };
 
@@ -621,10 +756,10 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             if (handler) {
                 handler(op);
             } else {
-                log.prettyWarn("group", `未处理的群组操作类型: ${op.operationType}`, op);
+                logger.warn("group", `未处理的群组操作类型: ${op.operationType}`, op);
             }
         } catch (e) {
-            log.prettyError("group", "应用群组操作失败", e);
+            logger.error("group", "应用群组操作失败", e);
         }
     };
 
@@ -648,6 +783,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             state.members = {};
             state.info = null;
             currentGroupId.value = null;
+            await groupMembersMapper.removeByGroupId(groupId);
             return true;
         }
         return false;
@@ -673,6 +809,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             state.members = {};
             state.info = null;
             currentGroupId.value = null;
+            await groupMembersMapper.removeByGroupId(groupId);
             return true;
         }
         return false;
@@ -696,7 +833,13 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
      * @param members 成员数据
      */
     const setMembers = (members: Record<string, GroupMember>) => {
-        state.members = members;
+        setMemberMap(members);
+        if (currentGroupId.value) {
+            const rows = toGroupMemberEntities(currentGroupId.value, Object.values(state.members));
+            void groupMembersMapper.removeByGroupId(currentGroupId.value)
+                .then(() => rows.length ? groupMembersMapper.batchInsertOrUpdate(rows as any, undefined, 300) : undefined)
+                .catch(err => logger.warn("group", "群成员本地缓存批量写入失败", err));
+        }
     };
 
     /**
@@ -779,6 +922,8 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
 
         // 成员管理
         loadMembers,
+        syncMembersFromServer,
+        loadCachedMembers,
         loadGroupInfo,
         inviteMembers,
         approveInvite,
@@ -807,7 +952,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
 
         // 状态管理
         setLoading: (v: boolean) => { state.loading = v; },
-        setError: (e: string | null) => { state.error = e; if (e) log.error?.("[GroupStore]", e); }
+        setError: (e: string | null) => { state.error = e; if (e) logger.error("group", e); }
     };
 }, {
     persist: [

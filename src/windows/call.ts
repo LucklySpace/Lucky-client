@@ -1,9 +1,9 @@
+import { logger } from "@/hooks/useLogger";
 import { StoresEnum } from "@/constants/index";
 import { listen } from "@tauri-apps/api/event";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { Window } from "@tauri-apps/api/window";
+import type { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { closeWindow, createWebviewWindow, showAndFocus } from "@/windows/utils";
 
-type MaybeWindow = Window | null;
 type MaybeWebview = WebviewWindow | null;
 
 /** 配置常量集中管理 */
@@ -14,7 +14,7 @@ const CALL_WINDOW_SIZE = { width: 720, height: 480 };
 export async function CreateCallAcceptWindow(): Promise<MaybeWebview> {
   try {
     const position = calculatePopupPosition(ACCEPT_WINDOW_SIZE.width, ACCEPT_WINDOW_SIZE.height);
-    const webview = new WebviewWindow(StoresEnum.CALLACCEPT, {
+    return await createWebviewWindow(StoresEnum.CALLACCEPT, {
       url: "/accept",
       width: ACCEPT_WINDOW_SIZE.width,
       height: ACCEPT_WINDOW_SIZE.height,
@@ -26,26 +26,9 @@ export async function CreateCallAcceptWindow(): Promise<MaybeWebview> {
       transparent: true,
       visible: true,
       shadow: false
-    });
-
-    // safer: 尝试监听两个可能的创建事件，任一触发即 show & focus
-    const handler = () => {
-      try {
-        // show/setFocus 不保证必须 await（依赖 Tauri 实现），但我们还是 await 以捕获异常
-        webview.show();
-        webview.setFocus();
-      } catch (err) {
-        console.warn("CreateCallAcceptWindow: show/focus failed", err);
-      }
-    };
-
-    // 尽量用 once 防止重复触发
-    webview.once("tauri://webview-created", handler);
-    webview.once("tauri://window-created", handler);
-
-    return webview;
+    }, { focus: true, show: true });
   } catch (err) {
-    console.error("CreateCallAcceptWindow error:", err);
+    logger.error("call", "创建接听窗口失败", err);
     return null;
   }
 }
@@ -53,12 +36,9 @@ export async function CreateCallAcceptWindow(): Promise<MaybeWebview> {
 /** 关闭接听窗口（安全包装） */
 export async function CloseCallAcceptWindow(): Promise<void> {
   try {
-    const w = await tryGetWindowByLabel(StoresEnum.CALLACCEPT);
-    if (w) {
-      await w.close();
-    }
+    await closeWindow(StoresEnum.CALLACCEPT);
   } catch (err) {
-    console.warn("CloseCallAcceptWindow failed:", err);
+    logger.warn("call", "关闭接听窗口失败", err);
   }
 }
 
@@ -70,7 +50,7 @@ export async function CreateCallWindow(
   isFullScreen = false
 ): Promise<MaybeWebview> {
   try {
-    const webview = new WebviewWindow(StoresEnum.CALL, {
+    const webview = await createWebviewWindow(StoresEnum.CALL, {
       title,
       url,
       width: CALL_WINDOW_SIZE.width,
@@ -79,34 +59,15 @@ export async function CreateCallWindow(
       decorations: false,
       visible,
       shadow: false
-    });
+    }, { focus: visible, show: visible });
 
-    if (visible) {
-      // 等待窗口创建事件再 show & focus；若事件没触发也 fallback（polling）
-      const onCreated = async () => {
-        try {
-          await webview.show();
-          await webview.setFocus();
-          if (isFullScreen) {
-            // toggleMaximize 可能是同步/异步，包裹 try/catch
-            try {
-              webview.setFullscreen(true);
-            } catch (e) {
-              console.warn("toggleMaximize failed", e);
-            }
-          }
-        } catch (err) {
-          console.warn("CreateCallWindow: show/focus failed", err);
-        }
-      };
-
-      webview.once("tauri://window-created", onCreated);
-      webview.once("tauri://webview-created", onCreated);
+    if (isFullScreen) {
+      await webview.setFullscreen(true);
     }
 
     return webview;
   } catch (err) {
-    console.error("CreateCallWindow error:", err);
+    logger.error("call", "创建通话窗口失败", err);
     return null;
   }
 }
@@ -114,25 +75,18 @@ export async function CreateCallWindow(
 /** 关闭主通话窗口 */
 export async function CloseCallWindow(): Promise<void> {
   try {
-    const w = await tryGetWindowByLabel(StoresEnum.CALL);
-    if (w) {
-      await w.close();
-    }
+    await closeWindow(StoresEnum.CALL);
   } catch (err) {
-    console.warn("CloseCallWindow failed:", err);
+    logger.warn("call", "关闭通话窗口失败", err);
   }
 }
 
 /** 显示主通话窗口（安全） */
 export async function ShowCallWindow(): Promise<void> {
   try {
-    const w = await tryGetWindowByLabel(StoresEnum.CALL);
-    if (w) {
-      await w.show();
-      await w.setFocus();
-    }
+    await showAndFocus(StoresEnum.CALL);
   } catch (err) {
-    console.warn("ShowCallWindow failed:", err);
+    logger.warn("call", "显示通话窗口失败", err);
   }
 }
 
@@ -168,26 +122,16 @@ function calculatePopupPosition(popupWidth = 250, popupHeight = 80) {
   return { x: cx, y: cy };
 }
 
-/** 尝试获取窗口，不存在返回 null（对外用） */
-async function tryGetWindowByLabel(label: string): Promise<MaybeWindow> {
-  try {
-    const w = await Window.getByLabel(label);
-    return w ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * 等待某个窗口发来 ready 事件（使用全局事件 'call-ready'）
  * @param childLabel 子窗口 label
  * @param timeout 毫秒
  */
 export async function waitForWindowReady(childLabel: string, timeout = 3000): Promise<void> {
-  return new Promise(async (resolve, reject) => {
+  return new Promise((resolve, reject) => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     const unlistenP = listen("call-ready", e => {
-      const payload = e.payload as any;
+      const payload = e.payload as { label?: string } | null;
       if (payload && payload.label === childLabel) {
         unlistenP.then(un => un());
         if (timeoutId) clearTimeout(timeoutId);

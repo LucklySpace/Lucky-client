@@ -24,7 +24,7 @@ export const cookieStorage = {
     // console.log('cookieStorage getItem:', key, Cookie.get(key))
     let value = Cookie.get(key) || "{}";
     // js-cookie 工具包 get 方法返回字符串，而 vue-cookies 工具包则返回对象
-    value = typeof value == "object" ? value : JSON.parse(value);
+    value = typeof value === "object" ? value : JSON.parse(value);
     // 存储器的这个 getItem 方法需返回字符串
     return JSON.stringify(value);
   },

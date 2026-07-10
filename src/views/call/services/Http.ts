@@ -1,3 +1,4 @@
+import { logger } from "@/hooks/useLogger";
 import { fetch } from "@tauri-apps/plugin-http";
 
 /**
@@ -189,8 +190,7 @@ export class HttpClient {
 
     const fullUrl = surl.toString();
 
-    console.log("fullUrl", fullUrl);
-    console.log("fetchOptions", fetchOptions);
+    logger.debug("http", "请求 URL", fullUrl);
 
     // 5. 执行超时控制，如果配置了 timeout
     let timer: NodeJS.Timeout;

@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ElMessage } from "element-plus";
-import { MessageType, StoresEnum } from "@/constants";
+import { CallType, MessageType, StoresEnum } from "@/constants";
 import { emitTo } from "@tauri-apps/api/event";
 import {
   CloseCallAcceptWindow,
@@ -10,11 +10,10 @@ import {
 } from "@/windows/call";
 import { useChatStore } from "@/store/modules/chat";
 import api from "@/api";
-import { Participant } from "@/types/env";
-import { useLogger } from "@/hooks/useLogger";
+import type { Participant } from "@/types/env";
+import { logger } from "@/hooks/useLogger";
 
 const chatStore = useChatStore();
-const logger = useLogger();
 
 interface State {
   friendInfo: any;
@@ -71,9 +70,9 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
           }
 
           // 告知子窗口初始加载类型
-          await this._emitSafe(CALL_LOADEDS_EVENT, { type: MessageType.RTC_START_VIDEO_CALL.code, data: "" });
+          await this._emitSafe(CALL_LOADEDS_EVENT, { type: CallType.RTC_START_VIDEO_CALL.code, data: "" });
         } catch (err) {
-          logger.error("Error checking online status:", err);
+          logger.error("call", "检查在线状态失败", err);
           ElMessage.error("无法检查在线状态");
         }
         return;
@@ -104,7 +103,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       if (!data || typeof data.type !== "number") return;
 
       // 仅处理 RTC 相关类型
-      if (data.type < MessageType.RTC_START_VIDEO_CALL.code || data.type > MessageType.RTC_CANDIDATE.code) {
+      if (data.type < CallType.RTC_START_VIDEO_CALL.code || data.type > CallType.RTC_CANDIDATE.code) {
         return;
       }
 
@@ -113,7 +112,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       // 映射事件处理器（将逻辑拆成小函数，便于维护）
       const handlers = new Map<number, () => Promise<void>>();
 
-      handlers.set(MessageType.RTC_START_VIDEO_CALL.code, async () => {
+      handlers.set(CallType.RTC_START_VIDEO_CALL.code, async () => {
         // 收到通话请求：准备 main call window（隐藏） + 弹出 accept 窗口
         this.friendInfo = chatStore.handleGetChat(data.fromId) || {};
         // const mainOk = await this._createAndReadyWindow("正在通话中", "/singlecall", { show: false });
@@ -123,37 +122,37 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         try {
           await CreateCallAcceptWindow();
         } catch (err) {
-          logger.error("CreateCallAcceptWindow failed:", err);
+          logger.error("call", "创建接听窗口失败", err);
         }
       });
 
-      handlers.set(MessageType.RTC_ACCEPT.code, async () => {
-        await this._emitSafe(CALL_LOADED_EVENT, { type: MessageType.RTC_ACCEPT.code, data });
+      handlers.set(CallType.RTC_ACCEPT.code, async () => {
+        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_ACCEPT.code, data });
       });
 
-      handlers.set(MessageType.RTC_REJECT.code, async () => {
+      handlers.set(CallType.RTC_REJECT.code, async () => {
         ElMessage.error("对方已拒绝");
-        await this._emitSafe(CALL_LOADED_EVENT, { type: MessageType.RTC_REJECT.code, data });
+        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_REJECT.code, data });
       });
 
-      handlers.set(MessageType.RTC_FAILED.code, async () => {
+      handlers.set(CallType.RTC_FAILED.code, async () => {
         ElMessage.error("通话失败");
-        await this._emitSafe(CALL_LOADED_EVENT, { type: MessageType.RTC_FAILED.code, data });
+        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_FAILED.code, data });
       });
 
-      handlers.set(MessageType.RTC_HANGUP.code, async () => {
+      handlers.set(CallType.RTC_HANGUP.code, async () => {
         ElMessage.error("对方已挂断");
-        await this._emitSafe(CALL_LOADED_EVENT, { type: MessageType.RTC_HANGUP.code, data });
+        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_HANGUP.code, data });
       });
 
-      handlers.set(MessageType.RTC_CANCEL.code, async () => {
+      handlers.set(CallType.RTC_CANCEL.code, async () => {
         ElMessage.error("对方已取消");
         try {
           await CloseCallAcceptWindow();
         } catch (err) {
-          logger.warn("CloseCallAcceptWindow failed:", err);
+          logger.warn("call", "关闭接听窗口失败", err);
         }
-        await this._emitSafe(CALL_LOADED_EVENT, { type: MessageType.RTC_CANCEL.code, data });
+        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_CANCEL.code, data });
       });
 
       const h = handlers.get(data.type);
@@ -161,10 +160,10 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         try {
           await h();
         } catch (err) {
-          logger.error("call message handler error:", err);
+          logger.error("call", "通话消息处理失败", err);
         }
       } else {
-        logger.debug("未处理的通话类型：", data.type);
+        logger.debug("call", "未处理的通话类型", data.type);
       }
     },
 
@@ -176,10 +175,10 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
           ElMessage.error("创建通话窗口失败");
           return;
         }
-        await this._emitSafe(CALL_LOADED_EVENT, { type: MessageType.RTC_START_VIDEO_CALL.code, data: this.calldata });
+        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_START_VIDEO_CALL.code, data: this.calldata });
         await CloseCallAcceptWindow();
       } catch (err) {
-        logger.error("handleShowCallWindow failed:", err);
+        logger.error("call", "显示通话窗口失败", err);
       }
     },
 
@@ -188,9 +187,9 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       try {
         await CloseCallAcceptWindow();
       } catch (err) {
-        logger.warn("CloseCallAcceptWindow failed:", err);
+        logger.warn("call", "关闭接听窗口失败", err);
       }
-      await this._emitSafe(CALL_LOADED_EVENT, { type: MessageType.RTC_REJECT.code, data: this.calldata });
+      await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_REJECT.code, data: this.calldata });
     },
 
     /* ---------- helper: 创建并等待通话窗口准备就绪 ---------- */
@@ -207,7 +206,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         await waitForWindowReady(StoresEnum.CALL, timeout);
         return true;
       } catch (err) {
-        logger.error("create window failed:", err);
+        logger.error("call", "创建通话窗口失败", err);
         return false;
       }
     },
@@ -217,7 +216,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       try {
         await emitTo(StoresEnum.CALL, event, payload);
       } catch (err) {
-        logger.warn(`emitTo ${event} failed:`, err);
+        logger.warn("call", `发送事件失败：${event}`, err);
       }
     }
   },

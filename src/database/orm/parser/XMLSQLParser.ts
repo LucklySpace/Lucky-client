@@ -67,7 +67,7 @@ export default class XMLSQLParser {
     for (let i = 0; i < sqlElements.length; i++) {
       const sqlElement = sqlElements[i];
       if (sqlElement && sqlElement.getAttribute("name") === sqlName) {
-        let sqlContent = sqlElement.textContent;
+        const sqlContent = sqlElement.textContent;
         if (sqlContent) {
           return this.replaceSymbols(sqlContent.trim());
         }

@@ -75,10 +75,15 @@ onMounted(() => {
 }
 
 .markdown-preview-container {
-  display: flex;
-  height: 100vh;
-  overflow-y: auto;
-  @include scroll-bar();
+  // 不再自撑满视口/自带滚动，交由外层预览容器统一滚动与缩放，避免双滚动条与宽度铺满
+  width: 100%;
+  box-sizing: border-box;
+}
+
+// v-md-preview 自身去掉多余内边距，宽度交由外层 is-markdown 收敛
+:deep(.github-markdown-body),
+:deep(.vuepress-markdown-body) {
+  padding: 8px 0;
 }
 
 .preview {

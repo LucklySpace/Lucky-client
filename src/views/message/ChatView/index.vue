@@ -2,9 +2,11 @@
   <div ref="boxRef" class="vl-box" @scroll="handleScroll">
     <div :style="{ height: boxHeight + 'px' }">
       <!-- 虚拟列表项，携带绝对索引 absIndex -->
-      <div v-for="{ item, absIndex } in offsetData" :key="item.chatId"
+      <div
+v-for="{ item, absIndex } in offsetData" :key="item.chatId"
         :style="{ height: rowHeight + 'px', top: absIndex * rowHeight + 'px' }" class="vl-box-item">
-        <div v-context-menu="getMenuConfig(item)" :class="{ pinned: item.isTop == 1, active: isActive(item) }"
+        <div
+v-context-menu="getMenuConfig(item)" :class="{ pinned: item.isTop == 1, active: isActive(item) }"
           class="item" @click="handleChooseChat(item)">
           <ItemView :data="{ ...item, isMute: item.isMute === 1 ? 1 : 0 }" />
         </div>
@@ -23,35 +25,40 @@ import type Chats from "@/database/entity/Chats";
 import { useChatStore } from "@/store/modules/chat";
 import { useMediaCacheStore } from "@/store/modules/media";
 import { useMessageStore } from "@/store/modules/message";
-import { useWindowSize } from "@vueuse/core";
+import { useResizeObserver } from "@vueuse/core";
 import { ElMessageBox } from "element-plus";
-import { computed, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import ItemView from "./ItemView/index.vue";
 
 const chatMessageStore = useChatStore();
 const messageStore = useMessageStore();
 const mediaStore = useMediaCacheStore();
 
-const { height: windowHeight } = useWindowSize();
 const boxRef = ref<HTMLElement | null>(null);
 const selectedId = ref<string | number | null>((chatMessageStore as any).currentChat?.chatId ?? null);
 
-const rowHeight = 60;
+const rowHeight = 64;
+const overscan = 5;
 const offset = ref(0);
-const offsetIndex = ref(0);
+const viewportHeight = ref(0);
 let rafId: number | null = null;
 
 const totalCount = computed(() => chatMessageStore.chatList.length ?? 0);
 const boxHeight = computed(() => (chatMessageStore.chatList.length ?? 0) * rowHeight);
+const visibleCount = computed(() => {
+  const height = viewportHeight.value || boxRef.value?.clientHeight || rowHeight * 8;
+  return Math.max(1, Math.ceil(height / rowHeight) + overscan);
+});
 
 // 注意：保持 item 的引用不被 clone，slice 返回的仍是原始对象引用，子组件可以响应更新
 const offsetData = computed(() => {
   const data = chatMessageStore.chatList || [];
   if (!data.length) return [] as { item: Chats; absIndex: number }[];
-  const visibleCount = Math.ceil(windowHeight.value / rowHeight) + 1;
-  const startIndex = Math.floor(offset.value / rowHeight);
-  offsetIndex.value = startIndex;
-  return data.slice(startIndex, startIndex + visibleCount).map((item, i) => ({ item, absIndex: startIndex + i }));
+  const maxStart = Math.max(0, data.length - visibleCount.value);
+  const startIndex = Math.min(Math.max(0, Math.floor(offset.value / rowHeight)), maxStart);
+  return data
+    .slice(startIndex, startIndex + visibleCount.value)
+    .map((item, i) => ({ item, absIndex: startIndex + i }));
 });
 
 const handleScroll = () => {
@@ -62,12 +69,26 @@ const handleScroll = () => {
   });
 };
 
+useResizeObserver(boxRef, ([entry]) => {
+  viewportHeight.value = entry.contentRect.height;
+});
+
+watch(totalCount, async () => {
+  await nextTick();
+  const el = boxRef.value;
+  if (!el) return;
+  const maxTop = Math.max(0, boxHeight.value - el.clientHeight);
+  if (el.scrollTop > maxTop) {
+    el.scrollTop = maxTop;
+    offset.value = maxTop;
+  }
+});
+
 const handleChooseChat = async (item: Chats) => {
   selectedId.value = item.chatId;
   messageStore.handleResetMessage();
   await mediaStore.initStorage(item.toId);
   await chatMessageStore.handleChangeCurrentChat(item);
-  await messageStore.handleGetMessageList(item);
   await chatMessageStore.handleUpdateReadStatus(item);
 };
 
@@ -120,6 +141,10 @@ const getMenuConfig = (item: Chats) => {
     callback
   };
 };
+
+onBeforeUnmount(() => {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+});
 </script>
 
 <style lang="scss" scoped>
@@ -148,9 +173,10 @@ const getMenuConfig = (item: Chats) => {
 }
 
 .item {
+  height: 100%;
   cursor: pointer;
   user-select: none;
-  transition: background 0.2s;
+  transition: background 0.16s ease, color 0.16s ease;
 
   /* 置顶样式保持原来语义 */
   &.pinned {
@@ -159,11 +185,11 @@ const getMenuConfig = (item: Chats) => {
   }
 
   &:hover {
-    background-color: rgba(0, 0, 0, 0.06);
+    background-color: rgba(0, 0, 0, 0.045);
   }
 
   &.active {
-    background-color: rgba(0, 0, 0, 0.06);
+    background-color: rgba(64, 158, 255, 0.12);
   }
 }
 

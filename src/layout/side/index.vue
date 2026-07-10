@@ -1,7 +1,7 @@
 <template>
   <el-aside :class="['sidebar', 'no-select', { 'is-mac': isMacPlatform }]" width="68px">
-    <!-- mac交通灯 -->
-    <System v-if="isMacPlatform" about-visible class="system-wrap" />
+    <!-- macOS 原生交通灯(titleBarStyle Overlay)浮在窗口左上，此处留出高度并作为拖动区 -->
+    <div v-if="isMacPlatform" class="mac-traffic-space" data-tauri-drag-region></div>
 
     <!-- 顶部：头像 -->
     <div class="avatar-wrap">
@@ -9,16 +9,16 @@
         <Avatar :avatar="userStore.avatar" :name="userStore.name" :width="44" :borderRadius="4"
           backgroundColor="var(--side-hover-color)" color="var(--side-bg-color)"></Avatar>
       </span>
-      <el-popover ref="avatarPopoverRef" :virtual-ref="avatarRef" placement="right" trigger="click" virtual-triggering
-        width="260">
-        <UserPopover :contact="userStore.userInfo" :is-me="true" />
+      <el-popover ref="avatarPopoverRef" :offset="12" :virtualRef="avatarRef" placement="right-start" trigger="click"
+        virtualTriggering width="260">
+        <UserPopover :contact="userStore.userInfo" :isMe="true" />
       </el-popover>
     </div>
 
     <!-- 中间：菜单（垂直图标） -->
-    <el-menu :collapse="true" :default-active="currentPath" :router="true" class="icon-menu" @select="handleSelectMenu">
-      <el-menu-item v-for="item in menuItems" :index="item.index">
-        <el-badge :badge-style="{ 'font-size': `12px` }" :color="item.color" :hidden="item.hidden" :max="item.max"
+    <el-menu :collapse="true" :defaultActive="currentPath" :router="true" class="icon-menu" @select="handleSelectMenu">
+      <el-menu-item v-for="item in menuItems" :key="item.index" :index="item.index">
+        <el-badge :badgeStyle="{ 'font-size': `12px` }" :color="item.color" :hidden="item.hidden" :max="item.max"
           :offset="item.offset" :value="item.value" class="badge">
           <i :class="item.icon" />
         </el-badge>
@@ -31,8 +31,8 @@
         <i class="iconfont icon-shezhi2" />
       </button>
 
-      <el-popover ref="settingPopoverRef" :virtual-ref="settingBtnRef" placement="right" trigger="click"
-        virtual-triggering width="180">
+      <el-popover ref="settingPopoverRef" :virtualRef="settingBtnRef" placement="right" trigger="click"
+        virtualTriggering width="180">
         <ul class="settings-list">
           <li @click="openSettings">{{ $t("pages.settings.title") }}</li>
           <li @click="logout">{{ $t("pages.settings.logout") }}</li>
@@ -52,7 +52,6 @@
 
 <script lang="ts" setup>
 import Avatar from "@/components/Avatar/index.vue";
-import System from "@/components/System/index.vue";
 import { useSystemClose } from "@/hooks/useSystem";
 import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
 import { useChatStore } from "@/store/modules/chat";
@@ -90,7 +89,7 @@ const menuItems = computed(() => [
   {
     index: "/message",
     value: chatStore.getTotalUnread,
-    hidden: chatStore.getTotalUnread == 0,
+    hidden: chatStore.getTotalUnread === 0,
     showZero: false,
     color: "#ff4d4f",
     max: 99,
@@ -100,7 +99,7 @@ const menuItems = computed(() => [
   {
     index: "/contact",
     value: friendStore.getTotalNewFriends,
-    hidden: friendStore.getTotalNewFriends == 0,
+    hidden: friendStore.getTotalNewFriends === 0,
     showZero: false,
     color: "#ff4d4f",
     max: 99,
@@ -183,13 +182,10 @@ async function logout() {
   box-sizing: border-box;
   overflow: hidden;
 
-  .system-wrap {
-    position: relative;
+  // macOS 原生交通灯(Overlay)占位：留出顶部高度，避免交通灯遮挡侧栏内容
+  .mac-traffic-space {
     width: 100%;
-    height: 26px;
-    display: flex;
-    justify-content: flex-start;
-    margin: 0;
+    // height: 28px;
   }
 
   &.is-mac {

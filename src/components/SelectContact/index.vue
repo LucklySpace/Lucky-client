@@ -1,81 +1,78 @@
 <template>
   <div class="contact-selection">
-    <el-row :gutter="20">
-      <el-col :span="12">
-        <div class="contact-list">
-          <!-- 搜索框（防抖） -->
-          <el-input v-model="rawSearchText" :placeholder="$t('common.actions.search')" clearable
-            style="width: 200px; margin-bottom: 8px">
-          </el-input>
+    <div class="contact-pane">
+      <div class="pane-left">
+        <el-input
+v-model="rawSearchText" :placeholder="$t('common.actions.search')" clearable
+          class="contact-search">
+          <template #prefix>
+            <el-icon>
+              <Search />
+            </el-icon>
+          </template>
+        </el-input>
 
-          <!-- 虚拟列表容器 -->
-          <div ref="boxRef" :aria-label="$t('components.selectContact.list.title')" class="vl-box" tabindex="0">
-            <!-- 总高度占位 -->
-            <div :style="{ height: totalHeight + 'px', position: 'relative' }">
-              <!-- 根据选中状态动态生成类名 -->
-              <div v-for="(row, idx) in visibleRows" :key="row.friendId + '_' + idx" :style="{
-                height: rowHeight + 'px',
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                top: (startIndex + idx) * rowHeight + 'px',
-                padding: '0 8px',
-              }"
-                :class="{ 'vl-box-item': true, selected: !!selectedContacts[row.friendId], disabled: isDisabled(row) }"
-                @click="e => onCheckboxToggle(row, e)">
-                <div class="selection-item">
-                  <el-row style="height: 40px; align-items: center">
-                    <el-col :span="3" style="display: flex; align-items: center; justify-content: center">
-                      <!-- 使用 Element Plus 的复选框（受控） -->
-                      <!-- @click.stop阻止复选框点击事件冒泡 避免重复触发 -->
-                      <el-checkbox :aria-label="$t('components.selectContact.actions.select')"
-                        :model-value="!!selectedContacts[row.friendId]" :disabled="isDisabled(row)"
-                        @change="val => onCheckboxToggle(row, val)" @click.stop />
-                    </el-col>
-
-                    <el-col :span="6" style="display: flex; align-items: center">
-                      <Avatar :avatar="row.avatar || ' '" :name="row.name" :width="35" />
-                    </el-col>
-
-                    <el-col :span="15">
-                      <div class="selection-item-name">{{ row.name }}</div>
-                    </el-col>
-                  </el-row>
+        <div ref="boxRef" :aria-label="$t('components.selectContact.list.title')" class="vl-box" tabindex="0">
+          <div :style="{ height: totalHeight + 'px', position: 'relative' }">
+            <div
+v-for="(row, idx) in visibleRows" :key="row.friendId + '_' + idx" :style="{
+              height: rowHeight + 'px',
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              top: (startIndex + idx) * rowHeight + 'px',
+            }"
+              :class="{ 'vl-box-item': true, selected: !!selectedContacts[row.friendId], disabled: isDisabled(row) }"
+              @click="e => onCheckboxToggle(row, e)">
+              <div class="selection-item">
+                <el-checkbox
+class="selection-checkbox" :aria-label="$t('components.selectContact.actions.select')"
+                  :modelValue="!!selectedContacts[row.friendId]" :disabled="isDisabled(row)"
+                  @change="val => onCheckboxToggle(row, val)" @click.stop />
+                <Avatar :avatar="row.avatar || ' '" :name="row.name" :width="42" :borderRadius="8" />
+                <div class="selection-item-info">
+                  <div class="selection-item-name">{{ row.name }}</div>
+                  <div v-if="isDisabled(row)" class="selection-item-sub">{{ $t("business.group.roles.member") }}</div>
                 </div>
               </div>
             </div>
           </div>
         </div>
-      </el-col>
+      </div>
 
-      <el-col :span="12">
-        <div class="selected-list">
-          {{ $t("components.selectContact.selected.count", { count: selectItem.length }) }}
-          <el-button type="danger" link :style="{ 'font-weight': 600, 'margin-left': '5px' }" @click="clearSelected">
+      <div class="pane-right">
+        <div class="selected-header">
+          <span>{{ $t("components.selectContact.selected.count", { count: selectItem.length }) }}</span>
+          <el-button v-if="selectItem.length" type="danger" link @click="clearSelected">
             {{ $t("components.selectContact.selected.clear") }}
           </el-button>
-          <div ref="selectionRef" class="selection-item-container">
-            <el-row :gutter="20">
-              <el-col v-for="item in selectItem" :key="item.friendId" :span="8">
-                <div style="position: relative; display: flex; justify-content: center">
-                  <Avatar :avatar="item.avatar || ' '" :name="item.name" :width="45" class="member-avatar" />
-                  <el-button circle class="cancel-el-btn" icon="" @click.stop="cancelSelection(item)"
-                    @keydown.space.prevent="cancelSelection(item)" @keydown.enter.prevent="cancelSelection(item)">
-                    <!-- 你可以用图标组件替代文本 ×，这里用文本兼容性更好 -->
-                    <span aria-hidden="true">×</span>
-                  </el-button>
-                </div>
-                <div class="member-name">{{ item.name }}</div>
-              </el-col>
-            </el-row>
-          </div>
-          <div style="margin-top: 5px">
-            <el-button type="primary" @click="handleComplete">{{ $t("common.actions.complete") }}</el-button>
-            <el-button @click="handleCancel">{{ $t("common.actions.cancel") }}</el-button>
-          </div>
         </div>
-      </el-col>
-    </el-row>
+
+        <div ref="selectionRef" class="selection-item-container">
+          <div v-if="selectItem.length" class="selected-grid">
+            <div v-for="item in selectItem" :key="item.friendId" class="selected-card">
+              <div class="selected-avatar">
+                <Avatar :avatar="item.avatar || ' '" :name="item.name" :width="44" :borderRadius="8" />
+                <button
+type="button" class="cancel-el-btn" @click.stop="cancelSelection(item)"
+                  @keydown.space.prevent="cancelSelection(item)" @keydown.enter.prevent="cancelSelection(item)">
+                  <span aria-hidden="true">×</span>
+                </button>
+              </div>
+              <div class="member-name">{{ item.name }}</div>
+            </div>
+          </div>
+          <div v-else class="selected-empty"></div>
+        </div>
+
+        <div class="dialog-actions">
+          <el-button type="primary" :disabled="!selectItem.length" @click="handleComplete">
+            {{ $t("common.actions.complete") }}
+          </el-button>
+          <el-button @click="handleCancel">{{ $t("common.actions.cancel") }}</el-button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -85,6 +82,7 @@ import { MessageType } from "@/constants";
 import { useChatStore } from "@/store/modules/chat";
 import { useFriendsStore } from "@/store/modules/friends";
 import { useGroupStore } from "@/store/modules/group";
+import { Search } from "@element-plus/icons-vue";
 import { useDebounceFn } from "@vueuse/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -120,7 +118,7 @@ const selectItem = ref<any[]>([]);
 const boxRef = ref<HTMLElement | null>(null);
 const selectionRef = ref<HTMLElement | null>(null);
 
-const rowHeight = ref<number>(60); // 每行高度（与样式中一致）
+const rowHeight = ref<number>(56); // 每行高度（与样式中一致）
 const overscan = 3; // overscan 行数，提升滚动平滑度
 
 // 计算得到的 friend 列表（从 store 中读取并按搜索过滤）
@@ -138,8 +136,8 @@ const totalHeight = computed(() => friendList.value.length * rowHeight.value);
 // 当前滚动偏移（像素）
 const scrollTop = ref(0);
 
-// 容器高度（像素），默认 300（与样式中 .vl-box 一致），会在 mounted 读取实际高度
-const containerHeight = ref<number>(300);
+// 容器高度（像素），默认 270（与样式中 .vl-box 一致），会在 mounted 读取实际高度
+const containerHeight = ref<number>(270);
 
 // 计算当前 startIndex 与可见数量
 const startIndex = computed(() => {
@@ -202,9 +200,7 @@ function cancelSelection(item: any) {
 
 // 清空已选联系人列表
 function clearSelected() {
-  Object.keys(selectedContacts.value).map(contactKey => {
-    selectedContacts.value[contactKey] = false;
-  });
+  selectedContacts.value = {};
 }
 
 // watch selectedContacts，同步 selectItem 列表（去重）
@@ -284,11 +280,11 @@ onBeforeUnmount(() => {
 }
 
 .vl-box {
-  height: 300px;
-  border-right: 1px solid var(--side-border-right-color);
+  height: 270px;
   overflow: auto;
   overflow-y: scroll;
-  bottom: 0px;
+  border-radius: 0;
+  background: transparent;
   @include scroll-bar();
 }
 
@@ -311,11 +307,10 @@ onBeforeUnmount(() => {
   width: 100%;
   display: flex;
   align-items: center;
-  padding: 0px 0px 5px 0px;
+  padding: 3px 0;
 
-  // 选中后的高亮样式
   &.selected .selection-item {
-    background-color: #e2e8f0;
+    background-color: #eef6ff;
   }
 
   &.disabled .selection-item {
@@ -329,30 +324,77 @@ html.dark .vl-box-item.selected .selection-item {
 }
 
 .contact-selection {
-  padding: 10px;
-  height: 320px;
+  height: 340px;
 }
 
-.contact-list h3,
-.selected-list h3 {
-  margin-bottom: 20px;
+.contact-pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 22px;
+  min-height: 340px;
 }
 
-.selected-list {
-  text-align: center;
-  padding-top: 5px;
+.pane-left,
+.pane-right {
+  min-width: 0;
+}
+
+.pane-left {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pane-right {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--ui-border-light, #edf0f3);
+  padding-left: 22px;
+}
+
+.contact-search {
+  width: 100%;
+
+  :deep(.el-input__wrapper) {
+    height: 38px;
+    border-radius: 8px;
+    background: var(--ui-bg-muted, #f6f8fa);
+    box-shadow: 0 0 0 1px var(--ui-border-regular, #d9dee5) inset;
+  }
+
+  :deep(.el-input__wrapper.is-focus) {
+    background: #fff;
+    box-shadow: 0 0 0 1px var(--content-active-color, #409eff) inset;
+  }
+}
+
+.selected-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  color: var(--ui-text-regular, #4e5969);
+  font-size: 14px;
+
+  :deep(.el-button) {
+    font-weight: 400;
+    color: #ff6b6b;
+  }
 }
 
 .selection-item {
-  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 50px;
   width: 100%;
-  padding: 8px 5px;
-  border-radius: 0.25rem;
+  padding: 5px 8px;
+  border-radius: 8px;
   cursor: pointer;
+  transition: background-color 0.15s ease;
 
   &:hover {
-    background-color: #f5f7fa;
-    transition: background-color 100ms ease;
+    background-color: #f7f9fc;
   }
 }
 
@@ -361,22 +403,29 @@ html.dark .selection-item:hover {
   transition: background-color 100ms ease;
 }
 
-.selection-item-avatar {
-  width: 35px;
-  height: 35px;
-  //position: relative;
-  margin: 5px;
+.selection-checkbox {
+  flex: 0 0 auto;
+}
+
+.selection-item-info {
+  min-width: 0;
 }
 
 .selection-item-name {
-  line-height: 40px;
+  overflow: hidden;
+  color: var(--ui-text-primary, #1f2933);
   font-size: 14px;
-  font-weight: 530;
+  font-weight: 500;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.selection-item-checkbox {
-  background-color: #2c6fd4;
-  margin-top: 18px;
+.selection-item-sub {
+  margin-top: 2px;
+  color: var(--ui-text-placeholder, #a1a8b3);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 h4 {
@@ -384,58 +433,68 @@ h4 {
 }
 
 .selection-item-container {
-  overflow-y: scroll;
+  flex: 1;
+  overflow-y: auto;
   overflow-x: hidden;
-  height: 250px;
+  min-height: 0;
   width: 100%;
-  margin-top: 5px;
+  margin-top: 6px;
   @include scroll-bar();
 }
 
+.selected-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 10px;
+  padding: 4px 0;
+}
+
+.selected-card {
+  min-width: 0;
+}
+
+.selected-avatar {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.selected-empty {
+  height: 1px;
+}
+
 .member-name {
-  height: 20px;
-  line-height: 20px;
-  margin-top: 5px;
+  margin-top: 6px;
+  color: var(--ui-text-regular, #4e5969);
   font-size: 12px;
   overflow: hidden;
   text-align: center;
-}
-
-.member-avatar {
-  width: 45px;
-  height: 45px;
-  margin-top: 5px;
-  border: 1px solid #eee;
-  border-radius: 2px;
-  object-fit: cover;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cancel-el-btn {
   position: absolute;
-  top: 0px;
-  right: 3px;
-  // min-width: 22px;
-  // height: 22px;
+  top: -6px;
+  right: 9px;
+  width: 18px;
+  height: 18px;
   padding: 0;
-  line-height: 22px;
+  line-height: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #ccc;
-  color: #fff;
+  border-radius: 50%;
+  background: #eef0f3;
+  color: #7a828e;
   border: none;
-  transition:
-    background-color 0.18s,
-    transform 0.12s;
-
-  /* 避免 el-button 默认样式覆盖 */
-  // &.is-circle {
-  //   border-radius: 50%;
-  // }
+  cursor: pointer;
+  font-size: 14px;
+  transition: background-color 0.15s ease, color 0.15s ease;
 
   &:hover {
-    background-color: #aaa;
-    // transform: scale(1.05);
+    background: #e6e9ef;
+    color: #4e5969;
   }
 
   &:focus-visible {
@@ -443,37 +502,19 @@ h4 {
   }
 }
 
-.el-button.is-circle {
-  border-radius: 50%;
-  padding: 8px;
-  width: 16px;
-  height: 16px;
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 14px;
+
+  :deep(.el-button) {
+    min-width: 82px;
+    height: 34px;
+    border-radius: 6px;
+    font-weight: 400;
+  }
 }
-
-// .cancel-icon {
-//   position: absolute;
-//   // top: 2px;
-//   // right: 0px;
-//   top: 0px;
-//   right: 2px;
-//   font-size: 20px;
-//   border: 1px solid #ccc;
-//   border-radius: 50%;
-//   font-weight: 100;
-//   width: 15px;
-//   height: 15px;
-//   background-color: #ccc;
-//   color: #fff;
-//   display: flex;
-//   align-items: center;
-//   justify-content: center;
-//   text-align: center;
-//   cursor: pointer;
-// }
-
-// .cancel-icon:hover {
-//   background-color: #aaa;
-// }
 
 /* 保留你原生 checkbox 样式规则，但现在我们使用 el-checkbox，所以下面规则不会影响 el-checkbox */
 input[type="checkbox"] {

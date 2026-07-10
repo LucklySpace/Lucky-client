@@ -479,8 +479,8 @@ export function useDraggablePanel(): UseDraggablePanelReturn {
     const dy = e.clientY - startY;
     const panel = panelRef.value;
 
-    let newLeft = Math.max(0, Math.min(window.innerWidth - panel.offsetWidth, panelStartX + dx));
-    let newTop = Math.max(0, Math.min(window.innerHeight - panel.offsetHeight, panelStartY + dy));
+    const newLeft = Math.max(0, Math.min(window.innerWidth - panel.offsetWidth, panelStartX + dx));
+    const newTop = Math.max(0, Math.min(window.innerHeight - panel.offsetHeight, panelStartY + dy));
 
     panel.style.left = `${newLeft}px`;
     panel.style.top = `${newTop}px`;

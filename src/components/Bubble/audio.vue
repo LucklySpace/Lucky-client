@@ -1,7 +1,10 @@
 <template>
-  <div :id="`message-${message.messageId}`" v-context-menu="menuConfig"
+  <div
+    :id="`message-${message.messageId}`"
+    v-context-menu="menuConfig"
     v-memo="[message.messageId, message.isOwner, audioSrc, isPlaying, displayDuration, replyInfo?.messageId]"
-    :class="['bubble', message.type, { owner: message.isOwner }]" class="message-bubble audio-message-bubble">
+    :class="['message-bubble', 'audio-message-bubble', 'bubble', message.type, { owner: message.isOwner }]"
+  >
     <div class="audio-wrapper" :style="bubbleStyle" @click="togglePlay">
       <button class="audio-toggle" type="button" :aria-label="isPlaying ? 'pause audio' : 'play audio'">
         <span v-if="!isPlaying" class="play-triangle"></span>
@@ -17,21 +20,26 @@
       </div>
       <div class="audio-duration">{{ durationText }}</div>
       <span v-if="!message.isOwner && !hasPlayed" class="audio-unread-dot"></span>
-      <audio ref="audioRef" :src="audioSrc" preload="metadata" @loadedmetadata="handleLoadedMetadata"
-        @ended="handleEnded"></audio>
+      <audio
+        ref="audioRef"
+        :src="audioSrc"
+        preload="metadata"
+        @loadedmetadata="handleLoadedMetadata"
+        @ended="handleEnded"
+      ></audio>
     </div>
     <ReplyQuote v-if="replyInfo" :replyMessage="replyInfo" :senderName="replySenderName" />
   </div>
 </template>
 
 <script lang="ts" setup>
-import API from "@/api";
 import { Events, MessageContentType } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useFile } from "@/hooks/useFile";
 import { useLogger } from "@/hooks/useLogger";
+import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
-import { ReplyMessageInfo } from "@/models";
+import type { ReplyMessageInfo } from "@/models";
 import { useChatStore } from "@/store/modules/chat";
 import { storage } from "@/utils/Storage";
 import { ElMessageBox } from "element-plus";
@@ -40,7 +48,7 @@ import { useI18n } from "vue-i18n";
 import ReplyQuote from "./ReplyQuote.vue";
 
 type MessageBody = {
-  key?: string;
+  path?: string;
   name?: string;
   duration?: number;
   size?: number;
@@ -66,14 +74,12 @@ const chatStore = useChatStore();
 const { downloadFile } = useFile();
 const logger = useLogger();
 
-const recallWindowMs = Number(import.meta.env.VITE_MESSAGE_RECALL_TIME) || 120000;
 const audioRef = ref<HTMLAudioElement | null>(null);
 const isPlaying = ref(false);
 const hasPlayed = ref(false);
 const displayDuration = ref(0);
 const audioUrl = ref("");
 const syncPlayEvent = "lucky-audio-bubble-play";
-let lastRequestedKey = "";
 
 const parseBody = (raw: MessageItem["messageBody"]): MessageBody => {
   if (!raw) return {};
@@ -122,43 +128,11 @@ const bubbleStyle = computed(() => {
   return { width: `${Math.round(width)}px` };
 });
 
-const isOwner = (item: MessageItem) =>
-  typeof item.isOwner === "boolean" ? item.isOwner : String(item.fromId) === String(storage.get("userId"));
-
-const canRecall = (item: MessageItem) => !!item.messageTime && Date.now() - item.messageTime <= recallWindowMs;
 const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 
-const resolveAudioPath = (res: unknown): string => {
-  if (!res) return "";
-  if (typeof res === "string") return res;
-  if (typeof res === "object") {
-    const data = res as { path?: string; url?: string; key?: string };
-    return data.path || data.url || data.key || "";
-  }
-  return "";
-};
-
 const fetchAudioInfo = async () => {
-  const key = messageBody.value.key || "";
-  lastRequestedKey = key;
-  if (!key) {
-    audioUrl.value = "";
-    return;
-  }
-
-  try {
-    const res = await promiseTry(() => API.getAudioPresignedPutUrl({ identifier: key })) as {
-      path?: string;
-      url?: string;
-      key?: string;
-    };
-    if (lastRequestedKey !== key) return;
-    audioUrl.value = resolveAudioPath(res);
-  } catch (error) {
-    if (lastRequestedKey !== key) return;
-    audioUrl.value = /^https?:\/\//i.test(key) ? key : "";
-    logger.warn("Failed to fetch audio url", key, error);
-  }
+  audioUrl.value = messageBody.value.path || "";
+  if (!audioUrl.value) logger.warn("bubble", "音频消息缺少文件地址", props.message.messageId);
 };
 
 const handleLoadedMetadata = () => {
@@ -219,7 +193,7 @@ const handleDelete = async (target: MessageItem) => {
 
 const handleSaveAs = async (target: MessageItem) => {
   const body = parseBody(target.messageBody);
-  await downloadFile(body.name || `audio_${Date.now()}.mp3`, body.key || "");
+  await downloadFile(body.name || `audio_${Date.now()}.mp3`, body.path || "");
 };
 
 function handleReply(msg: MessageItem): void {
@@ -249,7 +223,7 @@ const { menuConfig, setTarget } = useMessageContextMenu<MessageItem>({
       { label: t("common.actions.saveAs"), value: "saveAs" },
       { label: t("common.actions.delete"), value: "delete" }
     ];
-    if (isOwner(target) && canRecall(target)) {
+    if (canRecallMessage(target)) {
       options.splice(2, 0, { label: t("common.actions.recall"), value: "recall" });
     }
     return options;
@@ -274,7 +248,7 @@ watch(
 );
 
 watch(
-  () => messageBody.value.key,
+  () => messageBody.value.path,
   () => {
     fetchAudioInfo();
   },

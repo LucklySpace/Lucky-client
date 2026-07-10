@@ -11,7 +11,8 @@
         <section v-if="historyEmojiList.length" class="sticker-section">
           <h3 class="section-title">最近使用</h3>
           <div class="sticker-grid unicode-grid">
-            <button v-for="(sticker, idx) in historyEmojiList" :key="`recent-${idx}`" class="sticker-cell unicode-cell"
+            <button
+v-for="(sticker, idx) in historyEmojiList" :key="`recent-${idx}`" class="sticker-cell unicode-cell"
               @click="onSelectSticker(sticker)">
               {{ sticker }}
             </button>
@@ -21,11 +22,13 @@
         <section class="sticker-section">
           <h3 class="section-title">所有表情</h3>
           <div class="sticker-grid-container">
-            <RecycleScroller v-if="emojiRows.length" class="scroller" :items="emojiRows" :item-size="48" key-field="id"
+            <RecycleScroller
+v-if="emojiRows.length" class="scroller" :items="emojiRows" :itemSize="48" keyField="id"
               :buffer="100">
               <template #default="{ item }">
                 <div class="sticker-row" :style="{ 'grid-template-columns': `repeat(${columns}, 1fr)` }">
-                  <button v-for="sticker in item.emojis" :key="sticker" class="sticker-cell unicode-cell"
+                  <button
+v-for="sticker in item.emojis" :key="sticker" class="sticker-cell unicode-cell"
                     @click="onSelectSticker(sticker)">
                     {{ sticker }}
                   </button>
@@ -41,11 +44,12 @@
       <!-- 表情包面板 -->
       <div v-show="activeTab !== 'default'" class="panel-scroll-view">
         <div v-if="currentPackEmojis.length === 0 && !loading" class="empty-placeholder">
-          <el-empty :image-size="60" description="暂无表情数据" />
+          <el-empty :imageSize="60" description="暂无表情数据" />
         </div>
 
         <div class="sticker-grid">
-          <div v-for="item in currentPackEmojis" :key="item.stickerId" class="sticker-cell" :title="item.name"
+          <div
+v-for="item in currentPackEmojis" :key="item.stickerId" class="sticker-cell" :title="item.name"
             @click="onSelectSticker(item)">
             <el-image :src="item.url" fit="contain" lazy class="sticker-img">
               <template #placeholder>
@@ -64,12 +68,14 @@
     <!-- 底部 Tab 导航 -->
     <nav class="sticker-navbar">
       <div class="tabs-wrapper">
-        <div class="nav-tab-item" :class="{ active: activeTab === 'default' }" title="emoji"
+        <div
+class="nav-tab-item" :class="{ active: activeTab === 'default' }" title="emoji"
           @click="switchTab('default')">
           <span class="default-icon">{{ defaultEmojiIcon }}</span>
         </div>
 
-        <div v-for="pack in emojiPacks" :key="pack.packId" class="nav-tab-item"
+        <div
+v-for="pack in emojiPacks" :key="pack.packId" class="nav-tab-item"
           :class="{ active: activeTab === pack.packId }" :title="pack.name" @click="switchTab(pack.packId)">
           <el-image :src="pack.url || pack.cover" fit="cover" class="pack-cover" />
         </div>
@@ -80,11 +86,12 @@
 
 <script lang="ts" setup>
 import api from "@/api/index";
+import { useLogger } from "@/hooks/useLogger";
 import emojiJson from "@/assets/json/emoji.json";
-import { Sticker as StickerModel } from "@/models";
+import type { Sticker as StickerModel } from "@/models";
 import { useUserStore } from "@/store/modules/user";
 import { Picture } from "@element-plus/icons-vue";
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 // --- 类型定义 ---
 type StickerStr = string;
@@ -114,6 +121,7 @@ const emit = defineEmits<{
 
 // --- 状态管理 ---
 const userStore = useUserStore();
+const logger = useLogger();
 const activeTab = ref<string>('default');
 const emojiPacks = ref<StickerPack[]>([]);
 const loading = ref(false);
@@ -125,7 +133,19 @@ const emojiData = Object.freeze(
 );
 const defaultEmojiIcon = emojiData[0] || "😀";
 
-const historyEmojiList = ref<StickerStr[]>(props.historyStickerList || []);
+const normalizeEmojiHistory = (list: StickerStr[] = []) => {
+  const seen = new Set<string>();
+  return list
+    .filter(item => typeof item === "string" && item.trim())
+    .filter(item => {
+      if (seen.has(item)) return false;
+      seen.add(item);
+      return true;
+    })
+    .slice(0, 12);
+};
+
+const historyEmojiList = ref<StickerStr[]>(normalizeEmojiHistory(props.historyStickerList));
 
 // --- 计算属性 ---
 // 将一维表情数组转换为二维行数组
@@ -152,6 +172,9 @@ const switchTab = (tab: string) => {
 };
 
 const onSelectSticker = (sticker: StickerStr | StickerModel) => {
+  if (typeof sticker === "string") {
+    historyEmojiList.value = normalizeEmojiHistory([sticker, ...historyEmojiList.value]);
+  }
   emit("handleChooseSticker", sticker);
 };
 
@@ -171,7 +194,7 @@ const loadStickerPacks = async () => {
     const results = await Promise.all(promises);
     emojiPacks.value = results.filter((item): item is StickerPack => !!item);
   } catch (error) {
-    console.error("[Sticker] Failed to load packs:", error);
+    logger.error("sticker", "加载表情包失败", error);
   } finally {
     loading.value = false;
   }
@@ -179,8 +202,8 @@ const loadStickerPacks = async () => {
 
 // --- 监听 ---
 watch(() => props.historyStickerList, (val) => {
-  historyEmojiList.value = val || [];
-});
+  historyEmojiList.value = normalizeEmojiHistory(val || []);
+}, { deep: true });
 
 watch(() => userStore.emojiPackIds, loadStickerPacks, { immediate: true, deep: true });
 
@@ -200,6 +223,10 @@ onMounted(() => {
   updateColumns();
   window.addEventListener('resize', updateColumns);
 });
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', updateColumns);
+});
 </script>
 
 <style lang="scss" scoped>
@@ -208,7 +235,6 @@ onMounted(() => {
   flex-direction: column;
   width: 100%;
   height: 380px;
-  /* 主流 IM 高度 */
   background: #fff;
   border-radius: 8px;
   overflow: hidden;
@@ -256,7 +282,7 @@ onMounted(() => {
 .panel-scroll-view {
   height: 100%;
   overflow-y: auto;
-  padding: 0 12px;
+  padding: 10px 14px 12px;
 
   &::-webkit-scrollbar {
     width: 4px;
@@ -269,17 +295,18 @@ onMounted(() => {
 }
 
 .sticker-section {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 
   .section-title {
     font-size: 12px;
-    color: #86909c;
+    color: var(--ui-text-secondary, #7a828e);
     font-weight: normal;
-    padding: 12px 4px 8px;
+    line-height: 18px;
+    padding: 4px 2px 8px;
     position: sticky;
     top: 0;
-    background: rgba(255, 255, 255, 0.9);
-    backdrop-filter: blur(4px);
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
     z-index: 2;
   }
 }
@@ -288,10 +315,6 @@ onMounted(() => {
 .sticker-grid {
   display: grid;
   gap: 4px;
-}
-
-.unicode-grid {
-  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
 }
 
 /* 所有表情的虚拟滚动容器 */
@@ -319,6 +342,13 @@ onMounted(() => {
   padding: 8px 4px;
 }
 
+.sticker-grid.unicode-grid {
+  grid-template-columns: repeat(8, 36px);
+  gap: 12px 18px;
+  justify-content: start;
+  padding: 4px 2px 10px;
+}
+
 /* 单个单元格样式 */
 .sticker-cell {
   display: flex;
@@ -328,16 +358,15 @@ onMounted(() => {
   background: transparent;
   cursor: pointer;
   border-radius: 6px;
-  transition: all 0.2s;
+  transition: background-color 0.12s ease;
   padding: 0;
 
   &:hover {
     background-color: #f2f3f5;
-    transform: scale(1.15);
   }
 
   &:active {
-    transform: scale(0.95);
+    background-color: #e8f2ff;
   }
 }
 
@@ -353,7 +382,6 @@ onMounted(() => {
 
   &:hover {
     background-color: #f2f3f5;
-    transform: scale(1.05);
   }
 
   .sticker-img {
@@ -385,19 +413,23 @@ onMounted(() => {
 
 /* 底部导航栏 */
 .sticker-navbar {
-  height: 44px;
-  background: #f7f8fa;
-  border-top: 1px solid #e5e6eb;
+  height: 48px;
+  background: #fff;
+  border-top: 1px solid var(--ui-border-light, #edf0f3);
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 10px;
   flex-shrink: 0;
 
   .tabs-wrapper {
     flex: 1;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
+    height: 36px;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
     overflow-x: auto;
     scrollbar-width: none;
     /* Firefox */
@@ -410,32 +442,33 @@ onMounted(() => {
 }
 
 .nav-tab-item {
-  width: 36px;
-  height: 32px;
+  width: 34px;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
+  border-radius: 7px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
   flex-shrink: 0;
 
   &:hover {
-    background-color: rgba(0, 0, 0, 0.04);
+    background-color: #f5f7fa;
   }
 
   &.active {
-    background-color: #fff;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+    background-color: #f5f7fa;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
   }
 
   .default-icon {
-    font-size: 20px;
+    font-size: 19px;
+    line-height: 1;
   }
 
   .pack-cover {
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     border-radius: 4px;
   }
 }

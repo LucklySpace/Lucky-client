@@ -1,8 +1,9 @@
 // notifyWindow.ts
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { LogicalPosition, LogicalSize, PhysicalSize, Window } from "@tauri-apps/api/window";
+import type { PhysicalSize, Window } from "@tauri-apps/api/window";
+import { LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { StoresEnum } from "@/constants/index";
+import { closeWindow, createWebviewWindow, getWindow, hideWindow } from "@/windows/utils";
 
 const log = useLogger();
 
@@ -22,6 +23,19 @@ interface WatcherState {
   lastKnownWindowRect?: Rect | null;
 }
 
+type PartialRect = Partial<Rect> & Pick<Rect, "x" | "y">;
+
+interface NotifyOptions {
+  rect?: {
+    position?: Partial<Rect>;
+    size?: Partial<Pick<Rect, "width" | "height">>;
+  };
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
 // --- State ---
 
 /** key = window label, value = watcher state */
@@ -36,7 +50,7 @@ const getDpr = () => window.devicePixelRatio || 1;
 const toCss = (val: number) => val / getDpr();
 
 /** Normalize possibly mixed/raw tray rect to CSS Rect */
-function normalizeTrayRect(rect: any): Rect | null {
+function normalizeTrayRect(rect: Partial<Rect> | null | undefined): Rect | null {
   if (!rect || typeof rect.x !== "number" || typeof rect.y !== "number") return null;
 
   // Default width/height to 24 (assumed physical if number, so convert to CSS? 
@@ -84,8 +98,8 @@ function calculateInteractionBounds(
   // Union
   let left = Math.min(trayRectCss.x, winRectCss.x);
   let right = Math.max(trayRectCss.x + trayRectCss.width, winRectCss.x + winRectCss.width);
-  let top = Math.min(trayRectCss.y, winRectCss.y);
-  let bottom = Math.max(trayRectCss.y + trayRectCss.height, winRectCss.y + winRectCss.height);
+  const top = Math.min(trayRectCss.y, winRectCss.y);
+  const bottom = Math.max(trayRectCss.y + trayRectCss.height, winRectCss.y + winRectCss.height);
 
   // Enforce min interactive width (prevent narrow path between tray and window)
   const minInteractiveWidth = Math.max(winRectCss.width, trayRectCss.width, 100);
@@ -111,9 +125,7 @@ async function getWindowCssRect(win: Window, lastKnown?: Rect | null): Promise<R
   let size: PhysicalSize | null = null;
 
   try {
-    // @ts-ignore - Handle Tauri version differences
     const outer = typeof win.outerPosition === "function" ? await win.outerPosition() : null;
-    // @ts-ignore
     const inner = typeof win.innerPosition === "function" ? await win.innerPosition() : null;
     pos = outer ?? inner;
     size = await win.innerSize();
@@ -145,7 +157,7 @@ async function getWindowCssRect(win: Window, lastKnown?: Rect | null): Promise<R
 
 /** Check if mouse is outside bounds */
 async function isMouseOutside(bounds: { left: number, right: number, top: number, bottom: number }): Promise<{ isOutside: boolean; mouse: { x: number; y: number } | null }> {
-  const pos: any = await invoke("get_mouse_position");
+  const pos = await invoke<unknown>("get_mouse_position");
   if (!pos || !Array.isArray(pos) || pos.length < 2) return { isOutside: false, mouse: null };
   
   const x = Number(pos[0]);
@@ -166,7 +178,7 @@ function sleep(time: number) {
  */
 export async function startAutoHideWatcher(
   label: string,
-  trayRectRaw: any | null = null,
+  trayRectRaw: Partial<Rect> | null = null,
   pollIntervalMs = 200,
   hideDebounceMs = 500
 ) {
@@ -183,7 +195,7 @@ export async function startAutoHideWatcher(
       state = { intervalId, busy: true, lastKnownWindowRect: null };
       hideWatchers.set(label, state);
     } else if (state.busy) {
-      log.prettyDebug?.("tary", "startAutoHideWatcher: busy, skipping", { label });
+      log.debug?.("notify", "自动隐藏监听器忙碌，跳过", { label });
       return; 
     }
     
@@ -191,9 +203,9 @@ export async function startAutoHideWatcher(
     hideWatchers.set(label, state);
 
     try {
-      const win = await Window.getByLabel(label);
+      const win = await getWindow(label);
       if (!win || !(await win.isVisible())) {
-        log.prettyDebug("tary", "startAutoHideWatcher: window missing or hidden, stopping", { label });
+        log.debug("notify", "窗口不存在或已隐藏，停止监听", { label });
         stopAutoHideWatcher(label);
         return;
       }
@@ -209,15 +221,15 @@ export async function startAutoHideWatcher(
       const { isOutside, mouse } = await isMouseOutside(bounds);
 
       if (isOutside && mouse) {
-        log.prettyDebug("tary", "Mouse outside, preparing hide", { mouse, bounds, label });
+        log.debug("notify", "鼠标在外部，准备隐藏", { mouse, bounds, label });
 
         if (!state.hideTimerId) {
             const hideTimerId = window.setTimeout(async () => {
                 try {
-                    log.prettyInfo("tary", "Hide timer fired", { label });
+                    log.info("notify", "隐藏定时器触发", { label });
                     await hideNotifyWindow(label);
                 } catch (err) {
-                    log.prettyWarn("tary", "hideNotifyWindow error", err);
+                    log.warn("notify", "隐藏通知窗口失败", err);
                 } finally {
                     const s = hideWatchers.get(label);
                     if (s) s.hideTimerId = null;
@@ -236,13 +248,13 @@ export async function startAutoHideWatcher(
         if (state.hideTimerId) {
             window.clearTimeout(state.hideTimerId);
             state.hideTimerId = null;
-            log.prettyDebug("tary", "Mouse inside, cancelled hide timer", { label });
+            log.debug("notify", "鼠标在内部，取消隐藏定时器", { label });
             hideWatchers.set(label, state);
         }
       }
 
     } catch (e) {
-      log.prettyWarn("tary", "Watcher exception", e);
+      log.warn("notify", "监听器异常", e);
       stopAutoHideWatcher(label);
     } finally {
         const s = hideWatchers.get(label);
@@ -252,7 +264,7 @@ export async function startAutoHideWatcher(
   }, pollIntervalMs);
 
   hideWatchers.set(label, { intervalId, busy: false, lastKnownWindowRect: null } as WatcherState);
-  log.prettyInfo("tary", "startAutoHideWatcher started", { label, intervalId, pollIntervalMs, trayAnchor });
+  log.info("notify", "自动隐藏监听器已启动", { label, intervalId, pollIntervalMs, trayAnchor });
 }
 
 /**
@@ -270,9 +282,9 @@ export function stopAutoHideWatcher(label: string) {
 /**
  * Show or Create Notify Window
  */
-export const showOrCreateNotifyWindow = async (chatCount: number, options: any) => {
+export const showOrCreateNotifyWindow = async (chatCount: number, options: NotifyOptions) => {
   if (chatCount <= 0) {
-    log.prettyWarn("tary", "Message count 0, ignore");
+    log.warn("notify", "消息数为 0，忽略");
     return;
   }
 
@@ -299,18 +311,17 @@ export const showOrCreateNotifyWindow = async (chatCount: number, options: any) 
   const targetY = screen.availHeight - height;
 
   try {
-    let win = await Window.getByLabel(label).catch(() => null);
+    let win = await getWindow(label);
 
     if (!win) {
         const config = {
-            label,
             title: "消息通知",
             url: "/notify",
             width, height, x: targetX, y: targetY,
             resizable: false, decorations: false, alwaysOnTop: true, transparent: false, shadow: false
         };
-        win = new WebviewWindow(label, config);
-        log.prettyInfo("tary", "Created notify window", label);
+        win = await createWebviewWindow(label, config, { focus: true, show: true });
+        log.info("notify", "通知窗口已创建", label);
     } else {
         await Promise.all([
             win.setAlwaysOnTop(true),
@@ -319,20 +330,20 @@ export const showOrCreateNotifyWindow = async (chatCount: number, options: any) 
             win.show(),
             win.setFocus()
         ]);
-        win.setContentProtected(true).catch(e => log.prettyWarn("tary", "setContentProtected failed", e));
-        log.prettyInfo("tary", "Updated notify window", { x: targetX, y: targetY, width, height });
+        win.setContentProtected(true).catch(e => log.warn("notify", "设置内容保护失败", e));
+        log.info("notify", "通知窗口已更新", { x: targetX, y: targetY, width, height });
     }
 
     // Start Watcher after delay
     setTimeout(() => {
-        const trayRectRaw = (rawPos && typeof rawPos.x === 'number') 
+        const trayRectRaw: PartialRect | null = (rawPos && typeof rawPos.x === "number" && typeof rawPos.y === "number")
             ? { x: rawPos.x, y: rawPos.y, width: rawSize?.width, height: rawSize?.height }
             : null;
         startAutoHideWatcher(label, trayRectRaw);
     }, 300);
 
   } catch (e) {
-      log.prettyError("tary", "Failed to show notify window", e);
+      log.error("notify", "显示通知窗口失败", e);
   }
 };
 
@@ -342,13 +353,12 @@ export const showOrCreateNotifyWindow = async (chatCount: number, options: any) 
 export const CloseNotifyWindow = async () => {
     const label = StoresEnum.NOTIFY;
     try {
-        const win = await Window.getByLabel(label);
-        if (win) {
-            await win.close();
+        const closed = await closeWindow(label);
+        if (closed) {
             stopAutoHideWatcher(label);
-            log.prettyInfo("tary", "Closed notify window");
+            log.info("notify", "通知窗口已关闭");
         }
-    } catch (e) { log.prettyWarn("tary", "Close failed", e); }
+    } catch (e) { log.warn("notify", "关闭通知窗口失败", e); }
 };
 
 /**
@@ -356,19 +366,18 @@ export const CloseNotifyWindow = async () => {
  */
 export const hideNotifyWindow = async (label: string = StoresEnum.NOTIFY) => {
     try {
-        const win = await Window.getByLabel(label);
-        if (win) {
-            await win.hide();
+        const hidden = await hideWindow(label);
+        if (hidden) {
             stopAutoHideWatcher(label);
-            log.prettyInfo("tary", "Hidden notify window");
+            log.info("notify", "通知窗口已隐藏");
         }
-    } catch (e) { log.prettyWarn("tary", "Hide failed", e); }
+    } catch (e) { log.warn("notify", "隐藏通知窗口失败", e); }
 };
 
 /**
  * Immediate hide check (e.g. on blur)
  */
-export const calculateHideNotifyWindow = async (event: any) => {
+export const calculateHideNotifyWindow = async (event: NotifyOptions) => {
     try {
         // Extract tray info
         const rawPos = event?.rect?.position ?? { x: event?.x, y: event?.y };
@@ -376,7 +385,7 @@ export const calculateHideNotifyWindow = async (event: any) => {
         
         // If basic pos missing, ignore
         if (!rawPos || typeof rawPos.x !== "number" || typeof rawPos.y !== "number") {
-             log.prettyWarn("tary", "calculateHideNotifyWindow: missing tray pos");
+             log.warn("notify", "缺少托盘位置");
              return;
         }
 
@@ -384,7 +393,7 @@ export const calculateHideNotifyWindow = async (event: any) => {
         if (!trayRectCss) return;
 
         const label = StoresEnum.NOTIFY;
-        const win = await Window.getByLabel(label).catch(() => null);
+        const win = await getWindow(label);
         if (!win || !(await win.isVisible())) return;
 
         // Get window rect with fallback to watcher's last known
@@ -398,14 +407,14 @@ export const calculateHideNotifyWindow = async (event: any) => {
 
         const { isOutside, mouse } = await isMouseOutside(bounds);
         if (isOutside && mouse) {
-            log.prettyInfo("tary", "Mouse outside after check, hiding", { mouse, bounds });
+            log.info("notify", "检查后鼠标在外部，隐藏", { mouse, bounds });
             await hideNotifyWindow(label);
         } else {
-            log.prettyDebug("tary", "Mouse inside, keeping open");
+            log.debug("notify", "鼠标在内部，保持打开");
         }
 
     } catch (e) {
-        log.prettyWarn("tary", "calculateHideNotifyWindow error", e);
+        log.warn("notify", "计算隐藏通知窗口失败", e);
     }
 };
 

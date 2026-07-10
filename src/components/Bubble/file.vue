@@ -1,16 +1,16 @@
 <template>
   <div :id="`message-${message.messageId}`" v-context-menu="menuConfig"
     v-memo="[message, message.isOwner, replyInfo?.messageId]"
-    :class="['bubble', message.type, { owner: message.isOwner }]" class="message-bubble file-message-bubble">
-    <div :title="parsedBody?.name" class="file-bubble no-select" @click="handleOpenFile(message)">
+    :class="['message-bubble', 'file-message-bubble', 'bubble', message.type, { owner: message.isOwner }]">
+    <div :title="normalizedBody?.name" class="file-bubble no-select" @click="handleOpenFile">
       <svg class="file-icon">
-        <use :xlink:href="fileIcon(parsedBody?.suffix)"></use>
+        <use :xlink:href="fileIcon(normalizedBody?.suffix)"></use>
       </svg>
       <div class="file-details">
-        <div class="file-name">{{ parsedBody?.name }}</div>
-        <div class="file-size">{{ formatFileSize(parsedBody?.size) }}</div>
+        <div class="file-name">{{ normalizedBody?.name }}</div>
+        <div class="file-size">{{ formatFileSize(normalizedBody?.size) }}</div>
       </div>
-      <button v-show="!parsedBody?.local" class="download-btn" @click.stop="handleDownloadFile(message)">
+      <button v-show="!normalizedBody?.local" class="download-btn" @click.stop="handleDownloadFile(message)">
         <i class="iconfont icon-xiazai"></i>
       </button>
     </div>
@@ -22,9 +22,10 @@
 <script lang="ts" setup>
 import { Events, MessageContentType } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
-import { fileIcon, formatFileSize } from "@/hooks/useFile";
+import { fileIcon, formatFileSize, useFile } from "@/hooks/useFile";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
-import { ReplyMessageInfo } from "@/models";
+import { useMessageSelection } from "@/hooks/useMessageSelection";
+import type { ReplyMessageInfo } from "@/models";
 import { useChatStore } from "@/store/modules/chat";
 import { storage } from "@/utils/Storage";
 import { ElMessageBox } from "element-plus";
@@ -34,6 +35,7 @@ import ReplyQuote from "./ReplyQuote.vue";
 
 const { t } = useI18n();
 const chatStore = useChatStore();
+const { previewFile } = useFile();
 
 const props = defineProps<{
   message: {
@@ -60,8 +62,20 @@ const parseBody = (raw: unknown): Record<string, any> => {
 };
 
 const parsedBody = computed(() => parseBody(props.message.messageBody));
+const normalizedBody = computed<Record<string, any>>(() => {
+  const body = parsedBody.value;
+  const name = body.name || body.fileName || "未知文件";
+  const suffix = body.suffix || String(name).split(".").pop() || "";
+  return {
+    ...body,
+    name,
+    size: body.size ?? body.fileSize,
+    suffix,
+    path: body.path || body.url || "",
+  };
+});
 
-const replyInfo = computed(() => parsedBody.value.replyMessage as ReplyMessageInfo | undefined);
+const replyInfo = computed(() => normalizedBody.value.replyMessage as ReplyMessageInfo | undefined);
 
 // 获取被引用消息的发送者名称
 const replySenderName = computed(() => {
@@ -81,11 +95,11 @@ const replySenderName = computed(() => {
 const buildFilePayload = (message: any) => ({
   message,
   body: {
-    name: parsedBody.value.name,
-    key: parsedBody.value.key,
-    size: parsedBody.value.size,
-    local: parsedBody.value.local,
-    suffix: parsedBody.value.suffix
+    name: normalizedBody.value.name,
+    path: normalizedBody.value.path,
+    size: normalizedBody.value.size,
+    local: normalizedBody.value.local,
+    suffix: normalizedBody.value.suffix
   }
 });
 
@@ -94,7 +108,9 @@ const emitFileEvent = (event: string, message: any) => {
 };
 const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 
-const handleOpenFile = (message: any) => emitFileEvent(Events.MESSAGE_FILE_OPEN, message);
+const handleOpenFile = async () => {
+  await previewFile(normalizedBody.value.name, normalizedBody.value.path, normalizedBody.value.local);
+};
 const handleDownloadFile = (message: any) => emitFileEvent(Events.MESSAGE_FILE_DOWNLOAD, message);
 const handleAutoDownloadFile = (message: any) => emitFileEvent(Events.MESSAGE_FILE_AUTO_DOWNLOAD, message);
 
@@ -110,20 +126,17 @@ function handleReply(msg: typeof props.message): void {
   });
 }
 
-/** 处理转发消息 */
+/** 处理转发消息：携带完整源消息，复用已上传资源地址、全类型保真 */
 function handleForward(msg: typeof props.message): void {
-  const { local, name, key } = parsedBody.value;
-  globalEventBus.emit(Events.MESSAGE_FORWARD, {
-    type: "file",
-    content: key || local,
-    id: msg.messageId,
-    name: name
-  });
+  globalEventBus.emit(Events.MESSAGE_FORWARD, { messages: [msg] });
 }
+
+const { enter: enterSelection } = useMessageSelection();
 
 const actionHandlers: Record<string, (target: typeof props.message) => void | Promise<void>> = {
   reply: (target) => handleReply(target),
   forward: (target) => handleForward(target),
+  multiSelect: (target) => enterSelection(target as never),
   delete: async (target) => {
     await ElMessageBox.confirm(
       t("components.dialog.deleteMessage.confirm"),
@@ -138,20 +151,24 @@ const actionHandlers: Record<string, (target: typeof props.message) => void | Pr
     globalEventBus.emit(Events.MESSAGE_DELETE, target);
   },
   openPath: (target) => emitFileEvent(Events.MESSAGE_FILE_OPEN_PATH, target),
-  preview: (target) => emitFileEvent(Events.MESSAGE_FILE_PREVIEW, target)
+  preview: () => handleOpenFile()
 };
 
 // ===================== 右键菜单 =====================
 const { menuConfig, setTarget } = useMessageContextMenu<typeof props.message>({
-  getOptions: () => [
-    { label: t("components.bubble.reply.action"), value: "reply" },
-    { label: t("common.actions.forward"), value: "forward" },
-    { label: t("common.actions.delete"), value: "delete" },
-    {
-      label: parsedBody.value.local ? t("common.actions.showInFolder") : t("common.actions.preview"),
-      value: parsedBody.value.local ? "openPath" : "preview"
+  getOptions: () => {
+    const options = [
+      { label: t("components.bubble.reply.action"), value: "reply" },
+      { label: t("common.actions.forward"), value: "forward" },
+      { label: t("components.message.multiSelect"), value: "multiSelect" },
+      { label: t("common.actions.preview"), value: "preview" },
+      { label: t("common.actions.delete"), value: "delete" }
+    ];
+    if (normalizedBody.value.local) {
+      options.splice(options.length - 1, 0, { label: t("common.actions.showInFolder"), value: "openPath" });
     }
-  ],
+    return options;
+  },
   onAction: async (action, item) => {
     const target = item ?? props.message;
     const handler = actionHandlers[action];
@@ -170,24 +187,32 @@ onMounted(() => {
 .file-message-bubble {
   display: flex;
   flex-direction: column;
-  max-width: 240px;
+  max-width: 260px;
 }
 
 .file-bubble {
   display: flex;
   align-items: center;
-  background-color: #fff;
-  width: 220px;
+  background-color: var(--ui-bg-panel, #fff);
+  width: 240px;
   padding: 12px;
-  border-radius: 5px;
-  border: 1px solid #e7e7e7;
-  box-shadow: 1px 1px 1px rgba(0, 0, 0, 0.1);
+  border-radius: 8px;
+  border: 1px solid var(--ui-border-light, #edf0f3);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
   cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+
+  &:hover {
+    // border-color: rgba(64, 158, 255, 0.36);
+    box-shadow: 0 8px 22px rgba(3, 8, 5, 0.1);
+    // transform: translateY(-1px);
+  }
 }
 
 .file-icon {
   width: 28px;
   height: 28px;
+  color: var(--content-active-color, #409eff);
   fill: currentColor;
   overflow: hidden;
   margin-right: 10px;
@@ -200,10 +225,10 @@ onMounted(() => {
 }
 
 .file-name {
-  width: 130px;
-  font-weight: bold;
+  width: 142px;
+  font-weight: 500;
   overflow: hidden;
-  color: var(--content-bubble-font-color);
+  color: var(--ui-text-primary, #202935);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -211,26 +236,33 @@ onMounted(() => {
 .file-size {
   padding-top: 5px;
   font-size: 12px;
-  color: #888;
+  color: var(--ui-text-secondary, #8a94a3);
 }
 
 .download-btn {
-  color: white;
+  width: 30px;
+  height: 30px;
   border: none;
-  padding: 6px 8px;
+  padding: 0;
+  border-radius: 6px;
   background-color: transparent;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.12s ease, color 0.12s ease;
 
   .icon-xiazai {
-    color: #777;
-    font-size: 22px;
+    color: var(--ui-text-secondary, #8a94a3);
+    font-size: 20px;
   }
 
   &:hover {
-    color: #555;
-    background-color: #eee;
-    // font-size: 20px;
-    scale: 1.1;
+    background-color: rgba(64, 158, 255, 0.1);
+
+    .icon-xiazai {
+      color: var(--content-active-color, #409eff);
+    }
   }
 }
 </style>

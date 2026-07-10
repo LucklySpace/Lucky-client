@@ -1,31 +1,37 @@
 <template>
   <div :id="`message-${message.messageId}`" v-context-menu="menuConfig"
-    v-memo="[message.messageId, message.isOwner, imageUrl]" :class="['image-bubble', { owner: message.isOwner }]"
-    class="message-bubble image-bubble">
+    v-memo="[message.messageId, message.isOwner, imageUrl, loadState]"
+    :class="['message-bubble', 'image-bubble', { owner: message.isOwner }]">
     <div class="image-wrapper" @click="handlePreview">
       <img v-if="imageUrl" :src="imageUrl" alt="Image" class="img-bubble lazy-img" loading="lazy"
         @error="handleImageError" />
-      <div v-else class="loading-placeholder">
+      <div v-else-if="loadState === 'loading'" class="loading-placeholder">
         <div class="spinner"></div>
       </div>
+      <button v-else class="image-error" type="button" @click.stop="fetchImageInfo">
+        <i class="iconfont icon-tupian"></i>
+        <span>重试</span>
+      </button>
     </div>
     <ReplyQuote v-if="replyInfo" :replyMessage="replyInfo" :senderName="replySenderName" />
   </div>
 </template>
 
 <script lang="ts" setup>
-import API from "@/api";
 import { CacheEnum, Events, MessageContentType } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useFile } from "@/hooks/useFile";
 import { useLogger } from "@/hooks/useLogger";
+import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
-import { ReplyMessageInfo } from "@/models";
+import { useMessageSelection } from "@/hooks/useMessageSelection";
+import type { ReplyMessageInfo } from "@/models";
 import { useChatStore } from "@/store/modules/chat";
+import { useMessageStore } from "@/store/modules/message";
 import ClipboardManager from "@/utils/Clipboard";
 import { getPath } from "@/utils/Image";
 import { storage } from "@/utils/Storage";
-import { ShowPreviewWindow } from "@/windows/preview";
+import { ShowPreviewWindow, singleMediaPayload } from "@/windows/preview";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { ElMessageBox } from "element-plus";
 import { computed, ref, watch } from "vue";
@@ -34,7 +40,7 @@ import ReplyQuote from "./ReplyQuote.vue";
 
 type MessageItem = {
   messageId: string;
-  messageBody?: { key?: string; name?: string; replyMessage?: ReplyMessageInfo };
+  messageBody?: Record<string, any> & { path?: string; thumbnailPath?: string; name?: string; replyMessage?: ReplyMessageInfo };
   messageTime?: number;
   fromId?: string;
   isOwner?: boolean;
@@ -47,6 +53,7 @@ const props = defineProps<{
 
 const { t } = useI18n();
 const chatStore = useChatStore();
+const messageStore = useMessageStore();
 const replyInfo = computed(() => props.message.messageBody?.replyMessage);
 const replySenderName = computed(() => {
   const replyFromId = replyInfo.value?.fromId;
@@ -64,26 +71,45 @@ const replySenderName = computed(() => {
 
 const imageUrl = ref("");
 const previewUrl = ref("");
+const loadState = ref<"idle" | "loading" | "loaded" | "error">("idle");
 const { downloadFile } = useFile();
 const logger = useLogger();
-const recallWindowMs = Number(import.meta.env.VITE_MESSAGE_RECALL_TIME) || 120000;
-let lastRequestedKey = "";
+
+// 汇集当前会话已加载的图片消息，定位当前图，供预览器前后翻阅
+const buildConversationImageGallery = (currentId: string, fallbackUrl: string) => {
+  const list = messageStore.messageList || [];
+  const items = list
+    .filter(m => Number(m.messageContentType) === MessageContentType.IMAGE.code)
+    .map(m => {
+      const body = (m.messageBody || {}) as Record<string, any>;
+      return {
+        id: String(m.messageId),
+        url: (body.path || body.url || "") as string,
+        name: body.name as string | undefined,
+        type: "image" as const,
+      };
+    })
+    .filter(it => it.url);
+  const idx = items.findIndex(it => it.id === String(currentId));
+  // 当前图不在已加载列表（极少）：退化为单张预览
+  return idx === -1 ? singleMediaPayload(fallbackUrl, "image") : { items, index: idx };
+};
 
 const handlePreview = () => {
-  const url = previewUrl.value || imageUrl.value;
-  if (url) ShowPreviewWindow("", url, "image");
+  const fallbackUrl = previewUrl.value || imageUrl.value;
+  if (!fallbackUrl) return;
+  ShowPreviewWindow(buildConversationImageGallery(props.message.messageId, fallbackUrl));
 };
 
 const handleImageError = () => {
   if (previewUrl.value && imageUrl.value !== previewUrl.value) {
     imageUrl.value = previewUrl.value;
+    loadState.value = "loaded";
+    return;
   }
+  loadState.value = "error";
 };
 
-const isOwner = (item: MessageItem) =>
-  typeof item.isOwner === "boolean" ? item.isOwner : String(item.fromId) === String(storage.get("userId"));
-
-const canRecall = (item: MessageItem) => !!item.messageTime && Date.now() - item.messageTime <= recallWindowMs;
 const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 
 const handleDelete = async (target: MessageItem) => {
@@ -101,19 +127,23 @@ const handleDelete = async (target: MessageItem) => {
 };
 
 const handleSaveAs = async (target: MessageItem) => {
-  await downloadFile(target.messageBody?.name || `image_${Date.now()}.png`, target.messageBody?.key || "");
+  await downloadFile(target.messageBody?.name || `image_${Date.now()}.png`, target.messageBody?.path || "");
 };
 
 const handleCopy = async (target: MessageItem) => {
   await ClipboardManager.clear();
-  const key = await getPath(target.messageBody?.key || "", CacheEnum.IMAGE_CACHE);
+  const key = await getPath(target.messageBody?.path || "", CacheEnum.IMAGE_CACHE);
   const imgBuf = await readFile(key);
   await ClipboardManager.writeImage(imgBuf);
-  logger.prettySuccess("Image copied", target.messageBody?.key);
+  logger.prettySuccess("bubble", "复制图片成功", target.messageBody?.path);
 };
+
+const { enter: enterSelection } = useMessageSelection();
 
 const actionHandlers: Record<string, (target: MessageItem) => void | Promise<void>> = {
   reply: (target) => handleReply(target),
+  forward: (target) => globalEventBus.emit(Events.MESSAGE_FORWARD, { messages: [target] }),
+  multiSelect: (target) => enterSelection(target as never),
   copy: (target) => handleCopy(target),
   saveAs: (target) => handleSaveAs(target),
   delete: (target) => handleDelete(target),
@@ -127,12 +157,14 @@ const { menuConfig, setTarget } = useMessageContextMenu<typeof props.message>({
     const target = item ?? props.message;
     const opts = [
       { label: t("components.bubble.reply.action"), value: "reply" },
+      { label: t("common.actions.forward"), value: "forward" },
+      { label: t("components.message.multiSelect"), value: "multiSelect" },
       { label: t("common.actions.copy"), value: "copy" },
       { label: t("common.actions.saveAs"), value: "saveAs" },
       { label: t("common.actions.delete"), value: "delete" }
     ];
-    if (isOwner(target) && canRecall(target)) {
-      opts.splice(3, 0, { label: t("common.actions.recall"), value: "recall" });
+    if (canRecallMessage(target)) {
+      opts.splice(opts.length - 1, 0, { label: t("common.actions.recall"), value: "recall" });
     }
     return opts;
   },
@@ -156,31 +188,17 @@ function handleReply(msg: typeof props.message): void {
 }
 
 const fetchImageInfo = async () => {
-  const { key } = props.message.messageBody || {};
-  lastRequestedKey = key || "";
-  if (!key) {
-    imageUrl.value = "";
-    previewUrl.value = "";
-    return;
-  }
-  try {
-    const res = await promiseTry(() => API.getImagePresignedPutUrl({ identifier: key })) as {
-      path?: string;
-      thumbPath?: string;
-    };
-    if (lastRequestedKey !== key) return;
-    previewUrl.value = res.path || "";
-    imageUrl.value = res.thumbPath || res.path || "";
-  } catch (error) {
-    if (lastRequestedKey !== key) return;
-    imageUrl.value = "";
-    previewUrl.value = "";
-    logger.warn("Failed to fetch image url", key, error);
-  }
+  const body = props.message.messageBody || {};
+  const path = body.path || body.url || "";
+  const thumbnailPath = body.thumbnailPath || path;
+  previewUrl.value = path;
+  imageUrl.value = thumbnailPath;
+  loadState.value = imageUrl.value ? "loaded" : "error";
+  if (!imageUrl.value) logger.warn("bubble", "图片消息缺少文件地址", props.message.messageId);
 };
 
 watch(
-  () => props.message.messageBody?.key,
+  () => [props.message.messageBody?.path, props.message.messageBody?.thumbnailPath],
   () => {
     fetchImageInfo();
   },
@@ -206,6 +224,8 @@ watch(
   .image-wrapper {
     position: relative;
     display: flex;
+    box-sizing: border-box;
+    border: 1px solid var(--ui-border-regular, #d9dee5);
     border-radius: 8px;
     overflow: hidden;
     cursor: pointer;
@@ -213,6 +233,7 @@ watch(
     min-width: 40px;
     align-items: center;
     justify-content: center;
+    background: var(--ui-bg-surface, #fff);
   }
 
   .img-bubble {
@@ -220,7 +241,7 @@ watch(
     max-width: 280px;
     max-height: 300px;
     object-fit: cover;
-    border-radius: 8px;
+    border-radius: 7px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
     transition: transform 0.2s ease;
   }
@@ -233,8 +254,35 @@ watch(
     display: flex;
     justify-content: center;
     align-items: center;
-    width: 50px;
-    height: 50px;
+    width: 56px;
+    height: 56px;
+    border-radius: 8px;
+    background: var(--ui-bg-muted, #f6f8fa);
+  }
+
+  .image-error {
+    width: 96px;
+    height: 64px;
+    border: 1px solid var(--ui-border-light, #edf0f3);
+    border-radius: 8px;
+    background: var(--ui-bg-muted, #f6f8fa);
+    color: var(--ui-text-secondary, #8a94a3);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 13px;
+    cursor: pointer;
+
+    .iconfont {
+      font-size: 16px;
+    }
+
+    &:hover {
+      color: var(--content-active-color, #409eff);
+      border-color: rgba(64, 158, 255, 0.35);
+      background: rgba(64, 158, 255, 0.08);
+    }
   }
 
   &.owner .image-wrapper {
@@ -246,8 +294,8 @@ watch(
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  border: 2px solid rgba(152, 128, 255, 0.2);
-  border-top-color: #9880ff;
+  border: 2px solid rgba(64, 158, 255, 0.18);
+  border-top-color: var(--content-active-color, #409eff);
   animation: spinner-rotate 0.8s linear infinite;
 }
 

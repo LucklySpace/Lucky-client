@@ -1,4 +1,4 @@
-import { DirectiveBinding } from "vue";
+import type { DirectiveBinding } from "vue";
 
 /**
  * 图片懒加载

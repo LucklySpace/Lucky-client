@@ -2,10 +2,12 @@
   <!-- At 列表弹窗（fixed 定位） -->
   <Teleport to="body">
     <Transition name="at-fade">
-      <div v-if="visible" ref="wrapperRef" :aria-activedescendant="activeDescId" :style="wrapperStyle"
+      <div
+v-if="visible" ref="wrapperRef" :aria-activedescendant="activeDescId" :style="wrapperStyle"
         class="at-wrapper no-select" role="listbox" tabindex="-1">
         <!-- @所有人 选项 -->
-        <div v-if="showMentionAll" :id="`at-item-${MENTION_ALL_ID}`" :ref="el => setItemRef(el, 0)"
+        <div
+v-if="showMentionAll" :id="`at-item-${MENTION_ALL_ID}`" :ref="el => setItemRef(el, 0)"
           :aria-selected="highlightIndex === 0" :class="{ active: highlightIndex === 0 }" class="item item--all"
           role="option" @click="handleSelectAll" @mouseenter="hoverAt(0)">
           <div class="avatar-wrap">
@@ -28,7 +30,8 @@
         </div>
 
         <!-- 用户列表 -->
-        <div v-for="(item, i) in displayUsers" :id="`at-item-${item.userId}`" :key="item.userId"
+        <div
+v-for="(item, i) in displayUsers" :id="`at-item-${item.userId}`" :key="item.userId"
           :ref="el => setItemRef(el, actualIndex(i))" :aria-selected="highlightIndex === actualIndex(i)"
           :class="{ active: highlightIndex === actualIndex(i) }" class="item" role="option"
           @click="handleSelectUser(item)" @mouseenter="hoverAt(actualIndex(i))">

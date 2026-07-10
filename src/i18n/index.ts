@@ -1,11 +1,13 @@
-import { useLogger } from "@/hooks/useLogger";
+import { logger } from "@/hooks/useLogger";
 import { useSettingStore } from "@/store/modules/setting";
 import { storage } from "@/utils/Storage";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { BaseDirectory, exists, mkdir, readDir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
-import { onBeforeUnmount, Ref, ref, shallowRef } from "vue";
-import { createI18n, I18n } from "vue-i18n";
+import type { Ref} from "vue";
+import { onBeforeUnmount, ref, shallowRef } from "vue";
+import type { I18n } from "vue-i18n";
+import { createI18n } from "vue-i18n";
 
 /** i18n 文件结构定义 */
 interface I18nFile {
@@ -61,7 +63,6 @@ class I18nManager {
   private settingStore = useSettingStore();
   private initialized = false;
   private winLabel = getCurrentWebviewWindow().label;
-  private logger = useLogger();
 
   private constructor() {
     // 私有构造，确保单例
@@ -93,7 +94,7 @@ class I18nManager {
       }
 
       if (!file) {
-        this.logger.warn(`语言包未找到: ${lang}`);
+        logger.warn("i18n", `语言包未找到：${lang}`);
         if (lang !== i18nOptions.fallbackLocale) {
           await this.loadLocale(i18nOptions.fallbackLocale);
         }
@@ -118,9 +119,9 @@ class I18nManager {
       this.settingStore.language = lang;
       storage.set("lang", lang);
 
-      this.logger.info(`成功加载语言: ${lang}`, file.meta);
+      logger.info("i18n", `成功加载语言：${lang}`, file.meta);
     } catch (error) {
-      this.logger.error(`加载语言失败: ${lang}`, error);
+      logger.error("i18n", `加载语言失败：${lang}`, error);
       if (lang !== i18nOptions.fallbackLocale) {
         await this.loadLocale(i18nOptions.fallbackLocale);
       }
@@ -147,12 +148,12 @@ class I18nManager {
           await mkdir("i18n", { baseDir, recursive: true });
         }
         await writeTextFile(filePath, JSON.stringify(file, null, 2), { baseDir });
-        this.logger.info(`语言文件已保存: ${filePath}`);
+        logger.info("i18n", `语言文件已保存：${filePath}`);
       } else {
-        this.logger.debug(`语言文件已存在，跳过保存: ${filePath}`);
+        logger.debug("i18n", `语言文件已存在，跳过保存：${filePath}`);
       }
     } catch (error) {
-      this.logger.error(`保存语言文件失败: ${lang}`, error);
+      logger.error("i18n", `保存语言文件失败：${lang}`, error);
     }
   }
 
@@ -180,9 +181,9 @@ class I18nManager {
     await this.loadLocale(lang);
     try {
       await emit("i18n:update", { label: this.winLabel, lang });
-      this.logger.info(`语言切换成功: ${lang}`);
+      logger.info("i18n", `语言切换成功：${lang}`);
     } catch (error) {
-      this.logger.warn("语言切换广播失败", error);
+      logger.warn("i18n", "语言切换广播失败", error);
     }
 
   }
@@ -233,7 +234,7 @@ class I18nManager {
       try {
         parsed = JSON.parse(raw);
       } catch (error) {
-        this.logger.warn(`JSON 解析失败 (${sourceLabel})`, error);
+        logger.warn("i18n", `JSON 解析失败（${sourceLabel}）`, error);
         return undefined;
       }
     }
@@ -242,7 +243,7 @@ class I18nManager {
       return parsed as I18nFile;
     }
 
-    this.logger.warn(`无效的 i18n 文件结构 (${sourceLabel}), 缺少 locale 或 messages 字段`);
+    logger.warn("i18n", `无效的 i18n 文件结构（${sourceLabel}），缺少 locale 或 messages 字段`);
     return undefined;
   }
 
@@ -268,12 +269,12 @@ class I18nManager {
               const parsed = this.parseI18nFile(raw, `appdata/${f.name}`);
               if (parsed) results.push(parsed);
             } catch (error) {
-              this.logger.warn(`读取/解析 AppData 语言文件失败: ${f.name}`, error);
+              logger.warn("i18n", `读取/解析 AppData 语言文件失败：${f.name}`, error);
             }
           });
         await Promise.all(tasks); // 并行加载
       } catch (error) {
-        this.logger.warn("读取 AppData i18n 目录失败", error);
+        logger.warn("i18n", "读取 AppData i18n 目录失败", error);
       }
     } else if (source === "assets") {
       try {
@@ -285,7 +286,7 @@ class I18nManager {
           if (parsed) results.push(parsed);
         }
       } catch (error) {
-        this.logger.warn("加载 assets i18n 文件失败", error);
+        logger.warn("i18n", "加载 assets i18n 文件失败", error);
       }
     }
     return results;

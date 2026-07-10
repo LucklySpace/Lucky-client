@@ -28,7 +28,7 @@
     }
   });
 
-  const emit = defineEmits(["drag"]);
+  defineEmits(["drag"]);
 
   const offset = ref(0); // 偏移
   const offsetIndex = ref(0); // 偏移下标

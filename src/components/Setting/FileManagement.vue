@@ -48,24 +48,24 @@
 
 <script lang="ts" setup>
 import { useFile } from "@/hooks/useFile";
+import { useLogger } from "@/hooks/useLogger";
 import { useSettingStore } from "@/store/modules/setting";
 import ObjectUtils from "@/utils/ObjectUtils";
 import { Folder } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { computed } from "vue";
+import { useI18n } from "vue-i18n";
 
+const { t } = useI18n();
 const { file } = useSettingStore();
 const { openLocalPath, selectFolder } = useFile();
+const logger = useLogger();
 
 // 直接映射到 Store 的 file 段
 const autoDownload = computed({
   get: () => file.enable,
   set: v => (file.enable = v)
 });
-//   const readOnly = computed({
-//     get: () => file.readonly,
-//     set: v => (file.readonly = v)
-//   });
 const savePath = computed({
   get: () => file.path,
   set: v => (file.path = v)
@@ -81,8 +81,8 @@ async function handleChangePath() {
       savePath.value = path;
     }
   } catch (err: any) {
-    console.error("选择目录失败：", err);
-    ElMessage.error("更改目录失败");
+    logger.error("plugin", "选择目录失败", err);
+    ElMessage.error(t("pages.settings.file.messages.changeFailed"));
   }
 }
 
@@ -91,15 +91,15 @@ async function handleChangePath() {
  */
 async function handleOpenFolder() {
   if (!savePath.value) {
-    ElMessage.info("请先设置默认保存目录");
+    ElMessage.info(t("pages.settings.file.messages.noPathSet"));
     return;
   }
   try {
     // 调用系统打开文件夹（Tauri）
     await openLocalPath(savePath.value);
   } catch (err: any) {
-    console.error("打开文件夹失败：", err);
-    ElMessage.error("无法打开该目录");
+    logger.error("plugin", "打开文件夹失败", err);
+    ElMessage.error(t("pages.settings.file.messages.openFailed"));
   }
 }
 </script>

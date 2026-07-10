@@ -1,10 +1,13 @@
 <template>
   <div aria-label="消息记录" class="message-records" role="region">
-    <DynamicScroller v-if="validMessages.length > 0" ref="scrollerRef" :items="validMessages" :min-item-size="64"
-      :buffer="200" class="message-records__list" key-field="messageId" @scroll="handleScroll">
+    <DynamicScroller
+v-if="validMessages.length > 0" ref="scrollerRef" :items="validMessages" :minItemSize="64"
+      :buffer="200" class="message-records__list" keyField="messageId" @scroll="handleScroll">
       <template #default="{ item, index, active }">
-        <DynamicScrollerItem :active="active" :index="index" :item="item" :size-dependencies="[item.messageBody]">
-          <Message :message="item" :id="`message-${item.messageId}`"
+        <DynamicScrollerItem :active="active" :index="index" :item="item" :sizeDependencies="[item.messageBody]">
+          <Message
+:id="`message-${item.messageId}`" :message="item"
+            :loadingMore="scrollState.isLoadingMore"
             :more="isFirstItem(index) && active && hasMoreMessages" :time="shouldDisplayTime(index)"
             @handleMoreMessage="loadMoreMessages" />
         </DynamicScrollerItem>
@@ -12,11 +15,22 @@
     </DynamicScroller>
 
     <!-- 空消息列表 -->
-    <div v-else class="message-records__empty" />
+    <div v-else class="message-records__empty">
+      <div class="message-records__empty-inner">
+        <i class="iconfont icon-liaotian"></i>
+        <span>暂无消息</span>
+      </div>
+    </div>
 
-    <el-drawer v-model="chatStore.isShowDetail" :destroy-on-close="true" :title="chatStore.getCurrentName" size="32%"
+    <button v-if="newMessageTipVisible" class="message-records__new-tip" type="button" @click="jumpToLatest">
+      新消息
+    </button>
+
+    <el-drawer
+v-model="chatStore.isShowDetail" :destroyOnClose="true" :title="chatStore.getCurrentName" size="32%"
       style="position: absolute" @close="chatStore.handleChatDetail">
-      <component :is="detailComponent" @handleClearGroupMessage="handleClearMessage"
+      <component
+:is="detailComponent" @handleClearGroupMessage="handleClearMessage"
         @handleClearFriendMessage="handleClearMessage" @handleQuitGroup="handleDelete"
         @handleDeleteContact="handleDelete" />
     </el-drawer>
@@ -32,7 +46,9 @@ import { useChatStore } from "@/store/modules/chat";
 import { useFriendsStore } from "@/store/modules/friends";
 import { useMessageStore } from "@/store/modules/message";
 import { useDebounceFn } from "@vueuse/core";
+import { ElMessage } from "element-plus";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { DynamicScroller, DynamicScrollerItem } from "vue-virtual-scroller";
 
 // ========================= 类型定义 =========================
@@ -65,6 +81,12 @@ const SCROLL_BOTTOM_THRESHOLD = 10;
 const chatStore = useChatStore();
 const messageStore = useMessageStore();
 const friendStore = useFriendsStore();
+const { t } = useI18n();
+
+// 定位高亮
+const LOCATE_HIGHLIGHT_CLASS = "search-locate-highlight";
+const LOCATE_HIGHLIGHT_MS = 1600;
+const LOCATE_MAX_PAGES = 60;
 
 const scrollerRef = ref<ScrollerInstance | null>(null);
 const loadMoreRequestId = ref(0);
@@ -80,6 +102,7 @@ const scrollState = ref({
   isLoadingMore: false,
   isAtBottom: true,
 });
+const newMessageTipVisible = ref(false);
 
 // 过滤有效消息（确保每条消息都有有效的 messageId）
 const validMessages = computed<ValidMessageItem[]>(() => {
@@ -173,6 +196,7 @@ const resetScrollState = () => {
     isLoadingMore: false,
     isAtBottom: true,
   };
+  newMessageTipVisible.value = false;
 };
 
 // 加载更多消息
@@ -273,6 +297,7 @@ const checkScrollPosition = () => {
     Math.ceil(scrollTop + offsetHeight) >= scrollHeight - SCROLL_BOTTOM_THRESHOLD;
 
   scrollState.value.isAtBottom = isAtBottom;
+  if (isAtBottom) newMessageTipVisible.value = false;
 };
 
 // 处理滚动事件
@@ -298,8 +323,73 @@ const handleNewMessages = async (newLen: number, oldLen: number) => {
   // 自己发送的消息或已在底部时，自动滚动
   if (isOwnMessage || scrollState.value.isAtBottom) {
     scheduleAutoScrollToBottom("smooth");
+  } else {
+    newMessageTipVisible.value = true;
   }
 };
+
+const jumpToLatest = () => {
+  newMessageTipVisible.value = false;
+  scheduleAutoScrollToBottom("smooth");
+};
+
+// ========================= 跳转并高亮定位命中消息 =========================
+const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+const findMessageIndex = (id: string) => validMessages.value.findIndex((m) => m.messageId === id);
+
+/**
+ * 定位并高亮某条消息（供搜索等场景跳转后调用）。
+ * 因列表为虚拟滚动，离屏消息不在 DOM 中：需先把目标加载进内存列表、取其索引，
+ * 用 scrollToItem 滚动渲染，再对渲染出的元素做高亮闪烁。
+ */
+const locateMessage = async (messageId: string) => {
+  const id = String(messageId ?? "").trim();
+  if (!id) return;
+
+  // 1) 等待切换会话后的首屏消息就绪（父组件异步加载）
+  for (let i = 0; i < 20 && validMessages.value.length === 0; i++) {
+    await wait(80);
+  }
+
+  // 2) 命中消息可能是较旧历史，逐页向上加载直到出现或没有更多（有上限，防极旧消息无限加载）
+  let idx = findMessageIndex(id);
+  let guard = 0;
+  while (idx < 0 && guard++ < LOCATE_MAX_PAGES) {
+    const loaded = await messageStore.handleMoreMessage();
+    await nextTick();
+    idx = findMessageIndex(id);
+    if (!loaded) break;
+  }
+
+  if (idx < 0) {
+    ElMessage.info(t("components.search.locateFailed"));
+    return;
+  }
+
+  // 3) 虚拟滚动定位到目标索引，渲染完成后对该消息做一次高亮闪烁
+  await nextTick();
+  scrollerRef.value?.scrollToItem?.(idx);
+  await nextTick();
+  requestAnimationFrame(() => {
+    const el = document.getElementById(`message-${id}`);
+    if (!el) return;
+    el.classList.remove(LOCATE_HIGHLIGHT_CLASS);
+    void el.offsetWidth; // 强制重排以便重复定位同一条也能重放动画
+    el.classList.add(LOCATE_HIGHLIGHT_CLASS);
+    window.setTimeout(() => el.classList.remove(LOCATE_HIGHLIGHT_CLASS), LOCATE_HIGHLIGHT_MS);
+  });
+};
+
+// 监听定位信号：消费即置空，避免重复/陈旧触发；immediate 覆盖“信号先于本视图挂载”的场景
+watch(
+  () => messageStore.locateTarget,
+  (target) => {
+    if (!target) return;
+    messageStore.locateTarget = null;
+    void locateMessage(target.messageId);
+  },
+  { immediate: true }
+);
 
 onMounted(() => {
   messageSnapshot.value = createSnapshot(validMessages.value);
@@ -391,10 +481,13 @@ onBeforeUnmount(() => {
   height: 100%;
   width: 100%;
   position: relative;
+  background: var(--content-bg-color);
 
   &__list {
     height: 100%;
     overflow-y: auto;
+    padding: 8px 0 12px;
+    box-sizing: border-box;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: none;
     overflow-anchor: none;
@@ -404,6 +497,59 @@ onBeforeUnmount(() => {
   &__empty {
     height: 100%;
     width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--content-message-font-color);
+    opacity: 0.62;
+
+    &-inner {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+
+      .iconfont {
+        font-size: 34px;
+      }
+    }
+  }
+
+  &__new-tip {
+    position: absolute;
+    right: 18px;
+    bottom: 18px;
+    z-index: 6;
+    height: 32px;
+    padding: 0 14px;
+    color: #fff;
+    background: var(--content-active-color, #409eff);
+    border: none;
+    border-radius: 16px;
+    box-shadow: 0 6px 18px rgba(64, 158, 255, 0.22);
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 32px;
+  }
+}
+</style>
+
+<!-- 全局（非 scoped）：搜索跳转后对命中消息的定位高亮闪烁 -->
+<style lang="scss">
+.search-locate-highlight {
+  animation: search-locate-flash 1.6s ease-out;
+}
+
+@keyframes search-locate-flash {
+
+  0%,
+  30% {
+    background-color: rgba(64, 158, 255, 0.16);
+  }
+
+  100% {
+    background-color: transparent;
   }
 }
 </style>

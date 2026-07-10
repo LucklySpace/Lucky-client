@@ -1,5 +1,5 @@
 <template>
-  <div v-if="replyMessage" class="reply-quote" @click="handleJumpToMessage" :title="previewContent">
+  <div v-if="replyMessage" class="reply-quote" :title="previewContent" @click="handleJumpToMessage">
     <span class="reply-quote__sender">{{ senderName }}:</span>
     <span class="reply-quote__text">{{ previewContent }}</span>
   </div>
@@ -7,7 +7,8 @@
 
 <script lang="ts" setup>
 import { MessageContentType } from "@/constants";
-import { ReplyMessageInfo } from "@/models";
+import type { ReplyMessageInfo } from "@/models";
+import { ElMessage } from "element-plus";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
@@ -62,18 +63,21 @@ const previewContent = computed(() => {
 // 跳转到原消息
 const handleJumpToMessage = () => {
   const messageId = props.replyMessage?.messageId;
-  if (messageId) {
-    emit("jumpToMessage", messageId);
+  if (!messageId) return;
 
-    const targetEl = document.getElementById(`message-${messageId}`);
-    if (targetEl) {
-      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
-      targetEl.classList.add("reply-highlight");
-      setTimeout(() => {
-        targetEl.classList.remove("reply-highlight");
-      }, 1500);
-    }
+  emit("jumpToMessage", messageId);
+
+  const targetEl = document.getElementById(`message-${messageId}`);
+  if (!targetEl) {
+    // 原消息已删除 / 不在当前加载范围，无法定位 —— 给出明确反馈而非静默失败
+    ElMessage.info(t("components.bubble.reply.notFound"));
+    return;
   }
+  targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+  targetEl.classList.add("reply-highlight");
+  setTimeout(() => {
+    targetEl.classList.remove("reply-highlight");
+  }, 1500);
 };
 </script>
 

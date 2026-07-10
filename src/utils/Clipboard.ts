@@ -1,3 +1,4 @@
+import { logger } from "@/hooks/useLogger";
 import { invoke } from "@tauri-apps/api/core";
 import { clear, readImage, readText, writeHtml, writeImage, writeText } from "@tauri-apps/plugin-clipboard-manager";
 
@@ -20,7 +21,7 @@ export default class ClipboardManager {
       await writeText(text, { label });
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : "写入文本到剪贴板失败";
-      console.error("ClipboardManager.writeText failed:", error);
+      logger.error("clipboard", "写入文本到剪贴板失败", error);
       throw new Error(errorMsg);
     }
   }
@@ -35,7 +36,7 @@ export default class ClipboardManager {
       return await readText();
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : "从剪贴板读取文本失败";
-      console.error("ClipboardManager.readText failed:", error);
+      logger.error("clipboard", "从剪贴板读取文本失败", error);
       throw new Error(errorMsg);
     }
   }
@@ -50,7 +51,7 @@ export default class ClipboardManager {
       await writeImage(image);
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : "写入图片到剪贴板失败";
-      console.error("ClipboardManager.writeImage failed:", error);
+      logger.error("clipboard", "写入图片到剪贴板失败", error);
       throw new Error(errorMsg);
     }
   }
@@ -63,9 +64,9 @@ export default class ClipboardManager {
   static async copyImage(path: string): Promise<void> {
     try {
       await invoke("clipboard_image", { url: path });
-      console.info("图片已复制到剪贴板");
+      logger.info("clipboard", "图片已复制到剪贴板");
     } catch (error) {
-      console.error("复制图片失败:", error);
+      logger.error("clipboard", "复制图片到剪贴板失败", error);
       throw error;
     }
   }
@@ -80,7 +81,7 @@ export default class ClipboardManager {
       return await readImage();
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : "从剪贴板读取图片失败";
-      console.error("ClipboardManager.readImage failed:", error);
+      logger.error("clipboard", "从剪贴板读取图片失败", error);
       throw new Error(errorMsg);
     }
   }
@@ -136,7 +137,7 @@ export default class ClipboardManager {
       await writeHtml(html, altHtml);
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : "写入 HTML 到剪贴板失败";
-      console.error("ClipboardManager.writeHtml failed:", error);
+      logger.error("clipboard", "写入 HTML 到剪贴板失败", error);
       throw new Error(errorMsg);
     }
   }
@@ -150,7 +151,7 @@ export default class ClipboardManager {
       await clear();
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : "清空剪贴板失败";
-      console.error("ClipboardManager.clear failed:", error);
+      logger.error("clipboard", "清空剪贴板失败", error);
       throw new Error(errorMsg);
     }
   }

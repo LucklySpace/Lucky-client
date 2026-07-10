@@ -1,4 +1,4 @@
-import { Directive, DirectiveBinding } from "vue";
+import type { Directive, DirectiveBinding } from "vue";
 
 /***
  * 防抖 单位时间只触发最后一次
@@ -12,12 +12,12 @@ import { Directive, DirectiveBinding } from "vue";
  */
 export const debounce: Directive = {
   mounted(el: HTMLElement, binding: DirectiveBinding) {
-    let [fn, event = "click", time = 300] = binding.value;
+    const [fn, event = "click", time = 300] = binding.value;
     let timer: NodeJS.Timeout;
     el.addEventListener(event, () => {
       // setTimeou 返回值timeoutID是一个正整数，表示定时器的编号。这个值可以传递给clearTimeout()来取消该定时器。
       // 在同一个对象上（一个window或者worker），setTimeout()或者setInterval()在后续的调用不会重用同一个定时器编号。但是不同的对象使用独立的编号池。
-      timer && clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       // 在调用 clearTimeout() 方法销毁延时器后，timer 的值并未被清空
       timer = setTimeout(() => fn(), time);
     });

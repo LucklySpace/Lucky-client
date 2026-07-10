@@ -1,39 +1,41 @@
 <template>
   <div class="meeting-root" role="application">
-    <transition name="fade-up">
-      <div :style="{ backgroundColor: showControls ? '#eee' : 'transparent' }" class="video-call-header"
+      <div
+:style="{ backgroundColor: showControls ? '#eee' : 'transparent' }" class="video-call-header"
         data-tauri-drag-region role="region">
         <el-row style="height: 30px">
           <el-col :span="20" data-tauri-drag-region></el-col>
           <el-col :span="4">
-            <System v-show="showControls" :maxVisible="false" about-visible @handleClose="handUp" />
           </el-col>
         </el-row>
       </div>
-    </transition>
 
     <el-container class="meeting-page" @mouseenter="onUserEnter" @mouseleave="onUserLeave" @mousemove="onUserActivity">
       <!-- 视频区 -->
       <el-main class="video-section">
-        <VideoGrid :id="userStore.userId" :participants="participantsMap" :set-ref="setRef" />
+        <VideoGrid :id="userStore.userId" :participants="participantsMap" :setRef="setRef" />
       </el-main>
 
       <!-- 小屏遮罩（仅在移动/窄屏且侧栏展开时显示） -->
-      <div v-if="isMobile" :class="['chat-backdrop', { 'is-open': !isChatCollapsed }]" aria-hidden="true"
+      <div
+v-if="isMobile" :class="['chat-backdrop', { 'is-open': !isChatCollapsed }]" aria-hidden="true"
         @click="toggleChat && toggleChat()"></div>
 
       <!-- 聊天侧栏（响应式：大屏是常规 aside；小屏是抽屉） -->
-      <el-aside :class="['chat-section', { 'chat-drawer': isMobile, open: !isChatCollapsed }]"
+      <el-aside
+:class="['chat-section', { 'chat-drawer': isMobile, open: !isChatCollapsed }]"
         :style="{ display: isChatCollapsed && !isMobile ? 'none' : '' }">
-        <ChatPanel v-model:newMessage="newMessage" :messages="messages" :participants="participantsMap"
-          :user-id="userStore.userId" @send-message="sendMessage" />
+        <ChatPanel
+v-model:newMessage="newMessage" :messages="messages" :participants="participantsMap"
+          :userId="userStore.userId" @sendMessage="sendMessage" />
       </el-aside>
 
       <!-- 底部控制栏 -->
       <transition name="fade-up">
-        <ControlsBar v-show="showControls" :is-chat-collapsed="isChatCollapsed" :is-muted="isMuted"
-          :is-video-off="isVideoOff" @toggle-mute="toggleMute" @toggle-video="toggleVideo" @hang-up="handUp"
-          @toggle-chat="toggleChat" @mouseenter.native="onControlsEnter" @mouseleave.native="onControlsLeave" />
+        <ControlsBar
+v-show="showControls" :isChatCollapsed="isChatCollapsed" :isMuted="isMuted"
+          :isVideoOff="isVideoOff" @toggleMute="toggleMute" @toggleVideo="toggleVideo" @hangUp="handUp"
+          @toggleChat="toggleChat" @mouseenter="onControlsEnter" @mouseleave="onControlsLeave" />
       </transition>
     </el-container>
   </div>
@@ -43,7 +45,6 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useCallStore } from "@/store/modules/call";
 import { useUserStore } from "@/store/modules/user";
-import System from "@/components/System/index.vue";
 import VideoGrid from "./components/VideoGrid.vue";
 import ChatPanel from "./components/ChatPanel.vue";
 import ControlsBar from "./components/ControlsBar.vue";

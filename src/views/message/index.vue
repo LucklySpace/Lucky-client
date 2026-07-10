@@ -22,8 +22,22 @@
 
 
 <style lang="scss" scoped>
-  // 60px是头部高度 2px是边框
+  .el-container {
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .el-aside,
+  .el-main {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .control_message {
-    height: calc(100vh - 62px);
+    height: 100%;
+    min-height: 0;
   }
 </style>

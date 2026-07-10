@@ -20,8 +20,8 @@
           type="primary" 
           :icon="Download" 
           circle 
-          @click="handleOpenLanguageDownload"
           :title="$t('pages.settings.general.language.downloadMore')"
+          @click="handleOpenLanguageDownload"
         />
       </div>
     </div>
@@ -30,9 +30,9 @@
     <div class="form-row">
       <div :title="$t('pages.settings.general.chatLog.title')" class="row-label">{{ $t("pages.settings.general.chatLog.title") }}</div>
       <div class="row-control">
-        <el-button type="danger" @click="handleClearChat">
-          <el-icon>
-            <delete />
+        <el-button type="danger" :loading="clearing" @click="handleClearChat">
+          <el-icon v-if="!clearing">
+            <Delete />
           </el-icon>
           {{ $t("pages.settings.general.chatLog.clear") }}
         </el-button>
@@ -46,7 +46,7 @@
       <div class="row-control">
         <el-button type="primary" @click="handleStorageManage">
           <el-icon>
-            <folder />
+            <Folder />
           </el-icon>
           {{ $t("pages.settings.general.storage.title") }}
         </el-button>
@@ -61,15 +61,22 @@
 <script lang="ts" setup>
   import { ref, onMounted } from "vue";
   import { Delete, Folder, Download } from "@element-plus/icons-vue";
-  import { ElMessageBox } from "element-plus";
+  import { ElMessage, ElMessageBox } from "element-plus";
+  import { useLogger } from "@/hooks/useLogger";
   import { useI18n } from "@/i18n";
   import { useI18n as vueI18n } from "vue-i18n";
+  import { useMessageStore } from "@/store/modules/message";
   import StorageManageDialog from "./StorageManageDialog.vue";
   import LanguageDownload from "./LanguageDownload.vue";
 
   // 引入 Hook
   const { locale, languageOptions, setLocale, loadLocaleOptions } = useI18n();
   const { t } = vueI18n();
+  const logger = useLogger();
+  const messageStore = useMessageStore();
+
+  /** 清空聊天记录进行中标志，避免重复触发 */
+  const clearing = ref(false);
 
   const storageDialogRef = ref();
   const languageDownloadRef = ref();
@@ -89,21 +96,37 @@
   }
 
   /**
-   * 清空聊天记录
+   * 清空聊天记录：清空本地全部单聊/群聊消息（含全文索引）并重置会话预览。
    */
-  const handleClearChat = () => {
-    ElMessageBox.confirm(t("components.dialog.clearChat.confirm"), t("components.dialog.title.warning"), {
-      confirmButtonText: t("components.dialog.buttons.confirm"),
-      cancelButtonText: t("components.dialog.buttons.cancel"),
-      type: "warning"
-    })
-      .then(() => {
-        // 这里添加清空聊天记录的逻辑
-        console.log(t("components.dialog.clearChat.title"));
-      })
-      .catch(() => {
-        // 取消操作
+  const handleClearChat = async () => {
+    if (clearing.value) return;
+    try {
+      await ElMessageBox.confirm(t("components.dialog.clearChat.confirm"), t("components.dialog.title.warning"), {
+        confirmButtonText: t("components.dialog.buttons.confirm"),
+        cancelButtonText: t("components.dialog.buttons.cancel"),
+        type: "warning"
       });
+    } catch {
+      // 用户取消
+      return;
+    }
+
+    clearing.value = true;
+    const loading = ElMessage({ message: t("components.dialog.clearChat.clearing"), type: "info", duration: 0 });
+    try {
+      const ok = await messageStore.handleClearAllMessage();
+      if (ok) {
+        ElMessage.success(t("components.dialog.clearChat.success"));
+      } else {
+        ElMessage.error(t("components.dialog.clearChat.failed"));
+      }
+    } catch (err) {
+      logger.error("plugin", "清空聊天记录失败", err);
+      ElMessage.error(t("components.dialog.clearChat.failed"));
+    } finally {
+      loading.close();
+      clearing.value = false;
+    }
   };
 
   /**

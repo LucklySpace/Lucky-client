@@ -2,7 +2,8 @@
 // 说明：对 @tauri-apps/plugin-store 的封装，提供内存缓存、批量防抖写入、单例安全初始化。
 // 使用前建议在应用启动时调用 getTauriStore() 初始化一次（例如 main.ts）。
 
-import { Store, StoreOptions } from "@tauri-apps/plugin-store";
+import type { StoreOptions } from "@tauri-apps/plugin-store";
+import { Store } from "@tauri-apps/plugin-store";
 import { logger } from "@/hooks/useLogger";
 
 /**
@@ -86,7 +87,7 @@ export class TauriStore {
       }
       return null;
     } catch (e) {
-      logger.warn("[TauriStore] get error", e);
+      logger.warn("tauri-store", "读取键值失败", e);
       return null;
     }
   }
@@ -171,7 +172,7 @@ export class TauriStore {
       await this.store.clear();
       await this.store.save();
     } catch (e) {
-      logger.warn("[TauriStore] clearAll error", e);
+      logger.warn("tauri-store", "清空存储失败", e);
     }
   }
 
@@ -184,7 +185,7 @@ export class TauriStore {
     }
     this.saveTimer = setTimeout(() => {
         this._doSavePending().catch(e => {
-        logger.warn("[TauriStore] save error", e);
+        logger.warn("tauri-store", "持久化写入失败", e);
       });
       this.saveTimer = null;
     }, this.debounceMs);
@@ -217,21 +218,21 @@ export class TauriStore {
             try {
               await this.store.delete(k);
             } catch (e) {
-              logger.warn(`[TauriStore] delete key "${k}" failed`, e);
+              logger.warn("tauri-store", `删除键「${k}」失败`, e);
             }
           } else {
             // 写入值（直接存入 JS 对象）
             try {
               await this.store.set(k, v);
             } catch (e) {
-              logger.warn(`[TauriStore] set key "${k}" failed`, e);
+              logger.warn("tauri-store", `写入键「${k}」失败`, e);
             }
           }
         }
         // 所有 set/delete 完成后统一 save()，把修改刷盘
         await this.store.save();
       } catch (e) {
-        logger.warn("[TauriStore] _doSavePending error", e);
+        logger.warn("tauri-store", "批量刷盘失败", e);
       } finally {
         // 保存完成，清理 savingPromise
         this.savingPromise = null;
@@ -244,7 +245,6 @@ export class TauriStore {
 
 /** 深拷贝工具：优先 structuredClone */
 function deepClone<T>(v: T): T {
-  // @ts-ignore
   if (typeof structuredClone === "function") return structuredClone(v);
   return JSON.parse(JSON.stringify(v));
 }
@@ -284,7 +284,7 @@ export const tauriStorage = {
   getItem(key: string): string | null {
     const inst = TauriStore.instance;
     if (!inst) {
-      logger.warn("[tauriStorage] 尚未初始化，请在应用启动时调用 await getTauriStore()");
+      logger.warn("tauri-store", "存储未初始化，请在启动时调用 getTauriStore()");
       return null;
     }
     const val = inst.getSync(key);
@@ -293,7 +293,7 @@ export const tauriStorage = {
   setItem(key: string, value: string): void {
     const inst = TauriStore.instance;
     if (!inst) {
-      logger.warn("[tauriStorage] 尚未初始化，请在应用启动时调用 await getTauriStore()");
+      logger.warn("tauri-store", "存储未初始化，请在启动时调用 getTauriStore()");
       return;
     }
     // value 是字符串（localStorage 风格），尝试 parse
@@ -309,7 +309,7 @@ export const tauriStorage = {
   removeItem(key: string): void {
     const inst = TauriStore.instance;
     if (!inst) {
-      logger.warn("[tauriStorage] 尚未初始化，请在应用启动时调用 await getTauriStore()");
+      logger.warn("tauri-store", "存储未初始化，请在启动时调用 getTauriStore()");
       return;
     }
     inst.removeSync(key);

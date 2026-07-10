@@ -34,6 +34,12 @@ interface ImportMetaEnv {
 
   /** 是否开启 Mock 服务 */
   VITE_MOCK_DEV_SERVER: boolean;
+
+  /** API 签名 appId */
+  VITE_APP_ID: string;
+
+  /** API 签名 appSecret */
+  VITE_APP_SECRET: string;
 }
 
 interface ImportMeta {

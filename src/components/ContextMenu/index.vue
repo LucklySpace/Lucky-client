@@ -1,6 +1,7 @@
 <template>
   <transition name="fade">
-    <div v-if="state.visible" :style="{ top: `${state.position.y}px`, left: `${state.position.x}px` }"
+    <div
+v-if="state.visible" :style="{ top: `${state.position.y}px`, left: `${state.position.x}px` }"
       class="context-menu" @mouseleave="hide">
       <div v-for="option in state.options" :key="option.value" class="menu-item" @click="onSelect(option.value)">
         {{ option.label }}

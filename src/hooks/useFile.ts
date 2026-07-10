@@ -3,11 +3,12 @@ import ObjectUtils from "@/utils/ObjectUtils";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { appCacheDir, join } from "@tauri-apps/api/path";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { exists } from "@tauri-apps/plugin-fs";
+import { exists, mkdir } from "@tauri-apps/plugin-fs";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { download as tauriDownload, upload as tauriUpload } from "@tauri-apps/plugin-upload";
 import { ElMessage } from "element-plus";
-import { logger, useLogger } from "./useLogger";
+import { logger } from "./useLogger";
+import { ShowPreviewFileWindow } from "@/windows/preview";
 
 /**
  * 文件类型枚举
@@ -177,7 +178,7 @@ export async function openFileDialog(name: string, extensions: FileEnum[]): Prom
     });
     return Array.isArray(file) ? (file[0] ?? null) : file;
   } catch (error) {
-    logger.error("打开文件对话框失败:", error);
+    logger.error("file", "打开文件对话框失败", error);
     return null;
   }
 }
@@ -193,7 +194,7 @@ export async function saveFileDialog(filename: string, name: string, ...extensio
     });
     return path || "";
   } catch (error) {
-    logger.error("保存文件对话框失败:", error);
+    logger.error("file", "保存文件对话框失败", error);
     return "";
   }
 }
@@ -203,7 +204,7 @@ export async function saveFileDialog(filename: string, name: string, ...extensio
  */
 export async function uploadFile(url: string, path: string): Promise<void> {
   const progressHandler: any = (progress: number, total: number) => {
-    logger.debug(`Uploaded ${progress} of ${total} bytes`);
+    logger.debug("file", `已上传 ${progress}/${total} 字节`);
   };
   const headers: any = { "Content-Type": "multipart/form-data" };
   await tauriUpload(url, path, progressHandler, headers);
@@ -214,7 +215,7 @@ export async function uploadFile(url: string, path: string): Promise<void> {
  */
 export async function downloadToPath(url: string, path: string): Promise<void> {
   const progressHandler: any = (progress: any, total: any) => {
-    logger.debug(`Downloaded ${progress} of ${total} bytes`);
+    logger.debug("file", `已下载 ${progress}/${total} 字节`);
   };
   const headers: any = { "Content-Type": "multipart/form-data" };
   await tauriDownload(url, path, progressHandler, headers);
@@ -247,13 +248,20 @@ export async function localFileToSrc(path: string): Promise<string> {
   return `${convertFileSrc(fullPath)}?t=${timestamp}`;
 }
 
+async function buildPreviewCachePath(name: string): Promise<string> {
+  const cacheDir = await appCacheDir();
+  const previewDir = await join(cacheDir, "file-preview");
+  if (!await exists(previewDir)) {
+    await mkdir(previewDir, { recursive: true });
+  }
+  const safeName = name.replace(/[\\/:*?"<>|]/g, "_").trim() || "preview-file";
+  return join(previewDir, `${Date.now()}_${safeName}`);
+}
+
 /**
  * 文件相关操作 Hook
  */
 export function useFile() {
-  // 日志
-  const log = useLogger();
-
   const settingStore = useSettingStore();
 
   /**
@@ -278,11 +286,11 @@ export function useFile() {
 
       // 调用系统默认应用打开文件
       await openPath(path);
-      log.info(`文件 ${path} 已打开`);
+      logger.info("file", `文件 ${path} 已打开`);
       return true;
     } catch (err: any) {
       // 捕获任何异常，提示并记录日志
-      log.error(`打开文件时出错:`, err);
+      logger.error("file", "打开文件时出错", err);
       ElMessage.error("打开文件失败");
       return false;
     }
@@ -302,31 +310,20 @@ export function useFile() {
     }
 
     try {
-      // const remoteUrl = await API.getFilePresignedPutUrl(path);
-      // if (ObjectUtils.isEmpty(remoteUrl)) {
-      //   ElMessage.error("文件地址无效");
-      //   return;
-      // }
-      // // 保存文件弹窗
-      // const localPath = await saveFileDialog(name, getFileType(name), getEnumByExtension(name));
-
-      // // 用户取消保存
-      // if (ObjectUtils.isEmpty(localPath)) {
-      //   ElMessage.info("已取消下载");
-      //   return;
-      // }
-
-      // // 执行下载，并等待完成
-      // await tauriDownload(remoteUrl, localPath, (progress: ProgressPayload) => {
-      //   logger.debug(`Downloaded ${progress.progress} of ${progress.total} bytes`);
-      // });
-
-      // log.info(`文件 ${remoteUrl} 已下载到 ${localPath}`);
-      // // 提示成功
-      // ElMessage.success(`文件已保存到：${localPath}`);
-      // return localPath;
+      const remoteUrl = path;
+      if (ObjectUtils.isEmpty(remoteUrl)) {
+        ElMessage.error("文件地址无效");
+        return;
+      }
+      const localPath = await saveFileDialog(name, getFileType(name), getEnumByExtension(name));
+      if (ObjectUtils.isEmpty(localPath)) {
+        return;
+      }
+      await tauriDownload(remoteUrl, localPath);
+      ElMessage.success(`文件已保存到：${localPath}`);
+      return localPath;
     } catch (err: any) {
-      log.error("下载文件失败：", err);
+      logger.error("file", "下载文件失败", err);
       ElMessage.error("下载文件失败，请重试");
       return;
     }
@@ -336,19 +333,35 @@ export function useFile() {
    * 预览文件
    * @param path 文件路径
    */
-  async function previewFile(name: string, path: string) {
-    if (ObjectUtils.isAllNotEmpty(name, path)) {
-      try {
-        // const remoteUrl = await resolveFileAccessUrl(path);
-        // if (ObjectUtils.isEmpty(remoteUrl)) {
-        //   ElMessage.info("文件地址无效");
-        //   return;
-        // }
-        // ShowPreviewFileWindow(name, remoteUrl);
-        // log.info(`预览文件 ${remoteUrl} 已打开`);
-      } catch (err) {
-        ElMessage.info("文件不存在");
+  async function previewFile(name: string, path: string, localPath?: string | null): Promise<string | undefined> {
+    if (ObjectUtils.isAllEmpty(name, path, localPath)) {
+      ElMessage.info("文件地址无效");
+      return;
+    }
+
+    try {
+      let previewPath = localPath || "";
+      if (ObjectUtils.isNotEmpty(localPath)) {
+        const fileExists = await exists(localPath as string);
+        if (!fileExists) previewPath = "";
       }
+
+      if (ObjectUtils.isEmpty(previewPath)) {
+        if (ObjectUtils.isEmpty(path)) {
+          ElMessage.info("文件地址无效");
+          return;
+        }
+        previewPath = await buildPreviewCachePath(name);
+        await tauriDownload(path, previewPath);
+      }
+
+      await ShowPreviewFileWindow(name, convertFileSrc(previewPath));
+      logger.info("file", `文件 ${previewPath} 已使用内置预览器打开`);
+      return previewPath;
+    } catch (err) {
+      logger.error("file", "预览文件失败", err);
+      ElMessage.info("文件预览失败");
+      return;
     }
   }
 
@@ -360,7 +373,7 @@ export function useFile() {
     if (ObjectUtils.isNotEmpty(path)) {
       try {
         await revealItemInDir(path);
-        log.info(`文件所在位置 ${path} 已打开`);
+        logger.info("file", `文件所在位置 ${path} 已打开`);
       } catch (err) {
         ElMessage.info("文件不存在");
       }
@@ -375,52 +388,35 @@ export function useFile() {
    * @returns 成功时返回本地路径，否则返回 undefined
    */
   async function autoDownloadFile(name: string, path: string, size: number): Promise<string | undefined> {
-    void name;
-    void path;
     // 200MB 限制
     const MAX_SIZE = 200 * 1024 * 1024;
 
     // 超出大小则跳过
     if (size > MAX_SIZE) {
-      log.warn(`跳过自动下载：文件大小 ${size} 超过 200MB 限制`);
+      logger.warn("file", `跳过自动下载：文件大小 ${size} 超过 200MB 限制`);
       return;
     }
 
     // 设置中是否启用自动下载
     if (!settingStore.file.enable) {
-      log.warn(`未开启自动下载`);
+      logger.warn("file", "未开启自动下载");
       return;
     }
 
     try {
-      // const remoteUrl = await resolveFileAccessUrl(path);
-      // if (ObjectUtils.isEmpty(remoteUrl)) {
-      //   ElMessage.warning("文件地址无效");
-      //   return;
-      // }
-      // let downloadPath = settingStore.file.path;
-
-      // // 没设置下载路径则请求默认下载目录
-      // if (ObjectUtils.isEmpty(downloadPath)) {
-      //   downloadPath = await downloadDir();
-      //   if (!downloadPath) {
-      //     ElMessage.warning("未获取到下载目录");
-      //     return;
-      //   }
-      //   settingStore.file.path = downloadPath;
-      // }
-
-      // const localPath = await resolve(downloadPath, name);
-
-      // // 开始下载
-      // await tauriDownload(remoteUrl, localPath, (progress: ProgressPayload) => {
-      //   logger.debug(`Downloaded ${progress.progress} of ${progress.total} bytes`);
-      // });
-
-      // log.info(`自动下载成功: ${localPath}`);
-      // return localPath;
+      const remoteUrl = path;
+      if (ObjectUtils.isEmpty(remoteUrl)) {
+        ElMessage.warning("文件地址无效");
+        return;
+      }
+      if (ObjectUtils.isEmpty(settingStore.file.path)) {
+        return;
+      }
+      const localPath = await join(settingStore.file.path, name);
+      await tauriDownload(remoteUrl, localPath);
+      return localPath;
     } catch (err: any) {
-      log.error("自动下载失败:", err);
+      logger.error("file", "自动下载失败", err);
       ElMessage.error("自动下载失败");
       return;
     }
@@ -434,7 +430,7 @@ export function useFile() {
     if (ObjectUtils.isNotEmpty(path)) {
       try {
         await revealItemInDir(path);
-        log.info(`文件所在位置 ${path} 已打开`);
+        logger.info("file", `文件所在位置 ${path} 已打开`);
       } catch (err) {
         ElMessage.info("文件不存在");
       }

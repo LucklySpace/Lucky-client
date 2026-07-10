@@ -1,7 +1,8 @@
 import { StoresEnum } from "@/constants/index";
-import { closeWindow, getWindow, showAndFocus } from "@/windows/utils";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { LogicalSize, Window } from "@tauri-apps/api/window";
+import { logger } from "@/hooks/useLogger";
+import { closeWindow, createWebviewWindow, getWindow, showAndFocus } from "@/windows/utils";
+import type { Window } from "@tauri-apps/api/window";
+import { LogicalSize } from "@tauri-apps/api/window";
 
 const MAIN_WINDOW_LOGIN = {
   title: "Login",
@@ -27,13 +28,6 @@ const getModeConfig = (mode: MainWindowMode) => {
   return mode === "login" ? MAIN_WINDOW_LOGIN : MAIN_WINDOW_MESSAGE;
 };
 
-const waitForWebviewReady = async (webview: WebviewWindow) => {
-  await new Promise<void>((resolve, reject) => {
-    webview.once("tauri://webview-created", () => resolve());
-    webview.once("tauri://error", error => reject(error));
-  });
-};
-
 const applyMode = async (mainWindow: Window, mode: MainWindowMode) => {
   const config = getModeConfig(mode);
   await mainWindow.setTitle(config.title);
@@ -55,28 +49,26 @@ export async function CreateMainWindow(mode: MainWindowMode = "message") {
 
   const config = getModeConfig(mode);
 
-  const webview = new WebviewWindow(StoresEnum.MAIN, {
-    title: config.title,
-    url: config.url,
-    width: config.width,
-    height: config.height,
-    minWidth: config.width,
-    minHeight: config.height,
-    center: true,
-    resizable: config.resizable,
-    decorations: false,
-    alwaysOnTop: false,
-    visible: true,
-    transparent: true,
-    shadow: false
-  });
-
   try {
-    await waitForWebviewReady(webview);
-    await webview.show();
-    await webview.setFocus();
+    await createWebviewWindow(StoresEnum.MAIN, {
+      title: config.title,
+      url: config.url,
+      width: config.width,
+      height: config.height,
+      minWidth: config.width,
+      minHeight: config.height,
+      center: true,
+      resizable: config.resizable,
+      // 原生窗口装饰：macOS 交通灯 Overlay（JS API 用小写 'overlay'），Win/Linux 原生标题栏
+      decorations: true,
+      titleBarStyle: "overlay",
+      hiddenTitle: true,
+      alwaysOnTop: false,
+      visible: true
+    }, { focus: true, show: true });
+    // 交通灯位置由 tauri.conf.json 的 trafficLightPosition 原生配置（Tauri 2.4+），此处无需处理
   } catch (error) {
-    console.warn("CreateMainWindow failed", error);
+    logger.warn("main", "创建主窗口失败", error);
   }
 }
 
@@ -106,7 +98,7 @@ export const antiScreenshot = async () => {
     try {
       await mainWindow.setContentProtected(true);
     } catch (e) {
-      console.warn("setContentProtected 可能在某些平台不可用", e);
+      logger.warn("main", "setContentProtected 可能在某些平台不可用", e);
     }
   }
 };
@@ -119,7 +111,7 @@ export const appIsMinimizedOrHidden = async (): Promise<boolean> => {
     const isVisible = await mainWindow.isVisible();
     return isMinimized || !isVisible;
   } catch (error) {
-    console.error("Error checking window minimized or hidden status:", error);
+    logger.error("main", "检查窗口最小化或隐藏状态失败", error);
     return false;
   }
 };

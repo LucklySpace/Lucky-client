@@ -1,8 +1,11 @@
 <template>
-  <div :id="`message-${message.messageId}`" v-context-menu="menuConfig"
+  <div
+    :id="`message-${message.messageId}`"
+    v-context-menu="menuConfig"
     v-memo="[message, message.isOwner, replyInfo?.messageId]"
-    :class="['bubble', message.type, { owner: message.isOwner }]" class="message-bubble video-bubble">
-    <div class="video-wrapper" @click="handlePreview(message.messageBody?.key)">
+    :class="['message-bubble', 'video-bubble', 'bubble', message.type, { owner: message.isOwner }]"
+  >
+    <div class="video-wrapper" @click="handlePreview(message.messageBody?.path)">
       <video ref="videoRef" :src="localPath" preload="metadata" @loadedmetadata="handleMetadata"></video>
       <div class="play-overlay">
         <i class="iconfont icon-bofang1"></i>
@@ -18,17 +21,19 @@
 import { Events, MessageContentType } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useFile } from "@/hooks/useFile";
+import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { useMessageSelection } from "@/hooks/useMessageSelection";
 import { useChatStore } from "@/store/modules/chat";
 import { useMediaCacheStore } from "@/store/modules/media";
 import { storage } from "@/utils/Storage";
-import { ShowPreviewWindow } from "@/windows/preview";
+import { ShowPreviewWindow, singleMediaPayload } from "@/windows/preview";
 import { ElMessageBox } from "element-plus";
 import { useI18n } from "vue-i18n";
 import ReplyQuote from "./ReplyQuote.vue";
 
 type MessageBody = {
-  key?: string;
+  path?: string;
   name?: string;
   replyMessage?: { messageId?: string; fromId?: string };
 };
@@ -74,15 +79,14 @@ const store = useMediaCacheStore();
 const { downloadFile } = useFile();
 const videoRef = ref<HTMLVideoElement | null>(null);
 const duration = ref<number>(0);
-const recallWindowMs = Number(import.meta.env.VITE_MESSAGE_RECALL_TIME) || 120000;
 const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 
-const localPath = computed(() => store.getMedia(props.message.messageId) || props.message.messageBody?.key);
+const localPath = computed(() => store.getMedia(props.message.messageId) || props.message.messageBody?.path);
 
 onMounted(() => {
   const id = store.getId();
-  if (id && (id == props.message?.toId || id == props.message?.groupId)) {
-    store.loadMedia(props.message.messageId, props.message.messageBody?.key || "");
+  if (id && (String(id) === String(props.message?.toId) || String(id) === String(props.message?.groupId))) {
+    store.loadMedia(props.message.messageId, props.message.messageBody?.path || "");
   }
 });
 
@@ -99,25 +103,10 @@ const formatDuration = (seconds: number) => {
 };
 
 // 处理预览
-const handlePreview = (key?: string) => {
-  if (!key) return;
-  ShowPreviewWindow("", key, "video");
+const handlePreview = (path?: string) => {
+  if (!path) return;
+  ShowPreviewWindow(singleMediaPayload(path, "video"));
 };
-
-// 判断当前用户是否为消息所有者
-function isOwnerOfMessage(item: any) {
-  if (!item) return false;
-  if (typeof item.isOwner === "boolean") return item.isOwner;
-  const currentUserId = storage.get("userId");
-  return String(item.fromId) === String(currentUserId);
-}
-
-// 判断是否在撤回时间内
-function isWithinTwoMinutes(timestamp: number): boolean {
-  const now = Date.now();
-  const diff = Math.abs(now - timestamp);
-  return diff <= recallWindowMs;
-}
 
 /** 处理回复消息 */
 function handleReply(msg: any): void {
@@ -146,11 +135,15 @@ const handleDelete = async (target: MessageItem) => {
 
 const handleSaveAs = async (target: MessageItem) => {
   const fileName = target.messageBody?.name || `video_${Date.now()}.mp4`;
-  await downloadFile(fileName, target.messageBody?.key || "");
+  await downloadFile(fileName, target.messageBody?.path || "");
 };
+
+const { enter: enterSelection } = useMessageSelection();
 
 const actionHandlers: Record<string, (target: MessageItem) => void | Promise<void>> = {
   reply: (target) => handleReply(target),
+  forward: (target) => globalEventBus.emit(Events.MESSAGE_FORWARD, { messages: [target] }),
+  multiSelect: (target) => enterSelection(target as never),
   saveAs: (target) => handleSaveAs(target),
   delete: (target) => handleDelete(target),
   recall: (target) => {
@@ -164,11 +157,13 @@ const { menuConfig, setTarget } = useMessageContextMenu<MessageItem>({
     const target = item ?? props.message;
     const options = [
       { label: t("components.bubble.reply.action"), value: "reply" },
+      { label: t("common.actions.forward"), value: "forward" },
+      { label: t("components.message.multiSelect"), value: "multiSelect" },
       { label: t("common.actions.saveAs"), value: "saveAs" },
       { label: t("common.actions.delete"), value: "delete" }
     ];
-    if (isOwnerOfMessage(target) && !!target.messageTime && isWithinTwoMinutes(target.messageTime)) {
-      options.splice(2, 0, { label: t("common.actions.recall"), value: "recall" });
+    if (canRecallMessage(target)) {
+      options.splice(options.length - 1, 0, { label: t("common.actions.recall"), value: "recall" });
     }
     return options;
   },

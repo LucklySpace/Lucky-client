@@ -18,11 +18,12 @@
         "width": 280,
         "center": true,
         "resizable": false,
-        "decorations": false,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 5, "y": 18 },
         "visible": true,
-        "url": "/login",
-        "transparent": true,
-        "shadow": false
+        "url": "/login"
       },
       {
         "label": "preview",
@@ -32,30 +33,35 @@
         "width": 800,
         "center": true,
         "resizable": false,
-        "decorations": false,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 8, "y": 24 },
         "alwaysOnTop": true,
         "visible": false,
-        "url": "/preview",
-        "transparent": true,
-        "shadow": false
+        "url": "/preview"
       }
     ],
-    "withGlobalTauri": true,
+    "withGlobalTauri": false,
     "security": {
+      "capabilities": ["default", "desktop-capability"],
       "csp": {
-        "default-src": "'self' tauri: tauri://localhost http://tauri.localhost https://tauri.localhost",
-        "script-src": "'self' 'unsafe-inline' 'unsafe-eval' 'sha256-00p01c5a...' 'sha256-...' ",
-        "img-src": "'self' asset: http://asset.localhost blob: data:",
-        "connect-src": "ipc: http://ipc.localhost"
+        "default-src": "'self' customprotocol: asset:",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' asset: http://asset.localhost https://asset.localhost blob: data:",
+        "font-src": "'self' data:",
+        "media-src": "'self' asset: http://asset.localhost https://asset.localhost blob: data:",
+        "connect-src": "ipc: http://ipc.localhost https://ipc.localhost http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https: wss:"
       },
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": ["$APPCACHE/**", "$APPDATA/**", "$APPLOCALDATA/**", "$TEMP/**"]
       }
     }
   },
   "bundle": {
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "active": true,
     "targets": "all",
     "macOS": {

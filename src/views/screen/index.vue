@@ -12,7 +12,8 @@
       <!-- 设置面板 -->
       <div v-if="showPenSettings" class="pen-settings-panel" :style="settingsPanelStyle" @mousedown.stop>
         <div class="sizes">
-          <button v-for="s in sizes" :key="s" :class="['size-btn', { active: s === currentSize }]"
+          <button
+v-for="s in sizes" :key="s" :class="['size-btn', { active: s === currentSize }]"
             @click="onSelectSize(s)">
             <span :style="{ width: s + 'px', height: s + 'px' }" class="dot"></span>
           </button>
@@ -21,7 +22,8 @@
         <div class="divider"></div>
 
         <div class="colors">
-          <button v-for="c in palette" :key="c" :aria-label="c"
+          <button
+v-for="c in palette" :key="c" :aria-label="c"
             :class="['color-swatch', { active: c === currentColor }]" @click="onSelectColor(c)">
             <span :style="{ backgroundColor: c }" class="color-dot"></span>
           </button>
@@ -34,44 +36,51 @@
       </div>
 
       <!-- 画笔 -->
-      <button :ref="el => setBtnRef('pen', el)" :class="{ active: state.currentTool === 'pen' }"
+      <button
+:ref="el => setBtnRef('pen', el)" :class="{ active: state.currentTool === 'pen' }"
         :title="$t('components.screen.tools.pen')" @click="handleToolClick('pen')">
         <i class="iconfont icon-24"></i>
       </button>
 
       <div style="display: flex">
         <!-- 矩形 -->
-        <button :ref="el => setBtnRef('rect', el)" :class="{ active: state.currentTool === 'rect' }"
+        <button
+:ref="el => setBtnRef('rect', el)" :class="{ active: state.currentTool === 'rect' }"
           :title="$t('components.screen.tools.rect')" @click="handleToolClick('rect')">
           <i class="iconfont icon-xingzhuang-juxing"></i>
         </button>
 
         <!-- 圆形 -->
-        <button :ref="el => setBtnRef('circle', el)" :class="{ active: state.currentTool === 'circle' }"
+        <button
+:ref="el => setBtnRef('circle', el)" :class="{ active: state.currentTool === 'circle' }"
           :title="$t('components.screen.tools.circle')" @click="handleToolClick('circle')">
           <i class="iconfont icon-yuanxing"></i>
         </button>
 
         <!-- 箭头 -->
-        <button :ref="el => setBtnRef('arrow', el)" :class="{ active: state.currentTool === 'arrow' }"
+        <button
+:ref="el => setBtnRef('arrow', el)" :class="{ active: state.currentTool === 'arrow' }"
           :title="$t('components.screen.tools.arrow')" @click="handleToolClick('arrow')">
           <i class="iconfont icon-righttop"></i>
         </button>
 
         <!-- 直线 -->
-        <button :ref="el => setBtnRef('line', el)" :class="{ active: state.currentTool === 'line' }"
+        <button
+:ref="el => setBtnRef('line', el)" :class="{ active: state.currentTool === 'line' }"
           :title="$t('components.screen.tools.line')" @click="handleToolClick('line')">
           <i class="iconfont icon-jurassic_line"></i>
         </button>
 
         <!-- 文本 -->
-        <button :ref="el => setBtnRef('text', el)" :class="{ active: state.currentTool === 'text' }"
+        <button
+:ref="el => setBtnRef('text', el)" :class="{ active: state.currentTool === 'text' }"
           :title="$t('components.screen.tools.text')" @click="handleToolClick('text')">
           <i class="iconfont icon-wenben1"></i>
         </button>
 
         <!-- 马赛克 -->
-        <button :ref="el => setBtnRef('mosaic', el)" :class="{ active: state.currentTool === 'mosaic' }"
+        <button
+:ref="el => setBtnRef('mosaic', el)" :class="{ active: state.currentTool === 'mosaic' }"
           :title="$t('components.screen.tools.mosaic')" @click="handleToolClick('mosaic')">
           <i class="iconfont icon-masaike"></i>
         </button>
@@ -187,7 +196,7 @@ import { useScreenshot } from "./hooks/useScreenshot";
 
   function onSelectSize(s: number) {
     setPenOptions?.({ size: s } as any);
-    if (currentSize) currentSize.value = s;
+    if (currentSize.value) currentSize.value = s;
   }
 
   onMounted(async () => {
@@ -211,14 +220,14 @@ import { useScreenshot } from "./hooks/useScreenshot";
     unlistenDispose = await listen("screen:dispose", async () => {
       try {
         await getCurrentWebviewWindow().close();
-      } catch {}
+      } catch { /* 窗口可能已关闭，忽略 */ }
     });
   });
 
   onBeforeUnmount(() => {
     try {
       unlistenDispose?.();
-    } catch {}
+    } catch { /* 监听器可能已释放，忽略 */ }
   });
 </script>
 

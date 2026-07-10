@@ -4,6 +4,8 @@
  * 使用 BroadcastChannel API 实现同源标签页间的消息传递
  */
 
+import { logger } from "@/hooks/useLogger";
+
 /**
  * 事件回调函数类型
  * @param data 事件数据
@@ -56,7 +58,7 @@ class EventBus {
    */
   private initBroadcastChannel(channelName: string): void {
     if (typeof BroadcastChannel === "undefined") {
-      console.warn("BroadcastChannel is not supported in this environment");
+      logger.warn("event-bus", "当前环境不支持 BroadcastChannel");
       return;
     }
 
@@ -69,17 +71,17 @@ class EventBus {
           const { eventName, data, source } = event.data;
           this.tryRunCallback(eventName, data, source);
         } catch (error) {
-          console.error("EventBus: Error handling broadcast message", error);
+          logger.error("event-bus", "处理跨标签页广播消息失败", error);
         }
       };
 
       this.channel.onmessageerror = (event) => {
-        console.error("EventBus: BroadcastChannel message error", event);
+        logger.error("event-bus", "BroadcastChannel 消息解析失败", event);
       };
 
       this.channelInitialized = true;
     } catch (error) {
-      console.error("EventBus: Failed to create BroadcastChannel", error);
+      logger.error("event-bus", "创建 BroadcastChannel 失败", error);
     }
   }
 
@@ -102,7 +104,7 @@ class EventBus {
         };
         this.channel.postMessage(message);
       } catch (error) {
-        console.error("EventBus: Failed to broadcast message", error);
+        logger.error("event-bus", "广播消息失败", error);
       }
     }
   }
@@ -214,7 +216,7 @@ class EventBus {
       try {
         callback(data, source);
       } catch (error) {
-        console.error(`EventBus: Error executing callback for event "${String(eventName)}"`, error);
+        logger.error("event-bus", `事件回调执行失败: ${String(eventName)}`, error);
       }
     });
   }

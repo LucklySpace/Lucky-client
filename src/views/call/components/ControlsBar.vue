@@ -1,26 +1,31 @@
 <template>
-  <div aria-label="call controls" class="bottom-controls" role="region" @mouseenter="$emit('mouseenter')"
+  <div
+aria-label="call controls" class="bottom-controls" role="region" @mouseenter="$emit('mouseenter')"
     @mouseleave="$emit('mouseleave')">
+    <!-- 事件在下方 defineEmits 声明 -->
     <!-- 静音按钮：isMuted 为 true 时为 active；为 false 时显示斜线 -->
-    <button :aria-pressed="isMuted" :class="{ active: isMuted, 'with-slash': isMuted }" aria-label="toggle mute"
-      class="control-btn" type="button" @click="$emit('toggle-mute')">
+    <button
+:aria-pressed="isMuted" :class="{ active: isMuted, 'with-slash': isMuted }" aria-label="toggle mute"
+      class="control-btn" type="button" @click="$emit('toggleMute')">
       <i aria-hidden="true" class="iconfont icon-maikefeng"></i>
     </button>
 
     <!-- 视频按钮：isVideoOff 为 true 时为 active（表示摄像头关闭），为 false 时显示斜线 -->
-    <button :aria-pressed="isVideoOff" :class="{ active: isVideoOff, 'with-slash': isVideoOff }"
-      aria-label="toggle video" class="control-btn" type="button" @click="$emit('toggle-video')">
+    <button
+:aria-pressed="isVideoOff" :class="{ active: isVideoOff, 'with-slash': isVideoOff }"
+      aria-label="toggle video" class="control-btn" type="button" @click="$emit('toggleVideo')">
       <i aria-hidden="true" class="iconfont icon-shexiangtou_shiti"></i>
     </button>
 
     <!-- 挂断 -->
-    <button aria-label="hang up" class="control-btn hangup" type="button" @click="$emit('hang-up')">
+    <button aria-label="hang up" class="control-btn hangup" type="button" @click="$emit('hangUp')">
       <i aria-hidden="true" class="iconfont icon-guaduan"></i>
     </button>
 
     <!-- 折叠聊天 -->
-    <button :class="{ active: isChatCollapsed, 'with-slash': isChatCollapsed }" aria-label="toggle chat"
-      class="control-btn" type="button" @click="$emit('toggle-chat')">
+    <button
+:class="{ active: isChatCollapsed, 'with-slash': isChatCollapsed }" aria-label="toggle chat"
+      class="control-btn" type="button" @click="$emit('toggleChat')">
       <i aria-hidden="true" class="iconfont icon-liaotian"></i>
     </button>
   </div>
@@ -33,6 +38,8 @@ defineProps<{
   isVideoOff: boolean;
   isChatCollapsed: boolean;
 }>();
+
+defineEmits(["mouseenter", "mouseleave", "toggleMute", "toggleVideo", "hangUp", "toggleChat"]);
 </script>
 
 <style lang="scss" scoped>

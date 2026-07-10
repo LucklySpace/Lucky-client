@@ -275,7 +275,7 @@ export class QueryBuilder<T> extends AbstractWrapper<T> {
       throw new Error("build: invalid table name");
     }
 
-    if (this.selectFields.length == 0) this.selectFields = ["*"];
+    if (this.selectFields.length === 0) this.selectFields = ["*"];
     const whereFrag = this.getWhereClause();
 
     // 保护 limit/offset：只有非负整数才会被内联

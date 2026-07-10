@@ -3,7 +3,6 @@
     <el-row style="height: 30px">
       <el-col :span="20" data-tauri-drag-region></el-col>
       <el-col :span="4">
-        <System about-visible @handleClose="handUp" />
       </el-col>
     </el-row>
   </div>
@@ -19,7 +18,8 @@
       <!-- 小窗口显示用户头像  -->
       <div v-if="!callEstablished" class="video-background">
         <img :src="callStore.getFriendAvatar" class="background-image lazy-img" />
-        <Avatar :avatar="callStore.getFriendAvatar" :name="callStore.friendInfo?.name" :width="60" :borderRadius="5"
+        <Avatar
+:avatar="callStore.getFriendAvatar" :name="callStore.friendInfo?.name" :width="60" :borderRadius="5"
           class="user-avatar" />
         <div class="blur-layer"></div>
       </div>
@@ -33,17 +33,20 @@
     <div :class="{ hidden: !controlsVisible }" class="controls">
       <div class="button-group">
         <!-- 麦克风 -->
-        <button id="microphone" :class="{ active: !microphoneEnabled, 'with-slash': !microphoneEnabled }"
+        <button
+id="microphone" :class="{ active: !microphoneEnabled, 'with-slash': !microphoneEnabled }"
           class="control-button" @click="toggleMicrophone">
           <i class="iconfont icon-maikefeng"></i>
         </button>
         <!-- 声音 -->
-        <button id="speaker" :class="{ active: !speakerEnabled, 'with-slash': !speakerEnabled }" class="control-button"
+        <button
+id="speaker" :class="{ active: !speakerEnabled, 'with-slash': !speakerEnabled }" class="control-button"
           @click="toggleSpeaker">
           <i class="iconfont icon-yangshengqi"></i>
         </button>
         <!-- 视频 -->
-        <button id="camera" :class="{ active: !cameraEnabled, 'with-slash': !cameraEnabled }" class="control-button"
+        <button
+id="camera" :class="{ active: !cameraEnabled, 'with-slash': !cameraEnabled }" class="control-button"
           @click="toggleCamera">
           <i class="iconfont icon-shexiangtou_shiti"></i>
         </button>
@@ -61,17 +64,18 @@
 <script lang="ts" setup>
 import api from "@/api/index";
 import Avatar from "@/components/Avatar/index.vue";
-import System from "@/components/System/index.vue";
-import { ConnectionStatus, MessageType, StoresEnum } from "@/constants";
+import { CallType, ConnectionStatus, StoresEnum } from "@/constants";
 import { useCallStore } from "@/store/modules/call";
 import { useUserStore } from "@/store/modules/user";
 import WebRTC from "@/views/call/services/WebRTC";
-import { emit, listen, UnlistenFn } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 const callStore = useCallStore();
 const userStore = useUserStore();
+const log = useLogger();
 
 /** 配置：与页面保持一致 */
 const WebRTCPublishParam = {
@@ -134,7 +138,7 @@ async function safePlayVideo(v?: HTMLVideoElement | null) {
     await v.play();
   } catch (err) {
     // autoplay 可能被阻止，忽略错误
-    // console.debug("safePlayVideo error:", err);
+    log.debug("call", "视频自动播放失败", err);
   }
 }
 
@@ -192,9 +196,9 @@ function handleSwapVideos() {
 /** 发送消息封装（保证 await） */
 async function sendCallMessage(payload: any) {
   try {
-    await api.SendCallMessage(payload);
+    await api.SendCallMessage({ message: payload });
   } catch (err) {
-    console.error("sendCallMessage error:", err);
+    log.error("call", "发送通话消息失败", err);
   }
 }
 
@@ -204,7 +208,7 @@ async function call() {
     fromId: userStore.userId,
     toId: callStore.friendInfo.id,
     url: WebRTCPublishParam.httpPublish,
-    type: MessageType.RTC_START_VIDEO_CALL.code
+    type: CallType.RTC_START_VIDEO_CALL.code
   };
   await sendCallMessage(payload);
 }
@@ -215,7 +219,7 @@ async function accept() {
     fromId: userStore.userId,
     toId: callStore.friendInfo.id,
     url: WebRTCPublishParam.httpPublish,
-    type: MessageType.RTC_ACCEPT.code
+    type: CallType.RTC_ACCEPT.code
   };
   await sendCallMessage(payload);
 }
@@ -225,7 +229,7 @@ async function replyReject() {
   const payload = {
     fromId: userStore.userId,
     toId: callStore.friendInfo.id,
-    type: MessageType.RTC_REJECT.code
+    type: CallType.RTC_REJECT.code
   };
   await sendCallMessage(payload);
 }
@@ -234,13 +238,13 @@ async function replyFailed() {
   const payload = {
     fromId: userStore.userId,
     toId: callStore.friendInfo.id,
-    type: MessageType.RTC_FAILED.code
+    type: CallType.RTC_FAILED.code
   };
   await sendCallMessage(payload);
 }
 
 async function replyCancelOrHangUp(isHangup = false) {
-  const type = isHangup ? MessageType.RTC_HANGUP.code : MessageType.RTC_CANCEL.code;
+  const type = isHangup ? CallType.RTC_HANGUP.code : CallType.RTC_CANCEL.code;
   const payload = {
     fromId: userStore.userId,
     toId: callStore.friendInfo.id,
@@ -255,14 +259,14 @@ async function closeCallWindow() {
   try {
     webRTC.value?.close();
   } catch (err) {
-    console.warn("webRTC.close error", err);
+    log.warn("call", "关闭 WebRTC 失败", err);
   }
   stopTimer();
   try {
     const w = await getCurrentWindow();
     await w.close();
   } catch (err) {
-    console.warn("getCurrentWindow.close error", err);
+    log.warn("call", "关闭窗口失败", err);
   }
 }
 
@@ -295,7 +299,7 @@ async function failed() {
 async function handleMessage(videoMessage: any) {
   if (!videoMessage || typeof videoMessage.type !== "number") return;
   const handlers: Record<number, () => Promise<void>> = {
-    [MessageType.RTC_START_VIDEO_CALL.code]: async () => {
+    [CallType.RTC_START_VIDEO_CALL.code]: async () => {
       // B 收到 A 的通话请求
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
 
@@ -306,7 +310,7 @@ async function handleMessage(videoMessage: any) {
           await webRTC.value.publish(userStore.userId, smallVideoRef.value);
           await safePlayVideo(smallVideoRef.value);
         } catch (err) {
-          console.error("publish local (B) failed:", err);
+          log.error("call", "本地推流失败（B）", err);
           isPublishingLocal = false;
         }
       }
@@ -322,7 +326,7 @@ async function handleMessage(videoMessage: any) {
           await webRTC.value.pull(callStore.friendInfo.id, mainVideoRef.value);
           await safePlayVideo(mainVideoRef.value);
         } catch (err) {
-          console.error("pull remote (B) failed:", err);
+          log.error("call", "拉取远端流失败（B）", err);
           isPullingRemote = false;
         }
       }
@@ -330,7 +334,7 @@ async function handleMessage(videoMessage: any) {
       callEstablished.value = true;
       startTimer();
     },
-    [MessageType.RTC_ACCEPT.code]: async () => {
+    [CallType.RTC_ACCEPT.code]: async () => {
       // A 收到 B 的接受，开始拉取 B 的流
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
 
@@ -346,13 +350,13 @@ async function handleMessage(videoMessage: any) {
             // 保持 mainVideoRef 用于显示远端
             mainVideoRef.value.srcObject = null;
           } catch (e) {
-            console.warn("swap local stream to small failed", e);
+            log.warn("call", "交换本地流到小窗口失败", e);
           }
 
           await webRTC.value.pull(callStore.friendInfo.id, mainVideoRef.value);
           await safePlayVideo(mainVideoRef.value);
         } catch (err) {
-          console.error("pull remote (A) failed:", err);
+          log.error("call", "拉取远端流失败（A）", err);
           isPullingRemote = false;
         }
       }
@@ -360,19 +364,19 @@ async function handleMessage(videoMessage: any) {
       callEstablished.value = true;
       startTimer();
     },
-    [MessageType.RTC_REJECT.code]: async () => {
+    [CallType.RTC_REJECT.code]: async () => {
       callStore.state = ConnectionStatus.CONNECTION_REFUSED.code;
       await rejectCall();
     },
-    [MessageType.RTC_FAILED.code]: async () => {
+    [CallType.RTC_FAILED.code]: async () => {
       callStore.state = ConnectionStatus.ERROR.code;
       await failed();
     },
-    [MessageType.RTC_CANCEL.code]: async () => {
+    [CallType.RTC_CANCEL.code]: async () => {
       callStore.state = ConnectionStatus.CANCELLED.code;
       await closeCallWindow();
     },
-    [MessageType.RTC_HANGUP.code]: async () => {
+    [CallType.RTC_HANGUP.code]: async () => {
       callStore.state = ConnectionStatus.CONNECTION_LOST.code;
       await closeCallWindow();
     }
@@ -389,7 +393,7 @@ function toggleCamera() {
   try {
     webRTC.value.toggleCamera(cameraEnabled.value);
   } catch (err) {
-    console.warn("toggleCamera error", err);
+    log.warn("call", "切换摄像头失败", err);
   }
 }
 
@@ -398,7 +402,7 @@ function toggleMicrophone() {
   try {
     webRTC.value.toggleMicrophone(microphoneEnabled.value);
   } catch (err) {
-    console.warn("toggleMicrophone error", err);
+    log.warn("call", "切换麦克风失败", err);
   }
 }
 
@@ -407,7 +411,7 @@ function toggleSpeaker() {
   try {
     webRTC.value.toggleSpeaker(speakerEnabled.value, callStore.friendInfo.id);
   } catch (err) {
-    console.warn("toggleSpeaker error", err);
+    log.warn("call", "切换扬声器失败", err);
   }
 }
 
@@ -426,7 +430,7 @@ onMounted(async () => {
           await webRTC.value.publish(userStore.userId, mainVideoRef.value);
           await safePlayVideo(mainVideoRef.value);
         } catch (err) {
-          console.error("publish local (A) failed:", err);
+          log.error("call", "本地推流失败（A）", err);
           isPublishingLocal = false;
         }
       }
@@ -446,7 +450,7 @@ onMounted(async () => {
 
     emit("call-ready", { label: StoresEnum.CALL });
   } catch (err) {
-    console.error("onMounted listen error:", err);
+    log.error("call", "注册通话事件监听失败", err);
   }
 });
 
@@ -462,7 +466,7 @@ onBeforeUnmount(async () => {
       unlistenCallLoaded = null;
     }
   } catch (err) {
-    console.warn("unlisten error:", err);
+    log.warn("call", "取消事件监听失败", err);
   }
 
   // 停止计时器并关闭 webRTC

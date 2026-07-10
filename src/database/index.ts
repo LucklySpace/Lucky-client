@@ -2,9 +2,11 @@
 import { markRaw, readonly, shallowReactive } from "vue";
 import ChatsMapper from "./mapper/ChatsMapper";
 import FriendsMapper from "./mapper/FriendsMapper";
+import GroupMembersMapper from "./mapper/GroupMembersMapper";
 import GroupMessageMapper from "./mapper/GroupMessageMapper";
+import GroupsMapper from "./mapper/GroupsMapper";
 import SingleMessageMapper from "./mapper/SingleMessageMapper";
-import { PageResult } from "./orm/BaseMapper";
+import type { PageResult } from "./orm/BaseMapper";
 import { DatabaseManager } from "./orm/core/DatabaseManager";
 import Segmenter from "./orm/core/Segmenter";
 import { FTSQueryBuilder } from "./orm/query/FTSQueryBuilder";
@@ -35,7 +37,8 @@ export interface MapperContext {
   singleMessageMapper: SingleMessageMapper;
   groupMessageMapper: GroupMessageMapper;
   friendsMapper: FriendsMapper;
-  // 如需更多 Mapper，在这里添加
+  groupsMapper: GroupsMapper;
+  groupMembersMapper: GroupMembersMapper;
 }
 
 // 私有单例实例
@@ -43,7 +46,9 @@ const _mapperContext = shallowReactive<MapperContext>({
   chatsMapper: markRaw(new ChatsMapper()),
   singleMessageMapper: markRaw(new SingleMessageMapper()),
   groupMessageMapper: markRaw(new GroupMessageMapper()),
-  friendsMapper: markRaw(new FriendsMapper())
+  friendsMapper: markRaw(new FriendsMapper()),
+  groupsMapper: markRaw(new GroupsMapper()),
+  groupMembersMapper: markRaw(new GroupMembersMapper()),
 });
 
 /**
@@ -118,4 +123,3 @@ export async function initDatabase(userId: string, opts?: InitDatabaseOptions) {
 export { FTSQueryBuilder, QueryBuilder, Segmenter };
 
 export type { PageResult };
-

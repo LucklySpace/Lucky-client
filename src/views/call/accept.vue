@@ -4,7 +4,8 @@
     <div class="user-info">
       <!-- 用户头像 -->
       <div class="user-avatar-container">
-        <Avatar :avatar="callStore.friendInfo.avatar || ' '" :name="callStore.friendInfo.name" :width="50"
+        <Avatar
+:avatar="callStore.friendInfo.avatar || ' '" :name="callStore.friendInfo.name" :width="50"
           :borderRadius="4" />
       </div>
       <!-- 用户名和邀请信息 -->
@@ -49,6 +50,7 @@ const { playLoop, stopLoop } = useAudioPlayer();
 // 视频通话store
 const callStore = useCallStore();
 const settingStore = useSettingStore();
+const log = useLogger();
 
 onMounted(() => {
   init();
@@ -83,7 +85,7 @@ const handleReject = async () => {
   // 关闭通话请求窗口
   callStore.handleCloseCallWindow();
   // 处理拒绝按钮点击事件
-  console.log("Reject button clicked");
+  log.info("call", "用户点击拒绝通话");
 };
 </script>
 

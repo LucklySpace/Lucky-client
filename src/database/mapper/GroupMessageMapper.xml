@@ -45,6 +45,12 @@
         SELECT count(*) FROM group_message WHERE  ownerId = #{ownerId} AND groupId = #{groupId}
     </SQL>
 
+    <SQL name="getMaxSequence">
+        SELECT MAX(sequence) AS maxSequence
+        FROM group_message
+        WHERE ownerId = #{ownerId} AND groupId = #{groupId};
+    </SQL>
+
     <!-- 清空群聊记录 -->
     <SQL name="clearChatHistory">
         DELETE FROM group_message WHERE groupId = #{groupId} AND ownerId = #{ownerId}

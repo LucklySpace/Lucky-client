@@ -1,9 +1,9 @@
 import { ref } from "vue";
-import type { DownloadEvent } from "@tauri-apps/plugin-updater";
-import { check, Update } from "@tauri-apps/plugin-updater";
+import type { DownloadEvent , Update } from "@tauri-apps/plugin-updater";
+import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getVersion } from "@tauri-apps/api/app";
-import { useLogger } from "./useLogger";
+import { logger } from "./useLogger";
 
 //import { platform as appPlatform } from "@tauri-apps/plugin-os";
 
@@ -14,8 +14,6 @@ import { useLogger } from "./useLogger";
  * https://juejin.cn/post/7504577132736987174
  */
 export function useUpdate() {
-  // 日志
-  const log = useLogger();
   const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 
   // 更新信息响应式存储
@@ -32,7 +30,7 @@ export function useUpdate() {
       // 发起检查请求
       const result = await check({ headers: { Platform: "windows-x86_64" } });
       updateInfo.value = result;
-      log.info("检查更新结果:", result);
+      logger.info("update", "检查更新结果", result);
       if (!result) {
         return false;
       }
@@ -40,7 +38,7 @@ export function useUpdate() {
       const current = await getVersion();
       return shouldUpdate(current, { version: result.version });
     } catch (e) {
-      log.error("检查更新失败:", e);
+      logger.error("update", "检查更新失败", e);
       return false;
     }
   }
@@ -57,30 +55,30 @@ export function useUpdate() {
     const result = updateInfo.value ?? await check({ headers: { Platform: "windows-x86_64" } });
     updateInfo.value = result;
     if (!result) {
-      log.info("当前已是最新版本");
+      logger.info("update", "当前已是最新版本");
       return;
     }
     try {
       // 使用 downloadAndInstall 简化下载+安装流程，并监听进度事件
       await promiseTry(() => result.downloadAndInstall((event: DownloadEvent) => {
         if (event.event === "Started") {
-          log.info(`开始下载，总大小: ${event.data.contentLength}`);
+          logger.info("update", `开始下载，总大小: ${event.data.contentLength}`);
           return;
         }
         if (event.event === "Progress") {
-          log.info(`已下载: ${event.data.chunkLength}`);
+          logger.info("update", `已下载: ${event.data.chunkLength}`);
           return;
         }
         if (event.event === "Finished") {
-          log.info("下载完成");
+          logger.info("update", "下载完成");
         }
       }));
-      log.info("更新安装完成");
+      logger.info("update", "更新安装完成");
       if (autoRelaunch) {
         await relaunch();
       }
     } catch (e) {
-      log.error("下载或安装更新失败:", e);
+      logger.error("update", "下载或安装更新失败", e);
     }
   }
 

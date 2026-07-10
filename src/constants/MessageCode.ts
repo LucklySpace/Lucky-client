@@ -1,14 +1,18 @@
-
 /**
- * 全局消息状态码及对应的国际化 key
+ * 前端控制流所需的响应码。
+ *
+ * 设计约定（对齐后端 ResultCode 的 1·MM·BB·SSS 方案）：
+ * - 业务错误的展示文案一律取后端已本地化(i18n)的 `message` 字段，前端不再按码硬编码文案，
+ *   避免与后端错误码方案失配（后端业务码会演进，前端硬编码码值必然滞后）。
+ * - 这里只保留“前端需要据此做控制流分支”的码：稳定的 HTTP 层码 + 极少量业务约定码。
  */
 export class MessageCode {
   /** 请求成功 */
   static readonly SUCCESS = 200;
-  /** 请求失败 */
+  /** 通用失败（未分类） */
   static readonly FAIL = -1;
 
-  // ========== HTTP 状态 ==========
+  // ========== HTTP 层（稳定，不随业务码方案变化） ==========
   /** 错误的请求，通常是参数不合法 */
   static readonly BAD_REQUEST = 400;
   /** 未授权或 Token 已过期 */
@@ -22,51 +26,7 @@ export class MessageCode {
   /** 服务不可用，可能是维护中或负载过高 */
   static readonly SERVICE_UNAVAILABLE = 503;
 
-  // ========== 用户相关 ==========
-  /** 用户名或密码错误 */
-  static readonly INVALID_CREDENTIALS = 1001;
-  /** 账户已被禁用 */
-  static readonly ACCOUNT_DISABLED = 1002;
-  /** 账户已被锁定 */
-  static readonly ACCOUNT_LOCKED = 1003;
-  /** 账户已过期 */
-  static readonly ACCOUNT_EXPIRED = 1004;
-  /** 登录凭证已过期 */
-  static readonly CREDENTIALS_EXPIRED = 1005;
-  /** 身份验证失败 */
-  static readonly AUTHENTICATION_FAILED = 1006;
-  /** 验证码错误 */
-  static readonly CAPTCHA_ERROR = 1007;
-  /** Token 为空 */
-  static readonly TOKEN_IS_NULL = 1008;
-  /** Token 无效 */
-  static readonly TOKEN_IS_INVALID = 1009;
-  /** 登录失败次数过多 */
-  static readonly EXCESSIVE_LOGIN_FAILURES = 1010;
-  /** 账户未找到 */
-  static readonly ACCOUNT_NOT_FOUND = 1011;
-  /** 短信发送失败 */
-  static readonly SMS_ERROR = 1012;
-  /** 账户已存在 */
-  static readonly ACCOUNT_ALREADY_EXIST = 1013;
-  /** 二维码无效或已过期 */
-  static readonly QRCODE_IS_INVALID = 1014;
-  /** 不支持的认证方式 */
-  static readonly UNSUPPORTED_AUTHENTICATION_TYPE = 1015;
-  /** 验证信息不完整 */
-  static readonly VALIDATION_INCOMPLETE = 1016;
-  /** 用户当前不在线 */
-  static readonly USER_OFFLINE = 1017;
-
-  // ========== 权限/业务 ==========
-  /** 没有权限访问该资源或操作 */
-  static readonly NO_PERMISSION = 2001;
-
-  // ========== 服务相关 ==========
-  /** 服务异常 */
-  static readonly SERVICE_EXCEPTION = 3000;
-  /** 请求数据过大，被拒绝处理 */
-  static readonly REQUEST_DATA_TOO_LARGE = 3001;
-
-
+  // ========== 业务约定码（需前端特殊控制流，值与后端 ResultCode 对齐） ==========
+  /** 对方当前不在线：非错误，接口仍返回数据（对齐后端 AUTH_USER_OFFLINE = 201408） */
+  static readonly USER_OFFLINE = 201408;
 }

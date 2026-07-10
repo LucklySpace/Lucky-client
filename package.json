@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build --mode development",
+    "build": "vue-tsc --noEmit && vite build --mode development",
     "tauri build": " tauri build",
     "tauri:build:debug": "tauri build --debug",
     "preview": "vite preview",
@@ -13,7 +13,8 @@
     "tauri dev": "tauri dev",
     "tauri icon": "tauri icon",
     "gen:proto:ts-protos": " mkdirp ./src/proto && protoc -I ./proto --plugin=protoc-gen-ts=\"node ./node_modules/ts-proto/protoc-gen-ts_proto.js\" --ts_proto_out=./src/proto --ts_proto_opt=esModuleInterop=true,outputJsonMethods=false ./proto/*.proto google/protobuf/any.proto google/protobuf/struct.proto",
-    "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix --ignore-path .gitignore",
+    "lint": "eslint . --fix",
+    "lint:check": "eslint .",
     "format": "prettier --write src/",
     "type-check": "vue-tsc --noEmit",
     "test": "vitest",
@@ -77,7 +78,13 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@eslint/js": "^9.15.0",
     "@tauri-apps/cli": ">=2.0.0-rc.0",
+    "eslint": "^9.15.0",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-plugin-vue": "^9.31.0",
+    "globals": "^15.12.0",
+    "typescript-eslint": "^8.15.0",
     "@types/dompurify": "^3.2.0",
     "@types/google-protobuf": "^3.15.12",
     "@types/markdown-it": "^14.1.2",

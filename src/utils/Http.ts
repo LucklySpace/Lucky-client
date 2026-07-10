@@ -19,6 +19,10 @@ export interface HttpParams {
   params?: Record<string, any>;
   data?: any;
   responseType?: "json" | "arraybuffer";
+  /** 跳过 401 自动刷新重试（用于刷新令牌请求自身，防止递归） */
+  skipAuthRefresh?: boolean;
+  /** 内部标记：已因 401 重试过一次，防止无限重试 */
+  _retried?: boolean;
 }
 
 /**
@@ -57,6 +61,11 @@ export class HttpClient {
   private requestInterceptors: RequestInterceptor[] = [];
   private responseInterceptors: ResponseInterceptor[] = [];
   /**
+   * 401 处理器：返回新的 accessToken 表示"已刷新，可重试"；返回 null 表示放弃（原 401 上抛）。
+   * 认证/刷新的具体逻辑由外部注入，HttpClient 只负责"遇 401 询问一次并重试一次"，保持通用。
+   */
+  private unauthorizedHandler?: () => Promise<string | null>;
+  /**
    * 拦截器管理对象，像 Axios 的 interceptors
    */
   public interceptors = {
@@ -72,10 +81,28 @@ export class HttpClient {
     }
   };
 
+  /**
+   * 注册 401 处理器（通常用于 access token 过期时刷新）。
+   * @param handler 返回新 token 则自动重试一次；返回 null 则放弃。
+   */
+  public onUnauthorized(handler: () => Promise<string | null>) {
+    this.unauthorizedHandler = handler;
+  }
+
   private constructor(config: HttpClientConfig) {
-    this.baseURL = config.baseURL;
+    this.baseURL = HttpClient.normalizeBaseURL(config.baseURL);
     this.headers = config.headers || {};
     this.timeout = config.timeout;
+  }
+
+  private static normalizeBaseURL(raw: string): string {
+    const v = String(raw ?? "").trim();
+    if (!v) return v;
+    // 若未包含 scheme（常见误配：localhost:8080 / 127.0.0.1:8080），自动补齐为 http://
+    if (!/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(v)) {
+      return `http://${v.replace(/^\/+/, "")}`;
+    }
+    return v;
   }
 
   /**
@@ -122,7 +149,18 @@ export class HttpClient {
     }
 
     // 4. 构建完整的请求 URL（自动拼接 params）
-    const fullUrl = new URL(url, this.baseURL);
+    let fullUrl: URL;
+    try {
+      fullUrl = new URL(url, this.baseURL);
+    } catch (e) {
+      // 给出更易定位的错误（避免裸露 DOMException: pattern mismatch）
+      return Promise.reject(
+        new Error(
+          `[HttpClient] Invalid URL: url="${url}", baseURL="${this.baseURL}". ` +
+            `Check VITE_API_SERVER. Original: ${e instanceof Error ? e.message : String(e)}`
+        )
+      );
+    }
     if (reqConfig.params) {
       Object.entries(reqConfig.params).forEach(([key, value]) => {
         if (value !== undefined && value !== null) {
@@ -147,16 +185,50 @@ export class HttpClient {
       if (timer) clearTimeout(timer);
 
       if (!resp.ok) {
-        throw new Error(`HTTP error! status: ${resp.status}`);
+        // 401：尝试刷新令牌并重试一次（单飞逻辑在处理器内部保证）。
+        // skipAuthRefresh 防止刷新请求自身递归；_retried 防止无限重试。
+        if (
+          resp.status === 401 &&
+          !reqConfig.skipAuthRefresh &&
+          !reqConfig._retried &&
+          this.unauthorizedHandler
+        ) {
+          const newToken = await this.unauthorizedHandler();
+          if (newToken) {
+            // 重试时重跑请求拦截器，会自动挂上刷新后的新 token
+            return await this.request<T>(url, { ...reqConfig, _retried: true });
+          }
+        }
+        // 携带请求上下文：stack 只到 request()，无法看出是哪个接口，故把方法+路径写进 message + 结构化字段
+        const httpErr = new Error(
+          `HTTP ${resp.status} — ${reqConfig.method} ${fullUrl.pathname}${fullUrl.search}`
+        ) as Error & { status?: number; method?: string; url?: string };
+        httpErr.status = resp.status;
+        httpErr.method = reqConfig.method;
+        httpErr.url = fullUrl.toString();
+        throw httpErr;
       }
 
-      // 6. 解析返回数据
-      const data: any = reqConfig.responseType === "arraybuffer" ? await resp.arrayBuffer() : await resp.json();
+      // 6. 解析返回数据（void 接口可能返回空 body，避免 resp.json() 抛 SyntaxError）
+      const data: any =
+        reqConfig.responseType === "arraybuffer"
+          ? await resp.arrayBuffer()
+          : await this.parseJsonBody(resp);
 
       // 7. 应用响应拦截器
       return await this.applyResponseInterceptors(data);
     } catch (error) {
-      return Promise.reject(error);
+      if (timer) clearTimeout(timer);
+      // 网络错误 / 超时同样附加请求上下文（HTTP 状态错误已在上面附加，此处不覆盖）
+      const e = (error instanceof Error ? error : new Error(String(error))) as Error & {
+        method?: string;
+        url?: string;
+      };
+      if (e.url == null) {
+        e.method = reqConfig.method;
+        e.url = fullUrl.toString();
+      }
+      return Promise.reject(e);
     }
   }
 
@@ -193,6 +265,22 @@ export class HttpClient {
    */
   public upload<T>(url: string, data: FormData, config: Omit<HttpParams, "method" | "data"> = {}): Promise<T> {
     return this.request<T>(url, { ...config, method: "POST", data });
+  }
+
+  /**
+   * 解析 JSON 响应体；空 body 视为成功（与 im-message void 接口 / 网关空响应对齐）
+   */
+  private async parseJsonBody(resp: Response): Promise<any> {
+    const text = await resp.text();
+    if (!text.trim()) {
+      return { code: 200, message: "", timestamp: Date.now(), data: null };
+    }
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      const hint = e instanceof Error ? e.message : String(e);
+      throw new Error(`[HttpClient] 响应 JSON 解析失败: ${hint}`);
+    }
   }
 
   /**

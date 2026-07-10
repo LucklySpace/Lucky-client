@@ -5,8 +5,9 @@
  */
 
 import { useLogger } from "@/hooks/useLogger";
-import { App } from "vue";
-import { AppError, ErrorCaptureConfig, ErrorSeverity, } from "./ErrorTypes";
+import type { App } from "vue";
+import type { AppError, ErrorCaptureConfig} from "./ErrorTypes";
+import { ErrorSeverity, } from "./ErrorTypes";
 
 /**
  * 用户友好的错误消息映射
@@ -105,7 +106,7 @@ class ErrorHandler {
     try {
       this.logError(error, operation, data);
     } catch (logError) {
-      console.error('日志记录失败:', logError)
+      this.logger.error("error-handler", "日志记录失败", logError);
     }
 
 
@@ -132,6 +133,12 @@ class ErrorHandler {
       errorInfo.severity = (error as AppError).severity;
     }
 
+    // HTTP 请求上下文（由 Http.ts 附加）：定位是哪个接口失败，弥补 async stack 只到 request() 的缺陷
+    for (const key of ["status", "method", "url"] as const) {
+      const v = (error as any)[key];
+      if (v != null) errorInfo[key] = v;
+    }
+
     if (data) {
       errorInfo.data = data;
     }
@@ -141,17 +148,20 @@ class ErrorHandler {
     }
 
     const operationLabel = operation || "未知操作";
+    // 关键信息内联到标题，避免被控制台折叠成 "Object" 而看不到真实原因
+    const compo = data?.component ? ` [${data.component}]` : "";
+    const detail = `${operationLabel}${compo} — ${error?.message ?? String(error)}`;
     if ("severity" in error) {
       const severity = (error as AppError).severity;
       const severityHandlers: Record<ErrorSeverity, () => void> = {
-        [ErrorSeverity.CRITICAL]: () => this.logger.prettyError("ErrorHandler", `致命错误: ${operationLabel}`, errorInfo),
-        [ErrorSeverity.HIGH]: () => this.logger.prettyError("ErrorHandler", `严重错误: ${operationLabel}`, errorInfo),
-        [ErrorSeverity.MEDIUM]: () => this.logger.prettyWarn("ErrorHandler", `警告: ${operationLabel}`, errorInfo),
-        [ErrorSeverity.LOW]: () => this.logger.prettyInfo("ErrorHandler", `信息: ${operationLabel}`, errorInfo)
+        [ErrorSeverity.CRITICAL]: () => this.logger.prettyError("error-handler", `致命错误：${detail}`, errorInfo),
+        [ErrorSeverity.HIGH]: () => this.logger.prettyError("error-handler", `严重错误：${detail}`, errorInfo),
+        [ErrorSeverity.MEDIUM]: () => this.logger.prettyWarn("error-handler", `警告：${detail}`, errorInfo),
+        [ErrorSeverity.LOW]: () => this.logger.prettyInfo("error-handler", `信息：${detail}`, errorInfo)
       };
       severityHandlers[severity]();
     } else {
-      this.logger.prettyError("ErrorHandler", `错误: ${operationLabel}`, errorInfo);
+      this.logger.prettyError("error-handler", `错误：${detail}`, errorInfo);
     }
   }
 

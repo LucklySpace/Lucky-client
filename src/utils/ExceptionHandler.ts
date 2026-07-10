@@ -1,3 +1,5 @@
+import { logger } from "@/hooks/useLogger";
+
 /**
  * 全局异常处理器
  * 类似 Java 的 @ExceptionHandler / @ControllerAdvice
@@ -67,13 +69,13 @@ export class ValidationError extends BusinessError {
 class ExceptionHandlerManager {
     private handlers: HandlerEntry[] = [];
     private defaultHandler: ErrorHandler = (err) => {
-        console.error("[ExceptionHandler] Unhandled error:", err);
+        logger.error("exception", "未处理的异常", err);
     };
-    private logger: any = console;
+    private logger: typeof logger = logger;
 
     /** 设置日志器 */
-    setLogger(logger: any): this {
-        this.logger = logger;
+    setLogger(customLogger: typeof logger): this {
+        this.logger = customLogger;
         return this;
     }
 
@@ -124,7 +126,7 @@ class ExceptionHandlerManager {
         try {
             await handler(error, context);
         } catch (handlerError) {
-            this.logger.error?.("[ExceptionHandler] Handler threw error:", handlerError);
+            this.logger.error("exception", "异常处理器执行失败", handlerError);
         }
     }
 
@@ -205,8 +207,9 @@ class ExceptionHandlerManager {
                         return await fn();
                     } catch (error) {
                         lastError = error as Error;
-                        this.logger.warn?.(
-                            `[ExceptionHandler] Attempt ${attempt}/${maxRetries} failed:`,
+                        this.logger.warn(
+                            "exception",
+                            `第 ${attempt}/${maxRetries} 次尝试失败`,
                             error
                         );
 
@@ -225,6 +228,7 @@ class ExceptionHandlerManager {
 
 /** 全局异常处理器实例 */
 export const ExceptionHandler = new ExceptionHandlerManager();
+ExceptionHandler.setLogger(logger);
 
 /** 便捷方法：安全执行（返回 undefined 作为 fallback） */
 export const safeExecute = ExceptionHandler.execute.bind(ExceptionHandler);

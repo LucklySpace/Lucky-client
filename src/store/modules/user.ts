@@ -1,6 +1,8 @@
 import api from "@/api/index";
+import { initDatabase } from "@/database";
 import defaultImg from "@/assets/avatar/default.jpg";
-import { StoresEnum } from "@/constants";
+import { Events, StoresEnum } from "@/constants";
+import { globalEventBus } from "@/hooks/useEventBus";
 import useCrypto from "@/hooks/useCrypto";
 import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
 import router from "@/router";
@@ -61,8 +63,12 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
     const accessToken = await tokenManager.getAccess();
     if (accessToken) {
       status.value = LoginStatus.LOGGED_IN;
-      // 可选：静默刷新用户信息
-      handleGetUserInfo(true);
+      // 从本地存储恢复 userId（数据库初始化需要）
+      const storedUserId = storage.get("userId");
+      if (storedUserId) {
+        userInfo.value.userId = storedUserId;
+      }
+      await handleGetUserInfo(true);
     }
   };
 
@@ -73,8 +79,6 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
     status.value = LoginStatus.LOGGING_IN;
     token.value = "";
     userInfo.value = {};
-    storage.remove("token");
-
     try {
       // 1. 网络请求
       const res: any = await api.Login(form);
@@ -90,12 +94,12 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
         tokenManager.set({
           accessToken: res.accessToken,
           refreshToken: res.refreshToken,
-          accessExpiresAt: res.accessExpiresAt || Date.now() + 7200000,
+          // 不再伪造 +2h：过期时间交由 TokenManager 依据 JWT exp 归一化
+          accessExpiresAt: res.accessExpiresAt,
           refreshExpiresAt: res.refreshExpiresAt
         }),
         (async () => {
           token.value = res.accessToken;
-          storage.set("token", res.accessToken);
           userInfo.value.userId = res.userId;
           wsUpdateToken(res.accessToken);
         })()
@@ -103,7 +107,10 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
 
       status.value = LoginStatus.LOGGED_IN;
 
-      // 3. 界面流转 (非阻塞)
+      // 3. 初始化本地数据库（需 userId 已可用）
+      await initDatabase(res.userId, { deferFTS: true });
+
+      // 4. 界面流转 (非阻塞)
       // 先加载数据，同时切换窗口，提升感知速度
       handleGetUserInfo();
       await switchWindowToMain();
@@ -128,7 +135,7 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
 
       if (uid && !force) {
         // 发送退出请求但不阻塞后续清理
-        safeExecute(() => api.LoginOut({ userId: uid }), { silent: true });
+        safeExecute(() => api.Logout(), { silent: true });
       }
 
       // 2. 清除本地凭证
@@ -162,12 +169,12 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
               tokenManager.set({
                 accessToken: res.accessToken,
                 refreshToken: res.refreshToken,
-                accessExpiresAt: res.accessExpiresAt || Date.now() + 7200000,
+                // 过期时间由 TokenManager 依据 JWT exp 归一化
+                accessExpiresAt: res.accessExpiresAt,
                 refreshExpiresAt: res.refreshExpiresAt
               }),
               (async () => {
                 token.value = res.accessToken;
-                storage.set("token", res.accessToken);
                 if (resolvedUserId) {
                   userInfo.value.userId = resolvedUserId;
                 }
@@ -187,6 +194,13 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
     if (reason) ElMessage.warning(reason);
     logout({ silent: true, force: true });
   };
+
+  // 令牌刷新彻底失败时（HTTP 401 兜底），统一走强制下线回登录，打破"过期卡死"死锁
+  globalEventBus.on(Events.SESSION_EXPIRED, () => {
+    if (status.value === LoginStatus.LOGGED_IN) {
+      forceLogout("登录已过期，请重新登录");
+    }
+  });
 
   // ==================== 数据获取 ====================
 
@@ -210,23 +224,35 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
   const fetchUserEmojis = async () => {
     const res: any = await api.GetUserEmojis({ userId: userId.value });
 
-    if (res) emojiPackIds.value = res;
+    // GetUserEmojis 现返回 StickerPackVo[]，提取 packId 供后续 GetEmojiPackInfo 逐个取详情
+    if (Array.isArray(res)) {
+      emojiPackIds.value = res.map((p: any) => p?.packId).filter(Boolean);
+    }
   };
 
   /** 更新用户信息 */
   const updateUserInfo = async (profile: Partial<UserInfo>) => {
-    const res = await safeExecute(() => api.UpdateUserInfo(profile));
+    const res = await safeExecute(() =>
+      api.UpdateUserInfo({
+        userId: userId.value,
+        name: profile.name,
+        avatar: profile.avatar,
+        gender: profile.gender,
+        birthday: profile.birthday,
+        location: profile.location,
+        selfSignature: profile.selfSignature,
+      })
+    );
     if (res) await handleGetUserInfo(true);
   };
 
   /** 更新用户头像 */
   const uploadAvatar = async (file: File) => {
-    const md5Str = await md5(file);
+    const md5Str = String(await md5(file));
     const formData = new FormData();
-    formData.append("identifier", md5Str);
     formData.append("file", file);
 
-    const res = await safeExecute(() => api.uploadAvatar(formData));
+    const res = await safeExecute(() => api.UploadAvatar(md5Str, formData));
     if (res) ElMessage.success("头像上传成功");
     return res;
   };

@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     v-model="dialogVisible"
-    :close-on-click-modal="false"
+    :closeOnClickModal="false"
     style="height: 480px"
     title="存储空间"
     width="500px"
@@ -16,20 +16,20 @@
           {{ $t("pages.settings.general.storage.description", { percent: info.usedPercent.toFixed(1) }) }}
         </div>
 
-        <!-- 存储空间进度条 -->
+        <!-- 存储空间进度条（展示整块磁盘的已用 / 可用比例） -->
         <div class="storage-progress">
           <div class="progress-bar">
-            <div :style="`width: ${info.usedPercent.toFixed(1)}%`" class="used-space"></div>
+            <div :style="`width: ${info.diskUsedPercent.toFixed(1)}%`" class="used-space"></div>
             <div class="free-space"></div>
           </div>
           <div class="progress-legend">
             <div class="legend-item">
               <span class="legend-color used"></span>
-              <span>{{ $t("pages.settings.general.storage.diskUsed") }}</span>
+              <span>{{ $t("pages.settings.general.storage.diskUsed") }}：{{ formatBytes(info.diskUsed) }}</span>
             </div>
             <div class="legend-item">
               <span class="legend-color free"></span>
-              <span>{{ $t("pages.settings.general.storage.diskFree") }}</span>
+              <span>{{ $t("pages.settings.general.storage.diskFree") }}：{{ formatBytes(info.diskFree) }}</span>
             </div>
           </div>
         </div>
@@ -46,7 +46,7 @@
               <div class="item-title">{{ $t("pages.settings.general.storage.chat.title") }}</div>
               <div class="item-size">{{ info.details.data.formatted }}</div>
             </div>
-            <el-button size="small" type="primary" @click="handleManageChat"
+            <el-button size="small" type="primary" :loading="chatClearing" @click="handleManageChat"
             >{{ $t("pages.settings.general.storage.chat.manage") }}
             </el-button>
           </div>
@@ -60,7 +60,7 @@
               <div class="item-title">{{ $t("pages.settings.general.storage.cache.title") }}</div>
               <div class="item-size">{{ info.details.cache.formatted }}</div>
             </div>
-            <el-button size="small" @click="handleClearCache"> {{ $t("pages.settings.general.storage.cache.clean") }}</el-button>
+            <el-button size="small" :loading="cacheClearing" @click="handleClearCache"> {{ $t("pages.settings.general.storage.cache.clean") }}</el-button>
           </div>
           <div class="item-desc">{{ $t("pages.settings.general.storage.cache.description") }}</div>
         </div>
@@ -81,28 +81,129 @@
 </template>
 
 <script lang="ts" setup>
+  import { ref } from "vue";
   import { useStorageSpace } from "@/hooks/useStorageSpace";
-import { ElMessage } from "element-plus";
+  import { useLogger } from "@/hooks/useLogger";
+  import { useMessageStore } from "@/store/modules/message";
+  import { appCacheDir, join } from "@tauri-apps/api/path";
+  import { readDir, remove } from "@tauri-apps/plugin-fs";
+  import { ElMessage, ElMessageBox } from "element-plus";
+  import { useI18n } from "vue-i18n";
 
-  const { info, formatBytes } = useStorageSpace();
+  const { info, refresh, formatBytes } = useStorageSpace();
+  const { t } = useI18n();
+  const logger = useLogger();
+  const messageStore = useMessageStore();
 
   const dialogVisible = ref(false);
+  const cacheClearing = ref(false);
+  const chatClearing = ref(false);
 
   const handleClose = () => {
     dialogVisible.value = false;
   };
 
-  const handleManageChat = () => {
-    ElMessage.info("管理聊天数据");
+  /**
+   * 管理（清空）聊天数据：清空本地全部聊天记录后刷新统计。
+   */
+  const handleManageChat = async () => {
+    if (chatClearing.value) return;
+    try {
+      await ElMessageBox.confirm(
+        t("pages.settings.general.storage.chat.confirm"),
+        t("components.dialog.title.warning"),
+        {
+          confirmButtonText: t("components.dialog.buttons.confirm"),
+          cancelButtonText: t("components.dialog.buttons.cancel"),
+          type: "warning"
+        }
+      );
+    } catch {
+      return; // 用户取消
+    }
+
+    chatClearing.value = true;
+    try {
+      const ok = await messageStore.handleClearAllMessage();
+      if (ok) {
+        ElMessage.success(t("components.dialog.clearChat.success"));
+        await refresh();
+      } else {
+        ElMessage.error(t("components.dialog.clearChat.failed"));
+      }
+    } catch (err) {
+      logger.error("plugin", "清空聊天数据失败", err);
+      ElMessage.error(t("components.dialog.clearChat.failed"));
+    } finally {
+      chatClearing.value = false;
+    }
   };
 
-  const handleClearCache = () => {
-    ElMessage.success("清理缓存成功");
+  /**
+   * 清理缓存：删除应用缓存目录下的全部条目（不影响数据库与聊天记录），随后刷新统计。
+   */
+  const handleClearCache = async () => {
+    if (cacheClearing.value) return;
+    try {
+      await ElMessageBox.confirm(
+        t("pages.settings.general.storage.cache.confirm"),
+        t("components.dialog.title.warning"),
+        {
+          confirmButtonText: t("components.dialog.buttons.confirm"),
+          cancelButtonText: t("components.dialog.buttons.cancel"),
+          type: "warning"
+        }
+      );
+    } catch {
+      return; // 用户取消
+    }
+
+    cacheClearing.value = true;
+    const loading = ElMessage({
+      message: t("pages.settings.general.storage.cache.cleaning"),
+      type: "info",
+      duration: 0
+    });
+    try {
+      const cacheDir = await appCacheDir();
+      const entries = await readDir(cacheDir);
+      if (entries.length === 0) {
+        ElMessage.info(t("pages.settings.general.storage.cache.empty"));
+        return;
+      }
+
+      let removed = 0;
+      for (const entry of entries) {
+        try {
+          const full = await join(cacheDir, entry.name);
+          await remove(full, { recursive: true });
+          removed++;
+        } catch (err) {
+          // 个别文件可能被占用，跳过并记录，保证整体尽力清理
+          logger.warn("plugin", `清理缓存条目失败：${entry.name}`, err);
+        }
+      }
+
+      if (removed > 0) {
+        ElMessage.success(t("pages.settings.general.storage.cache.cleanSuccess"));
+      } else {
+        ElMessage.error(t("pages.settings.general.storage.cache.cleanFailed"));
+      }
+      await refresh();
+    } catch (err) {
+      logger.error("plugin", "清理缓存失败", err);
+      ElMessage.error(t("pages.settings.general.storage.cache.cleanFailed"));
+    } finally {
+      loading.close();
+      cacheClearing.value = false;
+    }
   };
 
   // 打开对话框的方法
   const showDialog = () => {
     dialogVisible.value = true;
+    // 每次打开时刷新，保证统计数据最新
+    void refresh();
   };
 
   // 暴露方法给父组件

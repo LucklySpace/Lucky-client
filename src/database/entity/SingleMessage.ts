@@ -1,5 +1,5 @@
 import { MessageType } from "@/constants";
-import { Column, Entity, FTS5, PrimaryKey } from "../orm/annotation/Decorators";
+import { Column, Entity, FTS5, Index, PrimaryKey } from "../orm/annotation/Decorators";
 import BaseEntity from "../orm/BaseEntity";
 
 /**
@@ -14,6 +14,9 @@ import BaseEntity from "../orm/BaseEntity";
   match_field: "messageBody",
   nested_match_field: "text"
 })
+// 私聊历史按会话双方查询并按时间排序；两向复合索引覆盖 OR 两分支
+@Index(["fromId", "toId", "messageTime"])
+@Index(["toId", "fromId", "messageTime"])
 @Entity("single_message")
 export default class SingleMessage extends BaseEntity {
   @PrimaryKey(false)

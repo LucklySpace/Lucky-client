@@ -1,7 +1,8 @@
 import api from "@/api/index";
 import { Events, MAX_REMARK_LEN, MessageType, StoresEnum } from "@/constants";
 import { useMappers } from "@/database";
-import Chats from "@/database/entity/Chats";
+import { toFriendEntities, toGroupEntities } from "@/database/sync/toEntity";
+import type Chats from "@/database/entity/Chats";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useChatStore } from "@/store/modules/chat";
 import { useMessageStore } from "@/store/modules/message";
@@ -10,14 +11,14 @@ import { computed, ref } from "vue";
 import { useUserStore } from "./user";
 
 // mappers（DB 操作）
-const { friendsMapper, chatsMapper } = useMappers();
+const { friendsMapper, groupsMapper } = useMappers();
 
 // 定义联系人接口
 interface Friend {
   userId: string;
   friendId: string;
   name: string;
-  remark?: string;
+  alias?: string;
   avatar?: string;
   location?: string;
   flag?: number;
@@ -47,7 +48,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
    * @returns 所有会话未读消息的总和
    */
   const getTotalNewFriends = computed(() =>
-    ignore.value ? newFriends.value.filter(c => c.approveStatus == 0).length ?? 0 : 0
+    ignore.value ? newFriends.value.filter(c => Number(c.approveStatus) === 0).length ?? 0 : 0
   );
 
   // 当前用户id
@@ -61,13 +62,12 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
    * @param remark 备注
    * @returns 请求结果
    */
-  const handleAddContact = async (friend: Friend, message: string, remark: string = "") => {
+  const handleAddContact = async (friend: Friend, message: string, _remark: string = "") => {
     return (
       (await api.RequestContact({
-        fromId: storage.get("userId"),
+        fromId: getOwnerId.value,
         toId: friend.friendId,
         message,
-        remark
       })) || []
     );
   };
@@ -98,7 +98,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
         throw new Error("会话信息不能为空");
       }
 
-      logger.info("开始删除联系人", { chatId: chat.chatId, chatType: chat.chatType });
+      logger.info("friends", "开始删除联系人", { chatId: chat.chatId, chatType: chat.chatType });
 
       // 当前会话为单聊
       if (chat.chatType === MessageType.SINGLE_MESSAGE.code) {
@@ -115,7 +115,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
           await friendsMapper.deleteById(chat.toId, "friendId");
           await friendsMapper.deleteFTSById?.(chat.toId as any);
         } catch (error) {
-          logger.error("删除联系人数据失败", error);
+          logger.error("friends", "删除联系人数据失败", error);
         }
 
         // 本地联系人列表即时更新
@@ -128,13 +128,13 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
             shipInfo.value = {};
           }
         } catch (error) {
-          logger.warn("更新本地联系人列表失败", error);
+          logger.warn("friends", "更新本地联系人列表失败", error);
         }
 
         // 异步重载联系人以与服务端对齐（非阻塞）
-        loadContacts().catch(err => logger.warn("重载联系人列表失败", err));
+        loadContacts().catch(err => logger.warn("friends", "重载联系人列表失败", err));
 
-        logger.info("删除单聊联系人成功", { toId: chat.toId });
+        logger.info("friends", "删除单聊联系人完成", { toId: chat.toId });
       } else {
         // 退出群聊
         await api.QuitGroups({ userId: getOwnerId.value, groupId: chat.toId });
@@ -147,6 +147,8 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
 
         // 本地群列表即时更新
         try {
+          await groupsMapper.deleteById(chat.toId, "groupId");
+          await groupsMapper.deleteFTSById?.(chat.toId as any);
           const gIdx = groups.value.findIndex((g: any) => String(g.groupId) === String(chat.toId));
           if (gIdx !== -1) {
             groups.value.splice(gIdx, 1);
@@ -155,24 +157,24 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
             shipInfo.value = {};
           }
         } catch (error) {
-          logger.warn("更新本地群列表失败", error);
+          logger.warn("friends", "更新本地群列表失败", error);
         }
 
         // 异步刷新群列表
-        loadGroups().catch(err => logger.warn("重载群列表失败", err));
+        loadGroups().catch(err => logger.warn("friends", "重载群列表失败", err));
 
-        logger.info("退出群聊成功", { groupId: chat.toId });
+        logger.info("friends", "退出群聊完成", { groupId: chat.toId });
       }
 
       // 广播会话变更以便标题等订阅方清空展示
       try {
         globalEventBus.emit(Events.CHAT_CHANGED as any, { chatId: null } as any);
       } catch (error) {
-        logger.warn("广播会话变更事件失败", error);
+        logger.warn("friends", "广播会话变更事件失败", error);
       }
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : "删除联系人失败";
-      logger.error("删除联系人失败", error);
+      logger.error("friends", "删除联系人失败", error);
       throw new Error(errorMsg);
     }
   };
@@ -184,11 +186,13 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
   const loadNewFriends = async (): Promise<void> => {
     try {
       const newList = (await api.GetNewFriends({
-        userId: storage.get("userId")
+        userId: getOwnerId.value
       })) || [];
 
-      if (!Array.isArray(newList) || newList.length === 0) {
-        logger.debug("好友申请列表无更新");
+      // 全量快照：非数组视为异常跳过；空数组是权威的“无申请”，需清空本地
+      // （否则处理完最后一条申请后，实时通知触发的刷新无法清除旧列表）
+      if (!Array.isArray(newList)) {
+        logger.debug("friends", "好友申请列表响应非数组，跳过");
         return;
       }
 
@@ -197,12 +201,14 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
       }
 
       newFriends.value = [...newList].sort((a, b) => {
-        return (b.createTime || 0) - (a.createTime || 0);
+        const ta = Number((a as { createTime?: number }).createTime) || 0;
+        const tb = Number((b as { createTime?: number }).createTime) || 0;
+        return tb - ta;
       });
 
-      logger.info("好友申请列表加载成功", { count: newList.length });
+      logger.info("friends", "好友申请列表加载完成", { count: newList.length });
     } catch (error) {
-      logger.error("加载好友申请列表失败", error);
+      logger.error("friends", "好友申请列表加载失败", error);
       throw error;
     }
   };
@@ -212,21 +218,41 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
    * @throws 查询失败时抛出错误
    */
   const loadGroups = async (): Promise<void> => {
-    try {
-      const newList = (await api.GetGroups({
-        userId: storage.get("userId")
-      })) || [];
+    const ownerId = getOwnerId.value;
+    if (!ownerId) return;
 
-      if (!Array.isArray(newList) || newList.length === 0) {
-        logger.debug("群列表无更新");
+    try {
+      const newList = (await api.GetGroups({ userId: ownerId })) ?? [];
+
+      // 服务端 groups() 返回全量快照：非数组视为异常跳过；数组即权威集合，
+      // 需以之为准对账——upsert 现存群 + 删除本地多余群（退群/解散/被踢的被动方也能即时消失，空数组则清空）
+      if (!Array.isArray(newList)) {
+        logger.debug("friends", "群列表响应非数组，跳过");
         return;
       }
 
-      groups.value = [...newList];
-      logger.info("群列表加载成功", { count: newList.length });
+      const rows = toGroupEntities(newList);
+      if (rows.length > 0) {
+        await groupsMapper.batchInsertOrUpdate(rows);
+        await groupsMapper.batchInsertOrUpdateFTS(rows);
+      }
+
+      const serverIds = new Set(rows.map((r: any) => String(r.groupId)));
+      const local = (await groupsMapper.selectList()) ?? [];
+      const staleIds = local
+        .map((g: any) => String(g.groupId))
+        .filter((id: string) => id && !serverIds.has(id));
+      for (const id of staleIds) {
+        await groupsMapper.deleteById(id, "groupId");
+        await groupsMapper.deleteFTSById?.(id as any);
+      }
+
+      logger.info("friends", "群列表加载完成", { count: rows.length, removed: staleIds.length });
     } catch (error) {
-      logger.error("加载群列表失败", error);
+      logger.error("friends", "群列表加载失败", error);
       throw error;
+    } finally {
+      groups.value = (await groupsMapper.selectList()) ?? [];
     }
   };
 
@@ -235,31 +261,34 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
    * @throws 查询失败时抛出错误
    */
   const loadContacts = async (): Promise<void> => {
+    const ownerId = getOwnerId.value;
+    if (!ownerId) return;
 
-    friendsMapper.findLast().then(async (last) => {
-
+    try {
+      const last = await friendsMapper.findLast();
       const sequence = last?.[0]?.sequence ?? 0;
 
-      const newList = (await api.GetContacts({
-        userId: storage.get("userId"),
-        sequence
-      })) || [];
+      const newList =
+        (await api.GetContacts({
+          userId: ownerId,
+          sequence,
+        })) ?? [];
 
-      if (!newList || !Array.isArray(newList) || newList.length === 0) {
-        logger.prettyDebug("好友列表无更新");
+      if (!Array.isArray(newList) || newList.length === 0) {
+        logger.prettyDebug("friends", "联系人列表无更新");
         return;
       }
 
-      await friendsMapper.batchInsertOrUpdate(newList);
-      await friendsMapper.batchInsertOrUpdateFTS(newList);
-
-      logger.prettyInfo("好友列表加载成功", { count: newList.length });
-
-    }).catch(error => {
-      logger.prettyError("好友列表加载失败", error);
-    }).finally(async () => {
-      contacts.value = await friendsMapper.selectList() ?? [];
-    });
+      const rows = toFriendEntities(ownerId, newList);
+      await friendsMapper.batchInsertOrUpdate(rows);
+      await friendsMapper.batchInsertOrUpdateFTS(rows);
+      logger.prettyInfo("friends", "联系人列表加载完成", { count: rows.length });
+    } catch (error) {
+      logger.prettyError("friends", "联系人列表加载失败", error);
+      throw error;
+    } finally {
+      contacts.value = (await friendsMapper.selectList()) ?? [];
+    }
   };
 
   /**
@@ -269,10 +298,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
    */
   const handleSearchFriendInfo = async (keyword: string) => {
     return (
-      (await api.SearchContactInfoList({
-        fromId: storage.get("userId"),
-        keyword
-      })) || {}
+      (await api.SearchContactInfoList({ keyword })) || []
     );
   };
 
@@ -284,7 +310,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
   const handleGetContactInfo = async (toId: string) => {
     return (
       (await api.GetContactInfo({
-        fromId: storage.get("userId"),
+        fromId: getOwnerId.value,
         toId
       })) || {}
     );
@@ -298,51 +324,29 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
     if (!friendId || !next) return;
     if (next.length > MAX_REMARK_LEN) throw new Error('REMARK_TOO_LONG');
 
-    const currentRemark = (shipInfo.value && shipInfo.value.friendId === friendId ? shipInfo.value.remark :
-      (contacts.value?.find?.((c: any) => c?.friendId === friendId)?.remark)) || "";
-    if (String(currentRemark || "").trim() === next) return;
+    const currentAlias = (shipInfo.value && String(shipInfo.value.friendId) === String(friendId) ? shipInfo.value.alias :
+      (contacts.value?.find?.((c: any) => String(c?.friendId) === String(friendId))?.alias)) || "";
+    if (String(currentAlias || "").trim() === next) return;
 
-    await api.updateFriendRemark({ fromId: getOwnerId.value, toId: friendId, remark: next });
-
-    await promiseTry(async () => {
-      const idx = contacts.value.findIndex((c: any) => c?.friendId === friendId);
-      if (idx !== -1) contacts.value[idx].remark = next;
-      if (shipInfo.value && shipInfo.value.friendId === friendId) shipInfo.value.remark = next;
-    }).catch(() => undefined);
+    await api.UpdateFriendRemark({ fromId: getOwnerId.value, toId: friendId, remark: next });
 
     await promiseTry(async () => {
-      const idx = chatMessageStore.chatList.findIndex(
-        (c: any) => c?.chatType === MessageType.SINGLE_MESSAGE.code && String(c?.toId) === String(friendId)
-      );
-      if (idx !== -1) {
-        const chat = chatMessageStore.chatList[idx];
-        chat.name = next;
-        await chatsMapper.updateById(chat.chatId, { name: next } as Chats);
-        await chatsMapper.insertOrUpdateFTS({ chatId: chat.chatId, name: next } as any);
-      }
-      if (
-        chatMessageStore.currentChat &&
-        chatMessageStore.currentChat.chatType === MessageType.SINGLE_MESSAGE.code &&
-        String(chatMessageStore.currentChat.toId) === String(friendId)
-      ) {
-        const currentChat = chatMessageStore.currentChat;
-        (currentChat as any).name = next;
-        await promiseTry(() => {
-          globalEventBus.emit(Events.CHAT_CHANGED as any, {
-            chatId: currentChat.chatId,
-            name: next,
-            notification: (currentChat as any)?.notification
-          });
-        }).catch(() => undefined);
-      }
+      const idx = contacts.value.findIndex((c: any) => String(c?.friendId) === String(friendId));
+      if (idx !== -1) contacts.value[idx].alias = next;
+      if (shipInfo.value && String(shipInfo.value.friendId) === String(friendId)) shipInfo.value.alias = next;
     }).catch(() => undefined);
+
+    await chatMessageStore.handleUpdateChatMeta(
+      { toId: friendId, chatType: MessageType.SINGLE_MESSAGE.code },
+      { name: next }
+    );
 
     await promiseTry(() => {
-      globalEventBus.emit(Events.FRIEND_REMARK_UPDATED as any, { friendId, remark: next } as any);
+      globalEventBus.emit(Events.FRIEND_REMARK_UPDATED as any, { friendId, alias: next } as any);
     }).catch(() => undefined);
 
     await promiseTry(async () => {
-      await friendsMapper.updateById(friendId, { remark: next } as any);
+      await friendsMapper.updateById(friendId, { alias: next } as any);
     }).catch(() => undefined);
   };
 

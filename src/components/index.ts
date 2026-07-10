@@ -6,7 +6,7 @@ import Pagination from "@/components/Pagination/index.vue";
 import ContextMenu from "@/components/ContextMenu/index.vue";
 
 
-import { App } from "vue";
+import type { App } from "vue";
 
 
 /**

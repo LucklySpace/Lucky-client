@@ -1,6 +1,6 @@
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { logger } from "@/hooks/useLogger";
 import { StoresEnum } from "@/constants/index";
-import { closeWindow, getWindow, showAndFocus, withWindow } from "@/windows/utils";
+import { closeWindow, createWebviewWindow, destroyWindow, getWindow, showAndFocus, withWindow } from "@/windows/utils";
 
 /**
  * 创建截屏界面
@@ -16,13 +16,13 @@ export async function CreateRecordWindow(width: number, height: number) {
 
     // 关闭已有窗口，防止重复创建
     if (existingWindow) {
-      await closeWindow(StoresEnum.RECORD);
+      await destroyWindow(StoresEnum.RECORD);
     }
 
     // 最小化主窗口
     await mainWindow?.minimize();
 
-    const webview = new WebviewWindow(StoresEnum.RECORD, {
+    const webview = await createWebviewWindow(StoresEnum.RECORD, {
       url: "/record",
       width: width,
       height: height,
@@ -39,44 +39,30 @@ export async function CreateRecordWindow(width: number, height: number) {
       visible: false
     });
 
-    webview.once("tauri://webview-created", async () => {
-      console.log("录屏窗口已创建");
-      try {
-        // 设置窗口属性
-        await webview.setAlwaysOnTop(true);
-        await webview.setFullscreen(true);
-        // await webview.setSkipTaskbar(true);
-        // await webview.setIgnoreCursorEvents(true);
+    logger.debug("record", "录屏窗口已创建");
 
-        // 显示并聚焦窗口
-        await webview.show();
-        await webview.setFocus();
+    await webview.setAlwaysOnTop(true);
+    await webview.setFullscreen(true);
+    await webview.show();
+    await webview.setFocus();
 
-        console.log("录屏窗口配置完成");
-      } catch (setupError) {
-        console.error("录屏窗口配置失败:", setupError);
-      }
-    });
+    logger.debug("record", "录屏窗口配置完成");
 
-    webview.once("tauri://webview-close", async () => {
-      console.log("录屏窗口正在关闭");
+    void webview.onCloseRequested(async () => {
+      logger.debug("record", "录屏窗口正在关闭");
       try {
         // 恢复主窗口
         await showAndFocus(StoresEnum.MAIN);
-        console.log("主窗口已恢复");
+        logger.debug("record", "主窗口已恢复");
       } catch (restoreError) {
-        console.error("恢复主窗口失败:", restoreError);
+        logger.error("record", "恢复主窗口失败", restoreError);
       }
-    });
-
-    // 监听窗口错误
-    webview.once("tauri://error", error => {
-      console.error("录屏窗口错误:", error);
     });
 
     return webview;
   } catch (error) {
-    console.error("创建录屏窗口失败:", error);
+    logger.error("record", "创建录屏窗口失败", error);
+    await showAndFocus(StoresEnum.MAIN);
     throw error;
   }
 }
@@ -89,12 +75,12 @@ export const CloseRecordWindow = async () => {
     const closed = await closeWindow(StoresEnum.RECORD);
     if (closed) {
       await showAndFocus(StoresEnum.MAIN);
-      console.log("录屏窗口已关闭，主窗口已恢复");
+      logger.debug("record", "录屏窗口已关闭，主窗口已恢复");
       return;
     }
-    console.warn("录屏窗口不存在或已关闭");
+    logger.warn("record", "录屏窗口不存在或已关闭");
   } catch (error) {
-    console.error("关闭录屏窗口失败:", error);
+    logger.error("record", "关闭录屏窗口失败", error);
   }
 };
 
@@ -104,9 +90,9 @@ export const CloseRecordWindow = async () => {
 export const HideRecordWindow = async () => {
   try {
     const ok = await withWindow(StoresEnum.RECORD, win => win.hide());
-    if (!ok) console.warn("录屏窗口不存在，无法隐藏");
+    if (!ok) logger.warn("record", "录屏窗口不存在，无法隐藏");
   } catch (error) {
-    console.error("隐藏录屏窗口失败:", error);
+    logger.error("record", "隐藏录屏窗口失败", error);
   }
 };
 
@@ -120,9 +106,9 @@ export const ShowRecordWindow = async () => {
       await win.setFocus();
       await win.setAlwaysOnTop(true);
     });
-    if (!ok) console.warn("录屏窗口不存在，无法显示");
+    if (!ok) logger.warn("record", "录屏窗口不存在，无法显示");
   } catch (error) {
-    console.error("显示录屏窗口失败:", error);
+    logger.error("record", "显示录屏窗口失败", error);
   }
 };
 

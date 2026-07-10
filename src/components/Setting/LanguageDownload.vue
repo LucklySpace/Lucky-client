@@ -3,13 +3,13 @@
     v-model="visible"
     :title="$t('pages.settings.general.language.download')"
     width="600px"
-    :close-on-click-modal="false"
+    :closeOnClickModal="false"
   >
     <div class="language-download-container">
       <!-- 加载状态 -->
       <div v-if="loading" class="loading-container">
         <el-icon class="is-loading">
-          <loading />
+          <Loading />
         </el-icon>
         <span>{{ $t("common.status.loading") }}...</span>
       </div>
@@ -84,7 +84,7 @@
     <template #footer>
       <el-button @click="visible = false">{{ $t("common.actions.cancel") }}</el-button>
       <el-button type="primary" @click="handleRefresh">
-        <el-icon><refresh /></el-icon>
+        <el-icon><Refresh /></el-icon>
         {{ $t("common.actions.refresh") }}
       </el-button>
     </template>
@@ -94,6 +94,7 @@
 <script lang="ts" setup>
   import { useI18n } from "@/i18n";
 import { useLanguageManager, type LanguagePackMeta } from "@/i18n/LanguageManager";
+import { useLogger } from "@/hooks/useLogger";
 import { Loading, Refresh } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { computed, ref } from "vue";
@@ -117,6 +118,7 @@ import { computed, ref } from "vue";
 
   const languageManager = useLanguageManager();
   const { loadLocaleOptions } = useI18n();
+  const logger = useLogger();
 
   /**
    * 合并可用语言和已安装语言，生成 UI 数据
@@ -193,7 +195,7 @@ import { computed, ref } from "vue";
       installedLanguages.value = installed;
     } catch (error) {
       ElMessage.error("加载语言列表失败");
-      console.error(error);
+      logger.error("plugin", "加载语言列表失败", error);
     } finally {
       loading.value = false;
     }
@@ -219,7 +221,7 @@ import { computed, ref } from "vue";
       }
     } catch (error) {
       ElMessage.error(`${lang.name} 下载失败`);
-      console.error(error);
+      logger.error("plugin", "下载语言包失败", error);
     } finally {
       downloadingLangs.value.delete(lang.locale);
       delete downloadProgress.value[lang.locale];

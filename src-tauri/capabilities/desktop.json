@@ -1,14 +1,29 @@
 {
+  "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-capability",
+  "description": "Desktop-only permissions for APIs that are unavailable on mobile.",
   "platforms": [
     "macOS",
     "windows",
     "linux"
   ],
   "windows": [
-    "main"
+    "main",
+    "preview",
+    "preview_media",
+    "preview_file",
+    "call",
+    "callaccept",
+    "notify",
+    "screen",
+    "record",
+    "overlay"
   ],
   "permissions": [
-    "positioner:default"
+    "positioner:default",
+    "global-shortcut:allow-is-registered",
+    "global-shortcut:allow-register",
+    "global-shortcut:allow-unregister",
+    "global-shortcut:allow-unregister-all"
   ]
 }

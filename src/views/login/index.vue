@@ -1,11 +1,7 @@
 <template>
   <div class="login-head">
-    <el-row style="height: 30px">
-      <el-col :span="20" data-tauri-drag-region></el-col>
-      <el-col :span="4">
-        <system :maxVisible="false" about-visible />
-      </el-col>
-    </el-row>
+    <!-- 窗口控制交给原生装饰（macOS 交通灯 Overlay），此处仅作拖动区 -->
+    <el-row style="height: 30px" data-tauri-drag-region></el-row>
   </div>
 
   <div class="login-control no-select">
@@ -15,13 +11,14 @@
       </div>
 
       <!-- 用户名登录表单 -->
-      <el-form v-if="loginType === 'form'" ref="loginForms" v-model="loginForm" label-position="top" label-width="60px">
+      <el-form v-if="loginType === 'form'" ref="loginForms" v-model="loginForm" labelPosition="top" labelWidth="60px">
         <el-form-item :label="$t('pages.login.form.username')" prop="userId">
           <el-input v-model="loginForm.principal" :placeholder="$t('pages.login.placeholder.username')" type="text"></el-input>
         </el-form-item>
         <el-form-item :label="$t('pages.login.form.password')" prop="password">
-          <el-input v-model="loginForm.credentials" :placeholder="$t('pages.login.placeholder.password')" show-password
-            type="password" @keyup.enter.native="login"></el-input>
+          <el-input
+v-model="loginForm.credentials" :placeholder="$t('pages.login.placeholder.password')" showPassword
+            type="password" @keyup.enter="login"></el-input>
         </el-form-item>
 
         <a href="#" style="float: right" @click.prevent="selectForm('sms')">{{ $t("pages.login.methods.phone") }}</a>
@@ -34,15 +31,17 @@
       </el-form>
 
       <!-- 手机登录表单 -->
-      <el-form v-if="loginType === 'sms'" ref="loginForms" v-model="loginForm" label-position="top" label-width="60px">
+      <el-form v-if="loginType === 'sms'" ref="loginForms" v-model="loginForm" labelPosition="top" labelWidth="60px">
         <el-form-item :label="$t('pages.login.form.phoneNumber')" prop="principal">
           <el-input v-model="loginForm.principal" :placeholder="$t('pages.login.placeholder.phoneNumber')" type="text"></el-input>
         </el-form-item>
         <el-form-item :label="$t('pages.login.form.code')" prop="credentials">
-          <el-input v-model="loginForm.credentials" :placeholder="$t('pages.login.placeholder.code')" type="text"
-            @keyup.enter.native="login">
+          <el-input
+v-model="loginForm.credentials" :placeholder="$t('pages.login.placeholder.code')" type="text"
+            @keyup.enter="login">
             <template #append>
-              <el-button :disabled="isDisabled" :style="`color: var(--el-color-primary)`" type="primary"
+              <el-button
+:disabled="isDisabled" :style="`color: var(--el-color-primary)`" type="primary"
                 @click.prevent="sendSmsCode">
                 {{ buttonText }}
               </el-button>
@@ -57,7 +56,7 @@
       </el-form>
 
       <!-- 扫码登录表单 -->
-      <el-form v-if="loginType === 'scan'" ref="loginForms" label-position="top">
+      <el-form v-if="loginType === 'scan'" ref="loginForms" labelPosition="top">
         <el-form-item prop="scan">
           <div style="margin: 0 auto; margin-bottom: 20px; font-size: 16px">{{ $t("pages.login.methods.qrcode") }}</div>
           <div class="qr-code">
@@ -81,7 +80,6 @@
 import api from "@/api";
 import defaultImg from '@/assets/img/icon1.png';
 import svgIcon from "@/components/SvgIcon/index.vue";
-import system from "@/components/System/index.vue";
 import { useUserStore } from "@/store/modules/user";
 import RSA from "@/utils/Auth";
 import { ElMessage } from "element-plus";
@@ -91,6 +89,7 @@ const { t } = useI18n();
 // RSA 加密实例（单例复用）
 const rsa = new RSA();
 const userStore = useUserStore();
+const log = useLogger();
 
 // 登录方式，默认是用户名登录
 const loginType = ref<"form" | "sms" | "scan">("form");
@@ -110,10 +109,10 @@ const initPublicKey = async (): Promise<boolean> => {
       isPublicKeyReady.value = true;
       return true;
     }
-    console.warn("获取公钥失败：响应数据无效");
+    log.warn("login", "获取公钥失败：响应数据无效");
     return false;
   } catch (error) {
-    console.error("获取公钥失败：", error);
+    log.error("login", "获取公钥失败", error);
     ElMessage.error(t("pages.login.messages.failed") || "初始化失败，请刷新重试");
     return false;
   }
@@ -255,7 +254,7 @@ const login = async () => {
     await userStore.login(formData);
   } catch (error: any) {
     // 错误已在 store 中处理
-    console.error("登录失败：", error);
+    log.error("login", "登录失败", error);
   } finally {
     loginLoading.value = false;
   }
@@ -280,7 +279,7 @@ const sendSmsCode = async () => {
     ElMessage.success(t("pages.login.messages.success") || "验证码已发送");
     startSmsCountdown();
   } catch (error) {
-    console.error("发送验证码失败：", error);
+    log.error("login", "发送验证码失败", error);
     ElMessage.error(t("pages.login.messages.codeSendFailed") || "发送验证码失败");
   }
 };
@@ -307,7 +306,7 @@ const requestQRCode = async () => {
       ElMessage.error(t("pages.login.qrcode.error"));
     }
   } catch (error) {
-    console.error("获取二维码失败：", error);
+    log.error("login", "获取二维码失败", error);
     ElMessage.error(t("pages.login.qrcode.error"));
   }
 };
@@ -354,13 +353,13 @@ const startQRCodePolling = (code: string) => {
           try {
             await userStore.login(formData);
           } catch (error) {
-            console.error("扫码登录失败：", error);
+            log.error("login", "扫码登录失败", error);
           }
         }
       };
       await statusHandlers[result.status]?.();
     } catch (error) {
-      console.error("检查二维码状态失败：", error);
+      log.error("login", "检查二维码状态失败", error);
       // 网络错误不中断轮询，继续尝试
     }
   }, 3000);

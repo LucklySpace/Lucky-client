@@ -1,16 +1,29 @@
 <template>
   <div v-if="showBanner" class="group-notice-banner" role="button" @click="openDialog">
-    <i class="iconfont icon-gonggao" aria-hidden="true"></i>
-    <span class="prefix">【 {{ t('business.group.notice.prefix') }} 】</span>
+    <span class="notice-icon">
+      <i class="iconfont icon-gonggao" aria-hidden="true"></i>
+    </span>
+    <span class="prefix">{{ t('business.group.notice.prefix') }}</span>
     <span class="text" :title="oneLineText">{{ oneLineText }}</span>
+    <span class="action">{{ t("business.group.notice.view") }}</span>
   </div>
 
-  <el-dialog v-model="dialogVisible" :title="$t('business.group.notice.title')" width="520px" @close="markRead">
-    <div class="notice-content">
-      <pre class="content">{{ fullText }}</pre>
+  <el-dialog
+    v-model="dialogVisible"
+    :title="t('business.group.notice.title')"
+    width="480px"
+    align-center
+    append-to-body
+    :close-on-click-modal="false"
+    class="group-notice-view-dialog"
+    @close="markRead"
+  >
+    <div class="notice-view">
+      <pre v-if="fullText" class="notice-text">{{ fullText }}</pre>
+      <div v-else class="notice-empty">{{ t("business.group.notice.empty") }}</div>
     </div>
     <template #footer>
-      <el-button type="primary" @click="closeAndRead">{{ $t("business.group.notice.confirm") }}</el-button>
+      <el-button type="primary" @click="closeAndRead">{{ t("business.group.notice.confirm") }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -42,6 +55,7 @@ const isGroupChat = computed(() => {
 });
 
 const chatId = computed(() => chatStore.currentChat?.chatId || chatStore.currentChat?.id);
+const groupId = computed(() => chatStore.currentChat?.toId);
 
 const fullText = computed(() => {
   const fromChat = (chatStore.currentChat?.notification || "").toString();
@@ -101,13 +115,18 @@ function handleChatChanged() {
 }
 
 function handleNoticeChanged(payload?: NoticePayload) {
-  const cid = chatId.value;
-  const target = payload?.chatId ?? payload?.groupId;
-  if (!cid || (target && String(target) !== String(cid))) return;
-  if (payload?.content) {
-    currentText.value = String(payload.content);
-    readFlag.value = false; // 新公告到来，允许再次显示
-  }
+  if (!payload) return;
+  const currentChatId = chatId.value;
+  const currentGroupId = groupId.value;
+  const targetChatId = payload.chatId;
+  const targetGroupId = payload.groupId;
+  if (!currentChatId && !currentGroupId) return;
+  if (targetChatId && currentChatId && String(targetChatId) !== String(currentChatId)) return;
+  if (!targetChatId && targetGroupId && currentGroupId && String(targetGroupId) !== String(currentGroupId)) return;
+  if (!Object.prototype.hasOwnProperty.call(payload, "content")) return;
+
+  currentText.value = String(payload.content ?? "").trim();
+  readFlag.value = !currentText.value; // 清空公告时立即隐藏；新公告到来允许展示
 }
 
 onMounted(() => {
@@ -123,31 +142,46 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .group-notice-banner {
-  /* 可配置两侧留白，不撑破父容器 */
   --notice-gap: 10px;
 
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  /* 留白通过 margin 实现，同时缩小自身宽度抵消，避免横向滚动条 */
+  gap: 9px;
+  padding: 9px 12px;
   width: calc(100% - var(--notice-gap) * 2);
   margin: 6px var(--notice-gap) 8px;
   box-sizing: border-box;
-  /* 内边距/边框计入宽度，避免溢出 */
   overflow: hidden;
-  /* 防止横向滚动条 */
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 13px;
-  background: #dddddd1c;
-  color: #1f2d3d;
-  border: 1px solid var(--header-border-bottom-color);
+  background: #fff8eb;
+  color: #3d3d3d;
+  border: 1px solid #f3ddba;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-/* 仅在消息内容容器内渲染，不使用 fixed，避免影响其它区域 */
+.group-notice-banner:hover {
+  background: #fff4dd;
+  border-color: #efcf98;
+}
+
+.group-notice-banner .notice-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: #d88b12;
+  background: #ffe8bd;
+  flex: 0 0 auto;
+}
+
 .group-notice-banner .prefix {
-  color: #409eff;
+  color: #a5670b;
+  font-weight: 500;
+  flex: 0 0 auto;
 }
 
 .group-notice-banner .text {
@@ -160,17 +194,40 @@ onBeforeUnmount(() => {
 
 .group-notice-banner .action {
   flex: 0 0 auto;
-  color: #409eff;
-  font-weight: 500;
+  color: #a5670b;
+  font-size: 12px;
 }
 
-.notice-content .content {
+:deep(.group-notice-view-dialog .el-dialog__body) {
+  padding: 16px 24px 6px !important;
+}
+
+.notice-view {
+  border: 1px solid var(--ui-border-light, #eceff3);
+  border-radius: 8px;
+  background: var(--ui-bg-muted, #fafbfc);
+  padding: 14px 16px;
+}
+
+.notice-text {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  line-height: 1.6;
-  max-height: 60vh;
-  /* 控制弹窗内高度，避免出现页面整体滚动条 */
+  line-height: 1.7;
+  min-height: 60px;
+  max-height: 52vh;
   overflow: auto;
+  color: var(--ui-text-primary, #30343b);
+  font: inherit;
+  font-size: 14px;
+}
+
+.notice-empty {
+  min-height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-text-placeholder, #c4cad3);
+  font-size: 14px;
 }
 </style>

@@ -1,8 +1,8 @@
-import "@/assets/style/scss/index.scss";
-import "@/assets/style/scss/setting.scss";
-import "@/assets/style/scss/theme.scss";
 import "element-plus/dist/index.css";
 import "element-plus/theme-chalk/dark/css-vars.css";
+import "@/assets/style/scss/theme.scss";
+import "@/assets/style/scss/index.scss";
+import "@/assets/style/scss/setting.scss";
 
 // 创建 vue web 容器
 import { createApp } from "vue";
@@ -10,7 +10,7 @@ import App from "./App.vue";
 
 // 全局错误处理
 import errorHandler from "./utils/ErrorHandler";
-import { ErrorCaptureConfig } from "./utils/ErrorTypes";
+import type { ErrorCaptureConfig } from "./utils/ErrorTypes";
 
 // 注册 i18n
 import { useI18n } from "@/i18n";
@@ -25,10 +25,13 @@ import directive from "@/directive";
 import components from "@/components/index";
 
 // 注册 自定义store
+import { logger } from "@/hooks/useLogger";
 import { getTauriStore } from "@/store/plugins/TauriStorage";
+import { boot } from "@/utils/logMessage";
 
 // 主题选择
 import { useThemeColor } from "@/hooks/useThemeColor";
+import { initPluginService } from "@/hooks/usePluginService";
 
 /**
  * 应用启动入口
@@ -52,7 +55,7 @@ async function bootstrap(): Promise<void> {
     try {
       await getTauriStore();
     } catch (error) {
-      console.error("初始化 Tauri Store 失败:", error);
+      logger.error("store", boot.fail("Tauri Store 初始化"), error);
     }
 
     // 使用插件和组件
@@ -66,7 +69,7 @@ async function bootstrap(): Promise<void> {
       await initI18n();
       app.use(i18n);
     } catch (error) {
-      console.error("初始化 i18n 失败:", error);
+      logger.error("i18n", boot.fail("国际化初始化"), error);
       throw error;
     }
 
@@ -74,15 +77,20 @@ async function bootstrap(): Promise<void> {
     try {
       useThemeColor();
     } catch (error) {
-      console.warn("初始化主题失败:", error);
+      logger.warn("theme", boot.fail("主题初始化"), error);
     }
+
+    // 预初始化插件服务（失败不阻塞主流程，设置页会再次尝试）
+    void initPluginService().catch(error => {
+      logger.warn("plugin", boot.fail("插件服务预初始化"), error);
+    });
 
     // 最后挂载应用
     app.mount("#app");
 
-    console.info("应用启动成功");
+    logger.prettySuccess("app", boot.done("应用启动"));
   } catch (error) {
-    console.error("应用启动失败:", error);
+    logger.prettyError("app", boot.fail("应用启动"), error);
     // 可以在这里显示错误提示界面
     document.body.innerHTML = `
       <div style="display: flex; align-items: center; justify-content: center; height: 100vh; font-family: Arial, sans-serif;">

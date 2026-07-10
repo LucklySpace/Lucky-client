@@ -42,7 +42,7 @@ export interface ExecutorOptions {
  *   在 addTask 时传入 { maxExecutionTime: 0 } 表示“无限制”。
  */
 
-function isFunction(v: any): v is Function {
+function isFunction(v: any): v is (...args: any[]) => unknown {
   return typeof v === "function";
 }
 
@@ -115,10 +115,10 @@ class IdleTaskExecutor {
         }
         const elapsed = performance.now() - start;
         if (typeof task.maxExecutionTime === "number" && task.maxExecutionTime > 0 && elapsed > task.maxExecutionTime) {
-          logger.warn(`Task ${task.id} exceeded maxExecutionTime (${task.maxExecutionTime}ms)`);
+          logger.warn("idle-task", `任务 ${task.id} 超出最大执行时间（${task.maxExecutionTime} ms）`);
         }
       } catch (err) {
-        logger.error(`Task ${task.id} execution failed:`, err);
+        logger.error("idle-task", `任务 ${task.id} 执行失败`, err);
       }
       // 微暂停，给主线程喘息
       await new Promise(resolve => setTimeout(resolve, this.options.minTaskInterval));
@@ -201,8 +201,7 @@ class IdleTaskExecutor {
     if ("cancelIdleCallback" in window) {
       try {
         (window as any).cancelIdleCallback(this.scheduledHandle);
-      } catch {
-      }
+      } catch { /* 取消失败可忽略 */ }
     } else {
       clearTimeout(this.scheduledHandle);
     }
@@ -254,7 +253,7 @@ class IdleTaskExecutor {
             await this.runWithTimeout(res, task.maxExecutionTime);
           }
         } catch (err) {
-          logger.error(`Task ${task.id} execution failed:`, err);
+          logger.error("idle-task", `任务 ${task.id} 执行失败`, err);
         }
 
         const elapsedCycle = performance.now() - cycleStart;
@@ -325,8 +324,8 @@ class IdleTaskExecutor {
     const len = heap.length;
     const item = heap[idx];
     while (true) {
-      let left = (idx << 1) + 1;
-      let right = left + 1;
+      const left = (idx << 1) + 1;
+      const right = left + 1;
       let smallest = idx;
       if (left < len && this.compare(heap[left], heap[smallest]) < 0) smallest = left;
       if (right < len && this.compare(heap[right], heap[smallest]) < 0) smallest = right;

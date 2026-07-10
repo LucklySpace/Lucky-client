@@ -1,11 +1,11 @@
-import { FTS5Config, Metadata } from "./annotation/Decorators";
-import { BaseMapper, PageResult } from "./BaseMapper";
+import { logger } from "@/hooks/useLogger";
+import type { FTS5Config} from "./annotation/Decorators";
+import { Metadata } from "./annotation/Decorators";
+import type { PageResult } from "./BaseMapper";
+import { BaseMapper } from "./BaseMapper";
 import { DatabaseManager } from "./core/DatabaseManager";
 import segmenter from "./core/Segmenter";
-import { QueryBuilder } from "./query/QueryBuilder";
-
-// 日志
-const log = useLogger();
+import type { QueryBuilder } from "./query/QueryBuilder";
 
 export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T> {
   protected fts5TableName: string;
@@ -91,7 +91,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
     try {
       return await this.fts5database.query<T>(sql, [keyword]);
     } catch (err) {
-      log?.colorLog?.("fts5", `searchFTS5 error: ${(err as any)?.message ?? err}`, "error");
+      logger.error("database", "FTS5 搜索失败", err);
       throw err;
     }
   }
@@ -117,7 +117,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
       const total = Array.isArray(cntRows) && cntRows.length > 0 ? Number(cntRows[0].cnt || 0) : 0;
       return { records: rows ?? [], total };
     } catch (err) {
-      log?.colorLog?.("fts5", `searchFTSByBuilder error: ${(err as any)?.message ?? err}`, "error");
+      logger.error("database", "FTS5 QueryBuilder 搜索失败", err);
       throw err;
     }
   }
@@ -141,11 +141,11 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
 
       const total = Array.isArray(cntRows) && cntRows.length > 0 ? Number(cntRows[0].cnt || 0) : 0;
 
-      log.prettyPrimary("execute sql:", paginatedSql);
+      logger.debug("database", "执行 SQL", paginatedSql);
 
       return { records: rows ?? [], total, page, size };
     } catch (err) {
-      log?.colorLog?.("fts5", `searchFTS5Page error: ${(err as any)?.message ?? err}`, "error");
+      logger.error("database", "FTS5 分页搜索失败", err);
       throw err;
     }
   }
@@ -187,7 +187,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
       const total = Array.isArray(cntRows) && cntRows.length > 0 ? Number(cntRows[0].cnt || 0) : 0;
       return { records: rows ?? [], total };
     } catch (err) {
-      log?.colorLog?.("fts5", `searchFTS5PageWithKeyword error: ${(err as any)?.message ?? err}`, "error");
+      logger.error("database", "FTS5 关键词分页搜索失败", err);
       throw err;
     }
   }
@@ -238,7 +238,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
       const total = Array.isArray(cntRows) && cntRows.length > 0 ? Number(cntRows[0].cnt || 0) : 0;
       return { records: rows ?? [], total, page, size };
     } catch (err) {
-      log?.colorLog?.("fts5", `searchFTS5PageWithKeyword error: ${(err as any)?.message ?? err}`, "error");
+      logger.error("database", "FTS5 关键词分页搜索失败", err);
       throw err;
     }
   }
@@ -288,7 +288,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
     // 如果未找到 MATCH，则回退到原有 searchFTS5Page
     if (!matchExec) {
       // fallback: call existing basic paged search on FTS virtual table
-      log?.colorLog?.("fts5", "searchFTS5WithMeta: no MATCH found in qb - falling back to searchFTS5Page", "warn");
+      logger.warn("database", "FTS5 WithMeta：QueryBuilder 中未找到 MATCH，回退到 searchFTS5Page");
       return await this.searchFTS5Page(qb, page, size);
     }
 
@@ -301,7 +301,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
     const matchExpr = whereParams[matchParamIndex];
 
     if (!matchExpr || typeof matchExpr !== "string") {
-      log?.colorLog?.("fts5", "searchFTS5WithMeta: found MATCH ? but could not resolve parameter - fallback", "warn");
+      logger.warn("database", "FTS5 WithMeta：无法解析 MATCH 参数，回退");
       return await this.searchFTS5Page(qb, page, size);
     }
 
@@ -378,7 +378,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
       // 返回 records（包含 snippet 字段），注意：records 的字段以 meta 表列为主，且包含 docid/snippet
       return { records: records as unknown as T[], total, page, size };
     } catch (err) {
-      log?.colorLog?.("fts5", `searchFTS5WithMeta error: ${(err as any)?.message ?? err}`, "error");
+      logger.error("database", "FTS5 WithMeta 搜索失败", err);
       // fallback to the simpler page search if anything goes wrong
       return await this.searchFTS5Page(qb, page, size);
     }
@@ -412,7 +412,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
     // 目标列
     const ftsCols = this.fts5Fields.length > 0 ? this.fts5Fields.slice() : this.cols?.map(c => c.columnName) ?? [];
     if (!ftsCols.length) {
-      log?.prettyWarn?.("fts5", "batchInsertFTS5: no target columns found, skip");
+      logger.warn("database", "FTS5 批量插入：未找到目标列，跳过");
       return 0;
     }
 
@@ -512,35 +512,22 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
         return batch.length;
       } catch (multiErr) {
         // fallback: per-row insert inside short transaction, with execWithRetry per row
-        log?.colorLog?.(
-          "fts5",
-          `multi-row insert failed at ${batchStart}, falling back to per-row insert: ${(multiErr as any)?.message ?? multiErr
-          }`,
-          "warn"
+        logger.warn(
+          "database",
+          `FTS5 多行插入失败（起始 ${batchStart}），回退为逐行插入`,
+          multiErr
         );
 
-        // try to do per-row in a transaction
-        try {
-          await execWithRetry("BEGIN;");
-          let inserted = 0;
-          for (let r = 0; r < batch.length; r++) {
-            const rowParams = buildParamsForItem(batch[r], batchStart + r);
-            const rowSql = `INSERT INTO ${this.fts5TableName} (${ftsCols.join(",")}) VALUES (${ftsCols
-              .map(() => "?")
-              .join(",")})`;
-            await execWithRetry(rowSql, rowParams);
-            inserted++;
-          }
-          await execWithRetry("COMMIT;");
-          return inserted;
-        } catch (perRowErr) {
-          // rollback on failure and rethrow
-          try {
-            await execWithRetry("ROLLBACK;");
-          } catch {
-          }
-          throw perRowErr;
+        let inserted = 0;
+        for (let r = 0; r < batch.length; r++) {
+          const rowParams = buildParamsForItem(batch[r], batchStart + r);
+          const rowSql = `INSERT INTO ${this.fts5TableName} (${ftsCols.join(",")}) VALUES (${ftsCols
+            .map(() => "?")
+            .join(",")})`;
+          await execWithRetry(rowSql, rowParams);
+          inserted++;
         }
+        return inserted;
       }
     };
 
@@ -556,7 +543,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
         await yieldControl();
       }
       await this.checkpointAndDeleteWAL();
-      log?.colorLog?.("fts5", `batchInsertFTS5 inserted ${totalInserted} rows into ${this.fts5TableName}`, "success");
+      logger.info("database", `FTS5 批量插入完成，共 ${totalInserted} 行 → ${this.fts5TableName}`);
       return totalInserted;
     }
 
@@ -594,14 +581,10 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
     try {
       await this.checkpointAndDeleteWAL();
     } catch (e) {
-      log?.colorLog?.("fts5", `checkpointAndDeleteWAL warning: ${(e as any)?.message ?? e}`, "warn");
+      logger.warn("database", "FTS5 checkpoint 清理 WAL 警告", e);
     }
 
-    log?.colorLog?.(
-      "fts5",
-      `batchInsertFTS5 (executor) inserted ${totalInserted} rows into ${this.fts5TableName}`,
-      "success"
-    );
+    logger.info("database", `FTS5 批量插入完成（executor），共 ${totalInserted} 行 → ${this.fts5TableName}`);
     return totalInserted;
   }
 
@@ -616,7 +599,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
     try {
       await this.tokenizeField(data as any, this.fts5MatchField);
     } catch (e) {
-      log?.colorLog?.("fts5", `tokenizeField warning: ${(e as any)?.message ?? e}`, "warn");
+      logger.warn("database", "FTS5 分词字段警告", e);
     }
 
     const idCol = this.pkCol?.columnName;
@@ -659,7 +642,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
           params.push(e.val);
         }
         if (sets.length === 0) {
-          log?.colorLog?.("fts5", `FTS5 update skipped (no fields) pk=${pkValue}`, "info");
+          logger.debug("database", `FTS5 更新跳过（无字段）pk=${pkValue}`);
           return;
         }
         params.push(pkValue);
@@ -667,12 +650,12 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
           `UPDATE ${this.fts5TableName} SET ${sets.join(", ")} WHERE ${idCol} = ?`,
           params
         );
-        log?.colorLog?.("fts5", `FTS5 updated ${this.fts5TableName} pk=${pkValue}`, "success");
+        logger.info("database", `FTS5 已更新 ${this.fts5TableName} pk=${pkValue}`);
         return;
       }
 
       if (entries.length === 0) {
-        log?.colorLog?.("fts5", `FTS5 insert skipped (no fields) data=${JSON.stringify(data)}`, "warn");
+        logger.warn("database", `FTS5 插入跳过（无字段）data=${JSON.stringify(data)}`);
         return;
       }
       const cols = entries.map(e => e.col);
@@ -682,9 +665,9 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
         `INSERT INTO ${this.fts5TableName} (${cols.join(", ")}) VALUES (${placeholders})`,
         params
       );
-      log?.colorLog?.("fts5", `FTS5 inserted into ${this.fts5TableName} pk=${pkValue ?? "(none)"}`, "success");
+      logger.info("database", `FTS5 已插入 ${this.fts5TableName} pk=${pkValue ?? "(none)"}`);
     } catch (err) {
-      log?.colorLog?.("fts5", `insertOrUpdateFTS error: ${(err as any)?.message ?? err}`, "error");
+      logger.error("database", "FTS5 insertOrUpdate 失败", err);
       throw err;
     }
   }
@@ -785,47 +768,41 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
         );
       }
 
-      await this.fts5database.beginTransaction();
-      try {
-        for (let bi = 0; bi < batch.length; bi++) {
-          const item = batch[bi];
-          const pkValue = getPkValue(item);
-          const pkKey = pkValue !== undefined && pkValue !== null ? String(pkValue) : null;
-          const exists = pkKey ? existingSet.has(pkKey) : false;
+      // plugin-sql 每条 execute 自动提交，勿使用 BEGIN/COMMIT（会报 no transaction is active）
+      for (let bi = 0; bi < batch.length; bi++) {
+        const item = batch[bi];
+        const pkValue = getPkValue(item);
+        const pkKey = pkValue !== undefined && pkValue !== null ? String(pkValue) : null;
+        const exists = pkKey ? existingSet.has(pkKey) : false;
 
-          if (exists && pkValue !== undefined && pkValue !== null && idCol) {
-            const sets: string[] = [];
-            const params: any[] = [];
-            for (const col of ftsCols) {
-              if (col === idCol) continue;
-              const val = getUpdateValue(item, i + bi, col);
-              if (val === undefined) continue;
-              sets.push(`${col} = ?`);
-              params.push(val);
-            }
-            if (sets.length > 0) {
-              params.push(pkValue);
-              await this.fts5database.execute(
-                `UPDATE ${this.fts5TableName} SET ${sets.join(", ")} WHERE ${idCol} = ?`,
-                params
-              );
-              updated++;
-            }
-          } else {
-            const params = ftsCols.map(col => getInsertValue(item, i + bi, col));
+        if (exists && pkValue !== undefined && pkValue !== null && idCol) {
+          const sets: string[] = [];
+          const params: any[] = [];
+          for (const col of ftsCols) {
+            if (col === idCol) continue;
+            const val = getUpdateValue(item, i + bi, col);
+            if (val === undefined) continue;
+            sets.push(`${col} = ?`);
+            params.push(val);
+          }
+          if (sets.length > 0) {
+            params.push(pkValue);
             await this.fts5database.execute(
-              `INSERT INTO ${this.fts5TableName} (${ftsCols.join(", ")}) VALUES (${ftsCols
-                .map(() => "?")
-                .join(", ")})`,
+              `UPDATE ${this.fts5TableName} SET ${sets.join(", ")} WHERE ${idCol} = ?`,
               params
             );
-            inserted++;
+            updated++;
           }
+        } else {
+          const params = ftsCols.map(col => getInsertValue(item, i + bi, col));
+          await this.fts5database.execute(
+            `INSERT INTO ${this.fts5TableName} (${ftsCols.join(", ")}) VALUES (${ftsCols
+              .map(() => "?")
+              .join(", ")})`,
+            params
+          );
+          inserted++;
         }
-        await this.fts5database.commit();
-      } catch (err) {
-        await this.fts5database.rollback();
-        throw err;
       }
     }
 
@@ -845,11 +822,35 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
       const sql = `DELETE FROM ${this.fts5TableName} WHERE ${this.pkCol.columnName} IN (${placeholders})`;
       await this.fts5database.execute(sql, ids);
       await this.checkpointAndDeleteWAL();
-      log?.colorLog?.("fts5", `deleted ${ids.length} rows from ${this.fts5TableName}`, "success");
+      logger.info("database", `FTS5 已删除 ${ids.length} 行 → ${this.fts5TableName}`);
     } catch (err) {
-      log?.colorLog?.("fts5", `deleteFTSById error: ${(err as any)?.message ?? err}`, "error");
+      logger.error("database", "FTS5 按 ID 删除失败", err);
       throw err;
     }
+  }
+
+  /**
+   * 清空 FTS5 虚表全部数据（保留虚表结构）
+   */
+  async clearFTSTable(): Promise<void> {
+    try {
+      await this.ensureFTSReady();
+      await this.fts5database.execute(`DELETE FROM ${this.fts5TableName}`);
+      await this.checkpointAndDeleteWAL();
+      logger.info("database", `FTS5 已清空 → ${this.fts5TableName}`);
+    } catch (err) {
+      logger.error("database", "FTS5 清空失败", err);
+      throw err;
+    }
+  }
+
+  /**
+   * 清空表（重写基类实现）：同时清空实体表与 FTS5 索引表，保持数据一致。
+   */
+  override async truncateTable(): Promise<any> {
+    const res = await super.truncateTable();
+    await this.clearFTSTable();
+    return res;
   }
 
   /**
@@ -865,9 +866,9 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
     const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS ${this.fts5TableName} USING fts5(${fields})`;
     try {
       await this.fts5database.execute(sql);
-      log?.colorLog?.("fts5", `createFTSTable ensured ${this.fts5TableName}`, "success");
+      logger.info("database", `FTS5 表已就绪 ${this.fts5TableName}`);
     } catch (err) {
-      log?.colorLog?.("fts5", `createFTSTable error: ${(err as any)?.message ?? err}`, "error");
+      logger.error("database", "FTS5 建表失败", err);
       throw err;
     }
   }
@@ -886,7 +887,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
       if (Array.isArray(seg) && seg.length > 0) tokens = seg.map(String);
     } catch (e) {
       // ignore 分词失败，后面回退
-      log?.colorLog?.("fts5", `segmenter.segment warning: ${(e as any)?.message ?? e}`, "warn");
+      logger.warn("database", "分词器 segment 警告", e);
     }
 
     // 2) 分词结果为空时回退：中文拆字符，英文按空格
@@ -922,7 +923,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
     try {
       await this.fts5database.execute("PRAGMA wal_checkpoint(TRUNCATE);");
     } catch (err) {
-      log?.colorLog?.("fts5", `checkpointAndDeleteWAL error: ${(err as any)?.message ?? err}`, "warn");
+      logger.warn("database", "FTS5 checkpoint 清理 WAL 失败", err);
     }
   }
 
@@ -955,14 +956,13 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
           if (typeof parsed === "object" && parsed !== null && typeof parsed[this.fts5NestedMatchField] === "string") {
             textToSegment = parsed[this.fts5NestedMatchField];
           } else {
-            log?.colorLog?.(
-              "fts5",
-              `Nested field ${this.fts5NestedMatchField} not found or invalid in ${this.fts5MatchField}`,
-              "warn"
+            logger.warn(
+              "database",
+              `嵌套字段 ${this.fts5NestedMatchField} 在 ${this.fts5MatchField} 中未找到或无效`
             );
           }
         } catch (e) {
-          log?.colorLog?.("fts5", `JSON parse warning for ${this.fts5MatchField}: ${(e as any)?.message ?? e}`, "warn");
+          logger.warn("database", `JSON 解析警告：${this.fts5MatchField}`, e);
         }
       }
 
@@ -977,7 +977,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
       // 调用 jieba 分词
       return await segmenter.batchSegment(textsToSegment);
     } catch (e) {
-      log?.colorLog?.("fts5", `batchSegment warning: ${(e as any)?.message ?? e}`, "warn");
+      logger.warn("database", "批量分词警告", e);
       return {};
     }
   }
@@ -988,7 +988,7 @@ export class BaseFTS5Mapper<T extends Record<string, any>> extends BaseMapper<T>
   private async tokenizeField(data: T | Partial<T>, field: string): Promise<void> {
     const fieldValue = (data as any)[field];
     if (typeof fieldValue === "string" && fieldValue.length > 0) {
-      let textToSegment = fieldValue;
+      const textToSegment = fieldValue;
       // if (this.fts5NestedMatchField) {
       //   try {
       //     const parsed = JSON.parse(fieldValue);

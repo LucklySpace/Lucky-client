@@ -1,5 +1,5 @@
 import { MessageType } from "@/constants";
-import { Column, Entity, FTS5, PrimaryKey } from "../orm/annotation/Decorators";
+import { Column, Entity, FTS5, Index, PrimaryKey } from "../orm/annotation/Decorators";
 import BaseEntity from "../orm/BaseEntity";
 
 /**
@@ -14,6 +14,9 @@ import BaseEntity from "../orm/BaseEntity";
   match_field: "messageBody",
   nested_match_field: "text"
 })
+// 群历史按 (ownerId, groupId) 过滤：按时间排序取历史，按 sequence 取最大序列
+@Index(["ownerId", "groupId", "messageTime"])
+@Index(["ownerId", "groupId", "sequence"])
 @Entity("group_message")
 export default class GroupMessage extends BaseEntity {
   @PrimaryKey(false)

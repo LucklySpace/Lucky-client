@@ -2,7 +2,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import WebRTC from "@/views/call/services/WebRTC";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emit } from "@tauri-apps/api/event";
-import { Participant } from "@/types/env";
+import type { Participant } from "@/types/env";
 
 /**
  * useMeeting - 会议核心逻辑（简化优化版）
@@ -18,6 +18,7 @@ import { Participant } from "@/types/env";
  */
 export default function useMeeting(options: { callStore: any; userStore: any }) {
   const { callStore, userStore } = options;
+  const log = useLogger();
 
   // ----------------- 配置（从环境变量读取） -----------------
   const SRS_HTTP_PUBLISH = `${import.meta.env.VITE_API_SERVER_SRS}/publish/`;
@@ -97,7 +98,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     try {
       socket!.send(JSON.stringify(payload));
     } catch (err) {
-      console.error("sendWebSocketMessage error:", err);
+      log.error("call-meeting", "发送 WebSocket 消息失败", err);
     }
   }
 
@@ -147,7 +148,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
       return;
     } catch (e) {
       // 若封装不存在或抛错，fallback 到直接操作 MediaStream tracks
-      console.debug("webRTC.toggleMicrophone fallback", e);
+      log.debug("call-meeting", "toggleMicrophone 降级处理", e);
     }
   }
 
@@ -156,7 +157,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
       webRTC.value.toggleCamera(enabled);
       return;
     } catch (e) {
-      console.debug("webRTC.toggleCamera fallback", e);
+      log.debug("call-meeting", "toggleCamera 降级处理", e);
     }
   }
 
@@ -195,7 +196,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
       await video.play();
     } catch (err) {
       // autoplay 被阻止是常见情况，忽略错误
-      console.debug("safePlayVideo:", err);
+      log.debug("call-meeting", "视频自动播放失败", err);
     }
   }
 
@@ -273,7 +274,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
           await setLocalVideoEnabled(!isVideoOff.value);
           await safePlayVideo(videoEl);
         } catch (err) {
-          console.error(`publish ${userId} failed:`, err);
+          log.error("call-meeting", `推流失败 ${userId}`, err);
         } finally {
           publishing.value.delete(userId);
         }
@@ -287,7 +288,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
         await webRTC.value.pull(`${currRoomId}/${userId}`, videoEl);
         await safePlayVideo(videoEl);
       } catch (err) {
-        console.error(`pull ${userId} failed:`, err);
+        log.error("call-meeting", `拉流失败 ${userId}`, err);
       } finally {
         pulling.value.delete(userId);
       }
@@ -303,7 +304,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     try {
       webRTC.value.removePull?.(userId);
     } catch (e) {
-      console.warn("removePull error:", e);
+      log.warn("call-meeting", "移除拉流失败", e);
     } finally {
       participantsMap.value.delete(userId);
       videoRefs.value.delete(userId);
@@ -338,10 +339,10 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
       if (handler) {
         handler();
       } else {
-        console.debug("unknown ws message:", msg);
+        log.debug("call-meeting", "未知 WebSocket 消息", msg);
       }
     } catch (err) {
-      console.error("parse ws message failed:", err);
+      log.error("call-meeting", "解析 WebSocket 消息失败", err);
     }
   }
 
@@ -365,18 +366,18 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
   function scheduleReconnect() {
     reconnectAttempts++;
     if (reconnectAttempts > maxReconnectAttempts) {
-      console.error("重连尝试次数达到上限，停止重连");
+      log.error("call-meeting", "重连尝试次数达到上限，停止重连");
       return;
     }
     const delay = initialReconnectDelayMs * Math.pow(2, reconnectAttempts - 1);
-    console.info(`将在 ${delay}ms 后尝试第 ${reconnectAttempts} 次重连`);
+    log.info("call-meeting", `将在 ${delay}ms 后尝试第 ${reconnectAttempts} 次重连`);
     setTimeout(() => initializeWebSocket(), delay);
   }
 
   // ----------------- 初始化 WebSocket -----------------
   function initializeWebSocket() {
     if (reconnectAttempts > maxReconnectAttempts) {
-      console.error("已超过最大重连次数，停止重连");
+      log.error("call-meeting", "已超过最大重连次数，停止重连");
       return;
     }
 
@@ -384,13 +385,13 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     try {
       socket = new WebSocket(wsUrl);
     } catch (err) {
-      console.error("WebSocket 构造失败:", err);
+      log.error("call-meeting", "WebSocket 构造失败", err);
       scheduleReconnect();
       return;
     }
 
     socket.onopen = () => {
-      console.log("WebSocket 已连接");
+      log.info("call-meeting", "WebSocket 已连接");
       reconnectAttempts = 0;
 
       const userInfo = userStore.userInfo;
@@ -415,13 +416,13 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     socket.onmessage = handleServerMessage;
 
     socket.onclose = ev => {
-      console.warn("WebSocket 已关闭：", ev);
+      log.warn("call-meeting", "WebSocket 已关闭", ev);
       stopHeartbeat();
       scheduleReconnect();
     };
 
     socket.onerror = err => {
-      console.error("WebSocket 错误：", err);
+      log.error("call-meeting", "WebSocket 错误", err);
       // onerror 通常会伴随 onclose，因此不重复 scheduleReconnect
     };
 
@@ -444,16 +445,16 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
       try {
         webRTC.value.close();
       } catch (e) {
-        console.warn("webRTC.close error:", e);
+        log.warn("call-meeting", "关闭 WebRTC 失败", e);
       }
       try {
         const w = getCurrentWindow();
         await w.close();
       } catch (e) {
-        console.warn("getCurrentWindow.close error:", e);
+        log.warn("call-meeting", "关闭窗口失败", e);
       }
     } catch (err) {
-      console.error("handUp error:", err);
+      log.error("call-meeting", "挂断失败", err);
     }
   }
 
@@ -470,7 +471,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
         sendWebSocketMessage({ type: "leave", roomId: currRoomId, userId: currUserId });
       }
     } catch (e) {
-      console.warn("beforeunmount send leave error:", e);
+      log.warn("call-meeting", "卸载前发送离开消息失败", e);
     }
 
     // 关闭 socket
@@ -480,7 +481,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
         socket = null;
       }
     } catch (e) {
-      console.warn("close socket error:", e);
+      log.warn("call-meeting", "关闭 WebSocket 失败", e);
     }
 
     stopHeartbeat();
@@ -491,12 +492,12 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
         try {
           webRTC.value.removePull?.(item.userId);
         } catch (e) {
-          console.warn("removePull error:", e);
+          log.warn("call-meeting", "移除拉流失败", e);
         }
       });
       webRTC.value.close();
     } catch (e) {
-      console.warn("cleanup webRTC error:", e);
+      log.warn("call-meeting", "清理 WebRTC 失败", e);
     }
 
     // 清理本地 state

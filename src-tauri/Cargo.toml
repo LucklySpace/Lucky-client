@@ -37,6 +37,7 @@ tauri-plugin-log = "2.5.0"
 tauri-plugin-os = "2.2.2" 
 tauri-plugin-upload = "2.4.0"
 tauri-plugin-dialog = "2.2.2"
+tauri-plugin-notification = "2.2.2"
 tauri-plugin-clipboard-manager = "2.3.2"
 tauri-plugin-positioner = { version = "2.2.0", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
@@ -51,10 +52,22 @@ sha2 = "0.10"
 jieba-rs = { version = "0.7", features = ["tfidf", "textrank"] }
 tauri-plugin-stronghold = "2.3.1"
 argon2 = "0.5"
+dashmap = "6"
+reqwest = { version = "0.12", features = ["stream"] }
+async_zip = { version = "0.0.17", features = ["tokio", "tokio-fs"] }
+futures-util = "0.3"
+futures-lite = "2"
+tokio-util = { version = "0.7", features = ["compat"] }
+log = "0.4"
 
 
 [target."cfg(not(any(target_os = \"android\", target_os = \"ios\")))".dependencies]
 tauri-plugin-global-shortcut = "2.2.1"
+
+
+# macOS 原生窗口层级控制（截图覆盖窗口需盖住菜单栏与 Dock）
+[target."cfg(target_os = \"macos\")".dependencies]
+cocoa = "0.26"
 
 
 [dependencies.tauri-plugin-sql]

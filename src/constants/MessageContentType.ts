@@ -73,16 +73,14 @@ export const MessageContentType = {
   REMOVE_GROUP: { code: 420, desc: "解散/删除群组" },
   GROUP_OPERATION: { code: 421, desc: "群组操作（通用）" },
 
-  // ========== 消息操作（450-458）==========
+  // ========== 消息操作（450-459）==========
+  // 回复/引用不占内容类型——由消息体内嵌 replyMessage 承载；转发用 FORWARD(340)。故无 REPLY_MESSAGE/MESSAGE_QUOTE/FORWARD_MESSAGE。
   SEND_MESSAGE: { code: 450, desc: "发送消息" },
   EDIT_MESSAGE: { code: 451, desc: "编辑消息" },
   DELETE_MESSAGE: { code: 452, desc: "删除消息" },
   RECALL_MESSAGE: { code: 453, desc: "撤回消息" },
-  REPLY_MESSAGE: { code: 454, desc: "回复消息" },
-  FORWARD_MESSAGE: { code: 455, desc: "转发消息" },
   MARK_READ: { code: 456, desc: "已读回执" },
   TYPING: { code: 457, desc: "正在输入" },
-  MESSAGE_QUOTE: { code: 458, desc: "引用消息" },
   MERGE_MESSAGE: { code: 459, desc: "合并消息" },
 
   // ========== 其它 / 保留 ==========

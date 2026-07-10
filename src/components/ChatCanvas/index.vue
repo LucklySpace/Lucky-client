@@ -113,7 +113,7 @@
     };
   };
 
-  const handleClick = e => {
+  const handleClick = () => {
     const index = Math.floor(mousePos.value.y / config.itemHeight);
     if (index < props.chatList.length) {
       emit("select", props.chatList[index]);

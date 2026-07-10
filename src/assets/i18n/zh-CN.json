@@ -214,6 +214,7 @@
           "theme": "主题设置",
           "shortcut": "快捷键",
           "file": "文件管理",
+          "plugins": "插件",
           "about": "关于"
         },
         "general": {
@@ -241,12 +242,18 @@
             "cache": {
               "title": "缓存",
               "description": "缓存是使用聊天过程中产生的临时数据，清理缓存不会影响软件的正常使用",
-              "clean": "清理"
+              "clean": "清理",
+              "cleanSuccess": "缓存已清理",
+              "cleanFailed": "清理缓存失败，请重试",
+              "cleaning": "正在清理…",
+              "empty": "暂无可清理的缓存",
+              "confirm": "确定要清理缓存吗？"
             },
             "chat": {
               "title": "聊天数据",
               "description": "可清理聊天中的图片、视频、文件等数据",
-              "manage": "管理"
+              "manage": "管理",
+              "confirm": "确定要清空全部聊天数据吗？此操作不可恢复"
             },
             "other": {
               "title": "其他",
@@ -277,14 +284,22 @@
             "detect": "检测冲突",
             "tip": "冲突时提醒"
           },
-          "resetDefault": "恢复默认设置"
+          "resetDefault": "恢复默认设置",
+          "messages": {
+            "resetSuccess": "已恢复默认设置"
+          }
         },
         "file": {
           "title": "文件管理",
           "settings": "文件设置",
           "saveLocation": "文件的默认保存位置",
           "openFolder": "打开文件夹",
-          "autoDownload": "开启文件自动下载 (200MB以内)"
+          "autoDownload": "开启文件自动下载 (200MB以内)",
+          "messages": {
+            "changeFailed": "更改目录失败",
+            "openFailed": "无法打开该目录",
+            "noPathSet": "请先设置默认保存目录"
+          }
         },
         "about": {
           "title": "关于",
@@ -303,6 +318,51 @@
             "download": "下载更新"
           },
           "helpUrl": "https://help.wechat.com"
+        },
+        "plugins": {
+          "hint": "按需安装扩展插件，安装包体积更小，功能可按需扩展。",
+          "empty": "暂无可用插件",
+          "extensionFunction": "插件功能",
+          "install": "安装",
+          "uninstall": "卸载",
+          "forceInstall": "重新安装",
+          "status": {
+            "NotInstalled": "未安装",
+            "Installed": "已安装",
+            "Downloading": "下载中",
+            "Unzipping": "解压中",
+            "Uninstalling": "卸载中"
+          },
+          "messages": {
+            "initFailed": "插件服务初始化失败，请稍后重试",
+            "installSuccess": "插件安装成功",
+            "installFailed": "插件安装失败，请检查网络或下载源",
+            "reinstallSuccess": "插件已重新安装",
+            "uninstallSuccess": "插件已卸载",
+            "uninstallFailed": "插件卸载失败"
+          },
+          "items": {
+            "ffmpeg": {
+              "name": "视频录制",
+              "description": "基于 FFmpeg 实现屏幕录制、格式转换等功能",
+              "functionDescription": "录屏与音视频处理"
+            },
+            "rapid_ocr": {
+              "name": "文本识别",
+              "description": "基于 RapidOCR 的高性能跨平台文字识别，可用于截图 OCR",
+              "functionDescription": "截图文字识别"
+            },
+            "screenshot_ext": {
+              "name": "截图增强",
+              "description": "扩展截图标注工具与导出能力（无需额外二进制）",
+              "functionDescription": "截图标注扩展"
+            },
+            "translate": {
+              "name": "翻译",
+              "description": "支持图片翻译、文本翻译等功能（预留）",
+              "functionDescription": "多语言翻译"
+            }
+          }
         }
       }
     },
@@ -314,6 +374,7 @@
         "loading": "加载中...",
         "loadMore": "查看更多消息",
         "loadMoreHistory": "查看更多历史消息",
+        "multiSelect": "多选",
         "avatar": {
           "mine": "我的头像",
           "user": "{name}的头像"
@@ -335,7 +396,11 @@
         },
         "clearChat": {
           "title": "清空聊天记录",
-          "confirm": "确定要清空所有聊天记录吗？此操作不可恢复"
+          "confirm": "确定要清空所有聊天记录吗？此操作不可恢复",
+          "success": "聊天记录已清空",
+          "failed": "清空失败，请重试",
+          "empty": "暂无聊天记录",
+          "clearing": "正在清空…"
         },
         "deleteMessage": {
           "confirm": "确定删除这条消息吗？"
@@ -350,15 +415,19 @@
         "placeholder": "搜索",
         "resultsLabel": "搜索结果",
         "noResult": "未找到匹配项",
+        "searching": "搜索中…",
+        "locateFailed": "未能定位到该消息（可能已被清理或超出加载范围）",
         "count": "共{count}条相关聊天记录",
         "selected": "已选择：{type}",
         "tabs": {
           "all": "全部",
           "contacts": "联系人",
+          "groups": "群组",
           "messages": "消息"
         },
         "sections": {
           "contacts": "联系人",
+          "groups": "群组",
           "messages": "消息"
         },
         "moreFriends": {
@@ -378,7 +447,14 @@
         "send": "发送",
         "cancel": "取消",
         "contactsBar": "联系人",
-        "groupsBar": "群组"
+        "groupsBar": "群组",
+        "mergeForward": "合并转发",
+        "sendMerged": "合并转发",
+        "multiCount": "[{count}条消息]",
+        "recordTitle": "{name}的聊天记录",
+        "recordTitlePair": "{a}和{b}的聊天记录",
+        "chatRecord": "聊天记录",
+        "selectedCount": "已选 {count} 条"
       },
 
       "screen": {
@@ -396,6 +472,11 @@
           "undo": "撤销",
           "redo": "重做",
           "clear": "清空画布"
+        },
+        "permission": {
+          "title": "需要屏幕录制权限",
+          "message": "截图功能需要「屏幕录制」权限，否则只能截到桌面壁纸。请在系统设置中为本应用开启该权限并重启应用。",
+          "openSettings": "打开系统设置"
         }
       },
 
@@ -420,7 +501,8 @@
         "tip": {
           "recall": {
             "self": "你撤回了一条消息",
-            "user": "{name} 撤回了一条消息"
+            "user": "{name} 撤回了一条消息",
+            "reedit": "重新编辑"
           }
         },
         "reply": {
@@ -432,7 +514,8 @@
           "location": "[位置]",
           "message": "[消息]",
           "action": "回复",
-          "replyTo": "回复 {name}"
+          "replyTo": "回复 {name}",
+          "notFound": "无法定位到原消息"
         }
       }
     },
@@ -470,7 +553,10 @@
         },
         "messages": {
           "updateSuccess": "个人信息更新成功",
-          "updateFailed": "更新失败，请重试"
+          "updateFailed": "更新失败，请重试",
+          "avatarTooLarge": "头像图片大小不能超过 2MB",
+          "notImage": "请上传图片文件",
+          "uploadFailed": "头像上传失败"
         }
       },
 
@@ -598,6 +684,7 @@
         },
         "messages": {
           "inviteSent": "邀请已发送",
+          "selectGroupFirst": "请先选择单聊或群聊会话",
           "joinModeUpdated": "加入方式已更新",
           "muteAllOn": "已开启全员禁言",
           "muteAllOff": "已关闭全员禁言",

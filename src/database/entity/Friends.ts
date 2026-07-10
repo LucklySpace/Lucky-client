@@ -2,16 +2,17 @@ import { Column, Entity, FTS5, PrimaryKey } from "../orm/annotation/Decorators";
 import BaseEntity from "../orm/BaseEntity";
 
 /**
- * 好友关系实体
+ * 好友关系本地缓存（字段与 im-business FriendProfileVo 一致）
  *
- * @table friends - 好友关系主表
- * @fts5 friends_virtual - 全文检索虚拟表（索引 name 字段）
+ * @table friends
  */
-@FTS5({ virtual_name: "friends_virtual", fields: ["userId", "friendId", "name", "location", "sequence"], match_field: "name" })
+@FTS5({
+  virtual_name: "friends_virtual",
+  fields: ["friendId", "name", "alias", "location"],
+  match_field: "name",
+})
 @Entity("friends")
 export default class Friends extends BaseEntity {
-
-  @PrimaryKey(false)
   @Column("userId", "TEXT")
   userId!: string;
 
@@ -22,8 +23,8 @@ export default class Friends extends BaseEntity {
   @Column("name", "TEXT")
   name!: string;
 
-  @Column("remark", "TEXT", true)
-  remark?: string;
+  @Column("alias", "TEXT", true)
+  alias?: string;
 
   @Column("avatar", "TEXT", true)
   avatar?: string;
@@ -37,8 +38,8 @@ export default class Friends extends BaseEntity {
   @Column("black", "INTEGER")
   black!: number;
 
-  @Column("flag", "TEXT", true)
-  flag?: string;
+  @Column("flag", "INTEGER", true)
+  flag?: number;
 
   @Column("birthday", "TEXT", true)
   birthday?: string;

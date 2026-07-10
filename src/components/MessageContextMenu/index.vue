@@ -1,7 +1,9 @@
 <template>
-  <div v-show="isContextMenuVisible" id="contextMenu"
+  <div
+v-show="isContextMenuVisible" id="contextMenu"
        :style="{ top: contextMenuStyle.top, left: contextMenuStyle.left }" class="context-menu">
-    <div v-for="(option, index) in currentOptions" :key="index" class="context-menu-option"
+    <div
+v-for="(option, index) in currentOptions" :key="index" class="context-menu-option"
          @click="handleOptionClick(option.action)">
       <span>{{ option.name }}</span>
     </div>

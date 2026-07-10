@@ -3,7 +3,8 @@
 // 增加了进度解析（当用户传入 durationSec 时能报告 ratio），增强了异常处理与临时文件清理
 
 import { computed, ref } from "vue";
-import { Child, Command } from "@tauri-apps/plugin-shell";
+import type { Child} from "@tauri-apps/plugin-shell";
+import { Command } from "@tauri-apps/plugin-shell";
 import { logger } from "@/hooks/useLogger";
 import { join, tempDir } from "@tauri-apps/api/path";
 import { BaseDirectory, readFile, remove, writeFile } from "@tauri-apps/plugin-fs";
@@ -46,17 +47,17 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
   const tempOutName = ref<string | null>(null);
 
   function log(...args: any[]) {
-    if (logEnabled) logger.debug("[useFFmpeg-sidecar]", ...args);
+    if (logEnabled) logger.debug("ffmpeg", ...args);
   }
 
   async function ensureReady() {
     if (ready.value) return;
     loading.value = true;
     try {
-      log("checking ffmpeg sidecar:", sidecarName);
+      log("检查 FFmpeg 侧车", sidecarName);
       const cmd = Command.sidecar(sidecarName, ["-version"]);
       const res = await cmd.execute();
-      log("ffmpeg:", res.stdout?.split("\n")?.[0] ?? "ok");
+      log("FFmpeg 版本", res.stdout?.split("\n")?.[0] ?? "ok");
       ready.value = true;
     } catch (e: any) {
       error.value = String(e?.message ?? e);
@@ -124,7 +125,7 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
     // 注意：在 tauri plugin-fs 中，我们后续读取文件使用 basename + BaseDirectory.Temp
     const args = [...inputArgs, ...encArgs, ...durationArgs, outFull];
 
-    log("spawning ffmpeg with args:", args.join(" "));
+    log("启动 FFmpeg", args.join(" "));
 
     const command = Command.sidecar(sidecarName, args);
 
@@ -135,7 +136,7 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
         try {
           const text = String(data);
           // 打印原始 stderr（按需）
-          log("ffmpeg stderr:", text.trim());
+          log("FFmpeg stderr", text.trim());
 
           // 试着解析 time=HH:MM:SS.mmm 当用户提供 durationSec 时计算 ratio
           if (opts.durationSec) {
@@ -151,25 +152,25 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
             }
           }
         } catch (e) {
-          log("stderr parse error:", e);
+          log("stderr 解析失败", e);
         }
       });
 
       command.stdout.on("data", (d: any) => {
         // 有时 ffmpeg 的机器可读进度会输出到 stdout（取决于 -progress），这里简单打印
-        log("ffmpeg stdout:", String(d).trim());
+        log("FFmpeg stdout", String(d).trim());
       });
 
       command.on("error", (err: any) => {
-        log("ffmpeg command error:", err);
+        log("FFmpeg 命令错误", err);
       });
 
       command.on("close", (code: any) => {
-        log("ffmpeg process closed with code", code);
+        log("FFmpeg 进程退出", code);
       });
     } catch (e) {
       // 某些运行时可能不支持绑定事件（容错）
-      log("stream bind warning:", e);
+      log("流绑定警告", e);
     }
 
     // spawn 并保存 child 引用
@@ -178,7 +179,7 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
     progress.value = {};
     tempOutName.value = outName; // 只保留 basename，后续用 BaseDirectory.Temp 读取
 
-    log("ffmpeg spawned, child:", childRef.value.pid ?? childRef.value);
+    log("FFmpeg 子进程已启动", childRef.value.pid ?? childRef.value);
 
     return { outPath: outFull, outName };
   }
@@ -199,14 +200,14 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
     if (childRef.value && isRecording.value) {
       try {
         if (typeof childRef.value.write === "function") {
-          log("sending 'q' to ffmpeg via child.write...");
+          log("向 FFmpeg 发送退出信号");
           await childRef.value.write("q");
         } else if (typeof childRef.value.kill === "function") {
-          log("fallback: killing ffmpeg child...");
+          log("回退：强制结束 FFmpeg 子进程");
           await childRef.value.kill();
         }
       } catch (e) {
-        log("kill child failed:", e);
+        log("结束子进程失败", e);
       }
     }
 
@@ -226,7 +227,7 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
 
       return { path: fullPath, name: outName };
     } catch (e: any) {
-      log("stop error:", e);
+      log("停止失败", e);
       childRef.value = null;
       tempOutName.value = null;
       isRecording.value = false;
@@ -246,7 +247,7 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
         try {
           await (childRef.value as any).kill?.();
         } catch (e) {
-          log("cancel kill failed:", e);
+          log("取消时结束进程失败", e);
         }
       }
     } finally {
@@ -294,10 +295,10 @@ export function useFFmpeg(options: UseFFmpegOptions = {}) {
       outFull
     ];
 
-    log("convertToMp4 args:", args.join(" "));
+    log("转 MP4 参数", args.join(" "));
     const cmd = Command.sidecar(sidecarName, args);
     const res = await cmd.execute();
-    if (res.stderr?.length) log("ffmpeg stderr (convert):", res.stderr.slice(-1000));
+    if (res.stderr?.length) log("转码 stderr", res.stderr.slice(-1000));
     if (res.code !== 0) {
       throw new Error(`FFmpeg convert failed with code ${res.code}: ${res.stderr?.slice(-500)}`);
     }

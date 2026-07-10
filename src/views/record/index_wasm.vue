@@ -39,7 +39,8 @@
   import { CloseRecordWindow } from "@/windows/record";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { invoke } from "@tauri-apps/api/core";
-  import { listen, UnlistenFn } from "@tauri-apps/api/event";
+  import type { UnlistenFn } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
   import { useI18n } from "vue-i18n";
 
   const { startScreenRecord, stopScreenRecord, cancelScreenRecord, isRecording } = useFFmpeg({ log: false });
@@ -53,6 +54,7 @@
   const appWindow = getCurrentWindow();
 
   const { t } = useI18n();
+  const log = useLogger();
 
   // 鼠标监听
   let unlistenMouse: UnlistenFn | null;
@@ -295,9 +297,9 @@
       });
       const unlisten = await listen("mouse:position", (e: any) => {
         const p = e.payload;
-        console.log("screen pos", p);
+        log.debug("record", "鼠标位置", p);
         if (p.x && p.y) {
-          console.log(`mouse move  x:${p.x} y:${p.y}`);
+          log.debug("record", `鼠标移动 x:${p.x} y:${p.y}`);
           // 判断鼠标是否在 control-panel 内
           const inside = isPointInElement(p.x, p.y, controlsRef.value);
           if (inside !== isPointButton.value) {
@@ -407,8 +409,7 @@
     // 清理：停止录制（若需要）、清理定时器、移除监听、释放 url 与 RAF
     try {
       cancelScreenRecord();
-    } catch {
-    }
+    } catch { /* 取消失败可忽略 */ }
     stopTimer();
     if (rafId) cancelAnimationFrame(rafId);
     window.removeEventListener("resize", scheduleDraw);

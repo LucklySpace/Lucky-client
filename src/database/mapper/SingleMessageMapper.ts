@@ -34,6 +34,15 @@ class SingleMessageMapper extends BaseFTS5Mapper<SingleMessage> {
   }
 
   /**
+   * 查询某个会话的本地最大 sequence（用于历史增量拉取）
+   */
+  async getMaxSequence(ownerId: string, toId: string): Promise<number> {
+    const res = await this.querySql("getMaxSequence", { ownerId, toId });
+    const v = res?.[0]?.maxSequence;
+    return Number.isFinite(Number(v)) ? Number(v) : 0;
+  }
+
+  /**
    * 消息数量
    * @param fromId 发送人
    * @param toId 接收人

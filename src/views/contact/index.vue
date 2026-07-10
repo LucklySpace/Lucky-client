@@ -22,8 +22,8 @@
   const store = useFriendsStore();
 
   /** 明确 key 集合与类型，避免字符串索引报错 */
-  const keys = ["contacts", "groups", "newFriends"] as const;
-  type Key = (typeof keys)[number];
+  const _keys = ["contacts", "groups", "newFriends"] as const;
+  type Key = (typeof _keys)[number];
 
   /** 用一个严格的 map，并提供默认 fallback（Contacts） */
   const componentMap: Record<Key, any> = {
@@ -42,7 +42,22 @@
 </script>
 
 <style lang="scss" scoped>
+  .el-container {
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .el-aside,
+  .el-main {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .control_contact {
-    height: calc(100vh - 65px);
+    height: 100%;
+    min-height: 0;
   }
 </style>

@@ -13,9 +13,9 @@
     <!-- 头像区域（带角标） -->
     <div class="chat-item__avatar">
       <el-badge
-        :badge-style="{ 'font-size': `12px` }"
+        :badgeStyle="{ 'font-size': `12px` }"
         :hidden="data.unread == 0"
-        :is-dot="data.isMute === 1"
+        :isDot="data.isMute === 1"
         :max="99"
         :offset="[-1, 1]"
         :value="data.unread"
@@ -66,12 +66,14 @@
   import Avatar from "@/components/Avatar/index.vue";
 import { MessageType } from "@/constants";
 import { useTimeFormat } from "@/hooks/useTimeFormat";
+import { textReplaceMention } from "@/utils/Strings";
 import { computed } from "vue";
 
   const { useFriendlyTime } = useTimeFormat();
 
   /* -------------------- 类型定义 -------------------- */
   interface ChatData {
+    chatType?: number;
     groupName?: string;
     name?: string;
     avatar?: string;
@@ -86,10 +88,16 @@ import { computed } from "vue";
     data: Partial<ChatData>;
   }>();
 
+  defineEmits(["click"]);
+
   /* -------------------- 计算属性 -------------------- */
 
-  // 是否显示时间
-  const hasTime = computed(() => props.data.messageTime !== "" && !!props.data.messageTime);
+  // 是否显示时间：要求是合法且可转成有效 Date 的时间戳，
+  // 避免雪花 ID/非法值（超出 Date 有效范围）经 useFriendlyTime 显示成「未知」——此时宁可留空
+  const hasTime = computed(() => {
+    const t = Number(props.data.messageTime);
+    return Number.isFinite(t) && t > 0 && !Number.isNaN(new Date(t).getTime());
+  });
 
   // 友好时间显示（钩子）
   const friendlyTime = computed(() =>
@@ -102,57 +110,14 @@ import { computed } from "vue";
   );
 
   // 是否群聊（用于统一群聊头像占位色）
-  const isGroup = computed(() => (props.data as any)?.chatType === MessageType.GROUP_MESSAGE.code || !!(props.data as any)?.groupName);
+  const isGroup = computed(() => props.data.chatType === MessageType.GROUP_MESSAGE.code || !!props.data.groupName);
 
   // 将 message 转为纯文本（用于 title / aria）
   const plainTextMessage = computed(() => {
-    const raw = props.data.message || "";
+    const raw = normalizeLegacyPreviewHtml(props.data.message || "");
     // 去掉标签，转义空格
     return raw ? stripHtml(raw).replace(/\s+/g, " ").trim() : "";
   });
-
-  /* -------------------- 简易 HTML 清理（注意：不是完全安全的 sanitizer） -------------------- */
-  /**
-   * 说明：
-   *  - 此函数会解析 HTML、移除 script/style 节点、移除所有 on* 事件属性、移除 javascript: 协议
-   *  - 生产环境请使用成熟库（如 DOMPurify）以防范所有 XSS 向量
-   */
-  function sanitizeHTML(input: string): string {
-    if (!input) return "";
-
-    // 如果环境中支持 DOMParser（浏览器），利用它解析并清理
-    try {
-      const parser = new DOMParser();
-      const doc = parser.parseFromString(input, "text/html");
-
-      // 删除 script / style 等不安全节点
-      doc.querySelectorAll("script,style,iframe,object,embed").forEach(n => n.remove());
-
-      // 移除所有以 on 开头的属性 (onclick, onerror...)
-      const allElements = doc.querySelectorAll("*");
-      allElements.forEach(el => {
-        // 复制属性以安全迭代
-        Array.from(el.attributes).forEach(attr => {
-          const name = attr.name.toLowerCase();
-          const val = attr.value || "";
-          if (name.startsWith("on")) {
-            el.removeAttribute(attr.name);
-          } else if (["href", "src"].includes(name) && val.trim().toLowerCase().startsWith("javascript:")) {
-            // 移除 javascript: 协议
-            el.removeAttribute(attr.name);
-          } else {
-            // 允许的属性保留（如 class, title 等）
-          }
-        });
-      });
-
-      // 返回清理后的 innerHTML
-      return doc.body.innerHTML || "";
-    } catch (e) {
-      // 任何失败都退回为纯文本（转义）
-      return escapeHtml(input);
-    }
-  }
 
   // 将 HTML 转为纯文本的辅助（用于 title / aria）
   function stripHtml(html = ""): string {
@@ -161,7 +126,7 @@ import { computed } from "vue";
       tmp.innerHTML = html;
       return tmp.textContent || tmp.innerText || "";
     } catch {
-      const re: RegExp = new RegExp("<\/?[^>]+(>|$)", "g");
+      const re: RegExp = new RegExp("</?[^>]+(>|$)", "g");
       // return html.replace(/<\/?[^>]+(>|$)/g, "");
       return html.replace(re, "");
     }
@@ -177,12 +142,28 @@ import { computed } from "vue";
       .replace(/'/g, "&#39;");
   }
 
+  function normalizeLegacyPreviewHtml(message = ""): string {
+    if (!/\bmention-highlight(?:-draft)?\b/.test(message)) return message;
+    return stripHtml(message).replace(/\s+/g, " ").trim();
+  }
+
+  function renderMessagePreviewHtml(message: string): string {
+    const draftMatch = message.match(/^(\[(?:草稿|Draft)\])(\s*)/i);
+    if (!draftMatch) return textReplaceMention(escapeHtml(message), "#ee4628");
+
+    const [, draftPrefix, spacing = ""] = draftMatch;
+    const rest = message.slice(draftMatch[0].length);
+    const draftHtml = `<span class="mention-highlight-draft">${escapeHtml(draftPrefix)}</span>`;
+    const spacingHtml = spacing ? "&nbsp;" : "";
+    return `${draftHtml}${spacingHtml}${textReplaceMention(escapeHtml(rest), "#ee4628")}`;
+  }
+
   /* -------------------- 展示内容（HTML / placeholder） -------------------- */
   const displayMessageHtml = computed(() => {
-    const raw = props.data.message || "";
+    const raw = normalizeLegacyPreviewHtml(props.data.message || "");
     if (!raw || raw.trim() === "") return ""; // 空 -> 占位
-    // sanitize 并返回
-    return sanitizeHTML(raw);
+    // 预览统一为纯文本(originalText)：转义后派生 @ 高亮；模板 v-dompurify 再做安全过滤
+    return renderMessagePreviewHtml(raw);
   });
 
   /* -------------------- 图片错误回退 -------------------- */
@@ -193,24 +174,26 @@ import { computed } from "vue";
   /* 统一样式变量（方便后续调整或抽到全局） */
   $avatar-size: 40px;
   $gap: 8px;
-  $item-margin: 8px;
+  $item-margin-x: 8px;
   $time-color: var(--content-message-font-color);
   $message-color: var(--content-message-font-color);
   $name-color: var(--side-font-color);
   $time-message-font-size: 12px;
   $placeholder-color: #9b9b9b;
-  $height: 60px;
+  $height: 64px;
   $zero: 0px;
 
   /* 主容器 */
   .chat-item {
     display: flex;
     align-items: center;
-    margin: $zero $item-margin $item-margin $item-margin;
+    margin: $zero $item-margin-x;
+    padding: 0 8px;
     height: $height;
     gap: $gap;
     cursor: pointer;
-    //border-radius: 6px;
+    border-radius: 6px;
+    box-sizing: border-box;
     transition: background-color 0.18s ease, transform 0.08s ease;
     user-select: none;
     outline: none;
@@ -257,22 +240,27 @@ import { computed } from "vue";
       min-width: 0; // 允许内容正确截断
       display: flex;
       flex-direction: column;
+      justify-content: center;
+      height: 100%;
     }
 
     &__head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 6px;
+      gap: 8px;
+      margin-bottom: 5px;
+      min-width: 0;
 
       .chat-item__name {
+        flex: 1 1 auto;
+        min-width: 0;
         font-size: 14px;
         // font-weight: 600;
         color: $name-color;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        max-width: 60%;
       }
 
       .chat-item__time {
@@ -280,6 +268,9 @@ import { computed } from "vue";
         color: $time-color;
         flex: 0 0 auto;
         white-space: nowrap;
+        max-width: 72px;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
     }
 
@@ -297,6 +288,7 @@ import { computed } from "vue";
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      min-height: 16px;
       // min-height: 1.6em;
     }
 

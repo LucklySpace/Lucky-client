@@ -2,26 +2,26 @@
 function Transaction() {
   // 日志
   const log = useLogger();
-  return function(target: any, propertyKey: string, descriptor: PropertyDescriptor) {
+  return function(_target: any, propertyKey: string, descriptor: PropertyDescriptor) {
     const originalMethod = descriptor.value;
 
     descriptor.value = async function(...args: any[]) {
-      let db = (this as any).db;
+      const db = (this as any).db;
       // 模拟事务开始
-      log.prettyInfo("databse", `Transaction started for target: ${target} method: ${propertyKey}`);
+      log.prettyDebug("db", `事务开始：${String(propertyKey)}`);
       await db.beginTransaction();
       try {
         // 执行原始方法
         const result = await originalMethod.apply(this, args);
         // 模拟事务提交
-        log.prettyInfo("databse", `Transaction committed for method: ${propertyKey}`);
+        log.prettyDebug("db", `事务提交：${String(propertyKey)}`);
         // 提交事务
         await db.commit();
         return result;
       } catch (error) {
         // 回滚事务
         await db.rollback();
-        log.prettyError("databse", `Transaction rolled back for method: ${propertyKey}`);
+        log.prettyError("db", `事务回滚：${String(propertyKey)}`, error);
         throw error;
       }
     };

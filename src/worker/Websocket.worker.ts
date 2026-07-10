@@ -3,8 +3,8 @@
  * Handles connection, heartbeat, reconnection, and protocol (Proto/JSON) codec.
  */
 import { ListValue, Struct, Value } from "@/proto/google/protobuf/struct";
-import { ProtocolMode } from "@/types/env";
-import { Any } from "../proto/google/protobuf/any";
+import type { ProtocolMode } from "@/types/env";
+import type { Any } from "../proto/google/protobuf/any";
 import { IMConnectMessage } from "../proto/im_connect";
 
 // --- Types ---
@@ -33,6 +33,8 @@ const CONSTANTS = {
   },
   HEARTBEAT_DEFAULT: "ping",
   INTERVAL_DEFAULT: 30000,
+  /** 连续多少个心跳周期未收到任何入站帧即判定半开连接，主动重连 */
+  HEARTBEAT_MISS_TOLERANCE: 2,
 };
 
 // --- Worker Class ---
@@ -47,6 +49,8 @@ class WebSocketWorker {
     reconnectAttempts: 0,
     isExplicitlyDisconnected: false,
     activeProtocol: CONSTANTS.DEFAULT_PROTOCOL,
+    /** 最近一次收到入站帧的时间戳（含业务消息与心跳响应），用于半开检测 */
+    lastInboundAt: 0,
   };
 
   private config: {
@@ -59,7 +63,21 @@ class WebSocketWorker {
 
   constructor(private readonly ctx: Worker) {
     this.ctx.onmessage = (e) => this.handleCommand(e.data);
+    this.registerNetworkListener();
     this.log("info", "Worker Ready");
+  }
+
+  /** 网络恢复时立即重连（缩短恢复时延，不必等退避计时器） */
+  private registerNetworkListener() {
+    if (typeof self.addEventListener !== "function") return;
+    self.addEventListener("online", () => {
+      if (this.state.isExplicitlyDisconnected || !this.config) return;
+      if (this.ws?.readyState === WebSocket.OPEN) return;
+      this.log("info", "网络恢复，立即重连");
+      this.stopReconnect();
+      this.state.reconnectAttempts = 0;
+      this.connect();
+    });
   }
 
   private handleCommand(cmd: WorkerCommand) {
@@ -119,6 +137,7 @@ class WebSocketWorker {
 
     this.state.reconnectAttempts = 0;
     this.state.activeProtocol = this.normalizeProtocol(this.ws.protocol, this.config.protocol);
+    this.state.lastInboundAt = Date.now();
 
     this.log("info", `Connected. Protocol: ${this.state.activeProtocol}`);
 
@@ -131,10 +150,12 @@ class WebSocketWorker {
   }
 
   private handleMessage(evt: MessageEvent) {
+    // 任意入站帧（业务消息或心跳响应）都刷新存活时间，用于半开检测
+    this.state.lastInboundAt = Date.now();
     let data = evt.data;
     try {
       data = Codec.decode(evt.data);
-    } catch (e) {
+    } catch {
       // Decode failed, keep raw data
     }
     this.emit("message", { data });
@@ -194,7 +215,7 @@ class WebSocketWorker {
 
     if (this.ws) {
       this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null;
-      try { this.ws.close(); } catch { }
+      try { this.ws.close(); } catch { /* 关闭已失效的连接可能抛错，忽略 */ }
       this.ws = null;
     }
   }
@@ -237,14 +258,16 @@ class WebSocketWorker {
 
   private scheduleReconnect() {
     if (this.state.isExplicitlyDisconnected || !this.config) return;
-    if (this.state.reconnectAttempts >= CONSTANTS.RECONNECT.MAX_ATTEMPTS) {
-      return this.log("error", "Max reconnect attempts reached");
-    }
-
-    const delay = Math.min(
-      CONSTANTS.RECONNECT.BASE_DELAY * Math.pow(2, this.state.reconnectAttempts),
+    // 不再永久放弃：超过 MAX_ATTEMPTS 后固定用 MAX_DELAY 慢重试（IM 客户端应持续尝试，
+    // 待服务端恢复/token 刷新后自愈；被踢下线由服务端 FORCE_LOGOUT 单独处理）。
+    // 退避指数用 MAX_ATTEMPTS 封顶，避免无意义的超大指数计算。
+    const backoffExp = Math.min(this.state.reconnectAttempts, CONSTANTS.RECONNECT.MAX_ATTEMPTS);
+    const capped = Math.min(
+      CONSTANTS.RECONNECT.BASE_DELAY * Math.pow(2, backoffExp),
       CONSTANTS.RECONNECT.MAX_DELAY
     );
+    // 半抖动（half jitter）：capped/2 + [0, capped/2)，避免大量客户端在断网恢复时同时重连（惊群）
+    const delay = Math.round(capped / 2 + Math.random() * (capped / 2));
 
     this.log("info", `Reconnecting in ${delay}ms (Attempt ${this.state.reconnectAttempts + 1})`);
 
@@ -265,11 +288,20 @@ class WebSocketWorker {
     this.stopHeartbeat();
     if (!this.config?.interval) return;
 
+    const interval = this.config.interval;
     this.timers.heartbeat = self.setInterval(() => {
-      if (this.ws?.readyState === WebSocket.OPEN) {
-        this.sendData(this.config?.heartbeat ?? CONSTANTS.HEARTBEAT_DEFAULT);
+      if (this.ws?.readyState !== WebSocket.OPEN) return;
+
+      // 半开检测：连续 MISS_TOLERANCE 个周期未收到任何入站帧 → 主动断开触发重连
+      const idle = Date.now() - this.state.lastInboundAt;
+      if (idle > interval * CONSTANTS.HEARTBEAT_MISS_TOLERANCE) {
+        this.log("warn", `疑似半开连接（空闲 ${idle}ms 无入站），主动重连`);
+        try { this.ws.close(); } catch { /* 关闭异常忽略，onclose 会触发重连 */ }
+        return;
       }
-    }, this.config.interval) as unknown as number;
+
+      this.sendData(this.config?.heartbeat ?? CONSTANTS.HEARTBEAT_DEFAULT);
+    }, interval) as unknown as number;
   }
 
   private stopHeartbeat() {
@@ -338,7 +370,7 @@ const Codec = {
           data: Codec.anyToJs(anyObj),
           _rawPayload: anyObj
         };
-      } catch (e) {
+      } catch {
         const text = new TextDecoder().decode(data);
         try { return JSON.parse(text); } catch { return text; }
       }
@@ -355,12 +387,12 @@ const Codec = {
       if (typeUrl.includes("Struct")) return Codec.unwrap(Struct.decode(raw), Codec.structToJs);
       if (typeUrl.includes("Value")) return Codec.unwrap(Value.decode(raw), Codec.valueToJs);
       if (typeUrl.includes("ListValue")) return Codec.unwrap(ListValue.decode(raw), Codec.listValueToJs);
-    } catch { }
+    } catch { /* 非 well-known 类型或解码失败，回退到文本 JSON 解析 */ }
 
     try {
       const txt = new TextDecoder().decode(raw);
       if (Codec.looksLikeJson(txt)) return JSON.parse(txt);
-    } catch { }
+    } catch { /* 非 JSON 文本，回退返回原始字节 */ }
 
     return raw;
   },

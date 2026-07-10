@@ -86,13 +86,13 @@ export const useMediaCacheStore = defineStore(
           }
         } catch (e) {
           mediaMap.value = {};
-          logger.warn("[MediaCacheStore] load mediaMap fail:", e);
+          logger.warn("media", "加载 mediaMap 失败", e);
         }
       } catch (e) {
         storage.value = null;
         targetId.value = id;
         mediaMap.value = {};
-        logger.error("[MediaCacheStore] initStorage failed:", e);
+        logger.error("media", "初始化存储失败", e);
       }
     };
 
@@ -109,7 +109,7 @@ export const useMediaCacheStore = defineStore(
         }
         await storage.value.save();
       } catch (e) {
-        logger.error("[MediaCacheStore] persist failed:", e);
+        logger.error("media", "持久化失败", e);
       }
     };
 
@@ -151,7 +151,7 @@ export const useMediaCacheStore = defineStore(
           inflightPromises.delete(filePath);
         }
       } catch (e) {
-        logger.warn("[MediaCacheStore] cacheUrl failed, fallback to original URL:", e);
+        logger.warn("media", "缓存 URL 失败，回退到原始地址", e);
         return url;
       }
     };

@@ -1,41 +1,45 @@
-import { ProtocolMode } from "@/types/env";
-import { onBeforeUnmount, shallowReactive } from "vue";
-import { useLogger } from "./useLogger";
+import type { ProtocolMode } from "@/types/env";
+import type { IMessageEnvelope } from "@/types/ws";
+import { shallowReactive } from "vue";
+import { logger } from "./useLogger";
 
 // --- Types ---
 type WorkerCmd =
-  | { type: "connect"; url: string; payload?: any; heartbeat?: any; interval?: number; protocol?: ProtocolMode }
-  | { type: "send"; payload: any }
+  | { type: "connect"; url: string; payload?: IMessageEnvelope; heartbeat?: IMessageEnvelope | string; interval?: number; protocol?: ProtocolMode }
+  | { type: "send"; payload: IMessageEnvelope }
   | { type: "updateToken"; token: string }
   | { type: "disconnect" };
 
 type WorkerEvent =
   | { event: "open" }
-  | { event: "message"; data: any }
-  | { event: "error"; error: any }
+  | { event: "message"; data: IMessageEnvelope }
+  | { event: "error"; error: unknown }
   | { event: "close"; code?: number; reason?: string }
-  | { event: "log"; level: string; msg: any[] };
+  | { event: "log"; level: string; msg: unknown[] };
 
 type ClientState = {
   connected: boolean;
   status: "idle" | "connecting" | "open" | "closed" | "error";
-  lastMessage: any;
-  messages: any[];
-  error: any;
+  lastMessage: IMessageEnvelope | null;
+  messages: IMessageEnvelope[];
+  error: unknown;
 };
 
 // --- Singleton Client ---
 class WebSocketClient {
   private worker: Worker | null = null;
-  private subscribers = new Set<(data: any) => void>();
-  private sendBuffer: any[] = [];
+  private subscribers = new Set<(data: IMessageEnvelope) => void>();
+  /** 重连回调（连接从"曾经打开过"再次打开时触发，用于离线补发等） */
+  private reconnectHandlers = new Set<() => void>();
+  /** 是否已成功打开过连接（用于区分首次连接与重连） */
+  private hasOpenedBefore = false;
+  private sendBuffer: IMessageEnvelope[] = [];
   private autoReleaseTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly AUTO_RELEASE_TIMEOUT = 30_000;
-  private readonly log = useLogger();
 
   private lastConnectArgs: {
     url: string;
-    options?: { payload?: any; heartbeat?: any; interval?: number; protocol?: ProtocolMode };
+    options?: { payload?: IMessageEnvelope; heartbeat?: IMessageEnvelope | string; interval?: number; protocol?: ProtocolMode };
     workerPath: URL;
   } | null = null;
 
@@ -49,7 +53,7 @@ class WebSocketClient {
 
   public connect(
     url: string,
-    options?: { payload?: any; heartbeat?: any; interval?: number; protocol?: ProtocolMode },
+    options?: { payload?: IMessageEnvelope; heartbeat?: IMessageEnvelope | string; interval?: number; protocol?: ProtocolMode },
     workerPath = new URL("@/worker/Websocket.worker.ts", import.meta.url)
   ) {
     this.lastConnectArgs = { url, options, workerPath };
@@ -64,7 +68,7 @@ class WebSocketClient {
     });
   }
 
-  public send(payload: any) {
+  public send(payload: IMessageEnvelope) {
     if (this.state.status === "open" && this.worker) {
       this.postToWorker({ type: "send", payload });
     } else {
@@ -107,7 +111,8 @@ class WebSocketClient {
     this.state.messages = [];
   }
 
-  public subscribe(handler: (data: any) => void) {
+  /** 订阅下行消息（返回取消订阅函数）。回调收到的是已解码的 {@link IMessageEnvelope}。 */
+  public subscribe(handler: (data: IMessageEnvelope) => void) {
     this.subscribers.add(handler);
     this.cancelAutoRelease();
 
@@ -115,6 +120,12 @@ class WebSocketClient {
       this.subscribers.delete(handler);
       this.scheduleAutoRelease();
     };
+  }
+
+  /** 订阅重连事件（返回取消订阅函数）。用于替代对连接状态的轮询探测。 */
+  public onReconnect(handler: () => void): () => void {
+    this.reconnectHandlers.add(handler);
+    return () => this.reconnectHandlers.delete(handler);
   }
 
   private ensureWorker(workerPath: URL) {
@@ -130,13 +141,15 @@ class WebSocketClient {
     this.state.connected = false;
     this.state.status = "closed";
     this.sendBuffer = [];
+    // 新 worker 的首次 open 应视为初次连接而非重连
+    this.hasOpenedBefore = false;
   }
 
   private postToWorker(cmd: WorkerCmd) {
     try {
       this.worker?.postMessage(cmd);
     } catch (e) {
-      this.log.error("Worker postMessage failed", e);
+      logger.error("ws", "Worker 发送消息失败", e);
     }
   }
 
@@ -147,6 +160,13 @@ class WebSocketClient {
         this.state.connected = true;
         this.state.error = null;
         this.flushBuffer();
+        // 首次打开是初次连接，之后再次打开即为重连 → 通知订阅者（事件驱动，替代轮询）
+        if (this.hasOpenedBefore) {
+          this.reconnectHandlers.forEach(h => {
+            try { h(); } catch (e) { logger.error("ws", "重连回调执行失败", e); }
+          });
+        }
+        this.hasOpenedBefore = true;
         break;
       case "message":
         this.handleIncomingMessage(ev.data);
@@ -157,22 +177,36 @@ class WebSocketClient {
         break;
       case "close":
         this.state.connected = false;
+        // 关键：close 后必须把 status 置回非 open，否则重连窗口内 send()
+        // 会误判连接仍在、直接投给 worker 而被静默丢弃。置为 closed 后
+        // send() 走 bufferMessage 缓冲，待 worker 重连 open 时由 flushBuffer 补发。
+        if (this.state.status === "open") {
+          this.updateStatus("closed");
+        }
         break;
+      case "log": {
+        // 转发 worker 内部日志（连接/心跳/重连/关闭码），否则这些诊断信息被静默丢弃
+        const level = (["info", "warn", "error", "debug"] as const).includes(ev.level as never)
+          ? (ev.level as "info" | "warn" | "error" | "debug")
+          : "info";
+        (logger[level] ?? logger.info)("ws-worker", ...ev.msg);
+        break;
+      }
     }
   }
 
-  private handleIncomingMessage(data: any) {
+  private handleIncomingMessage(data: IMessageEnvelope) {
     this.state.lastMessage = data;
     this.state.messages.push(data);
     if (this.state.messages.length > 200) this.state.messages.shift();
 
     this.subscribers.forEach(handler => {
-      try { handler(data); } catch (e) { this.log.error("Subscriber error", e); }
+      try { handler(data); } catch (e) { logger.error("ws", "订阅回调执行失败", e); }
     });
   }
 
   private handleWorkerError(err: Event) {
-    this.log.error("Worker process error", err);
+    logger.error("ws", "Worker 进程异常", err);
     this.state.status = "error";
     this.state.error = err;
 
@@ -192,11 +226,11 @@ class WebSocketClient {
     this.state.status = status;
   }
 
-  private bufferMessage(payload: any) {
+  private bufferMessage(payload: IMessageEnvelope) {
     if (this.sendBuffer.length < 2000) {
       this.sendBuffer.push(payload);
     } else {
-      this.log.warn("Buffer full, dropping message");
+      logger.warn("ws", "发送缓冲区已满，丢弃消息");
     }
   }
 
@@ -212,7 +246,7 @@ class WebSocketClient {
       this.autoReleaseTimer = setTimeout(() => {
         if (this.subscribers.size === 0) {
           this.terminateWorker();
-          this.log.info("Worker auto-released");
+          logger.info("ws", "Worker 已自动释放");
         }
         this.autoReleaseTimer = null;
       }, this.AUTO_RELEASE_TIMEOUT);
@@ -226,9 +260,9 @@ class WebSocketClient {
     }
   }
 
-  private mergeToken(target: any, token: string) {
+  private mergeToken<T extends IMessageEnvelope | string | undefined>(target: T, token: string): T {
     if (target && typeof target === "object" && !ArrayBuffer.isView(target) && !(target instanceof ArrayBuffer)) {
-      return { ...target, token };
+      return { ...target, token } as T;
     }
     return target;
   }
@@ -251,10 +285,8 @@ class WebSocketClient {
 const client = new WebSocketClient();
 
 export function useWebSocketWorker() {
-  onBeforeUnmount(() => {
-    // Optional: Add component-level cleanup if needed
-  });
-
+  // 该单例可在组件外（如 core.ts 模块作用域）调用，故不在此注册组件生命周期钩子，
+  // 否则会触发 "onBeforeUnmount is called when there is no active component instance" 告警。
   return {
     state: client.state,
     connect: client.connect.bind(client),
@@ -262,6 +294,7 @@ export function useWebSocketWorker() {
     disconnect: client.disconnect.bind(client),
     updateToken: client.updateToken.bind(client),
     onMessage: client.subscribe.bind(client),
+    onReconnect: client.onReconnect.bind(client),
     destroy: client.destroy.bind(client),
     _internal: client._debug
   };

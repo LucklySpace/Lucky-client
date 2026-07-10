@@ -1,28 +1,27 @@
 <template>
   <div class="group-detail" role="region">
     <!-- 群组卡片 -->
-    <el-card v-if="hasGroup" :body-style="{ padding: '18px' }" class="group-detail__card" shadow="hover">
+    <el-card v-if="hasGroup" :body-style="{ padding: '0' }" class="group-detail__card" shadow="never">
       <!-- 头部：头像 + 基本信息 -->
-      <el-row align="middle" class="group-detail__header">
-        <el-col :span="6" class="no-select">
+      <header class="group-detail__header">
+        <div class="group-detail__avatar no-select">
           <Avatar
             :avatar="avatarSrc || ' '"
             :name="displayName"
-            :width="84"
-            :borderRadius="6"
+            :width="72"
+            :borderRadius="8"
             backgroundColor="#ffb36b"
           />
-        </el-col>
+        </div>
 
-        <el-col :span="18" class="group-detail__meta">
+        <div class="group-detail__meta">
           <div class="group-detail__name">{{ displayName }}</div>
-          <div class="group-detail__tags">
+          <div class="group-detail__summary">
+            <span v-if="groupInfo.groupId" class="group-detail__id">ID: {{ groupInfo.groupId }}</span>
             <span class="group-detail__tag">{{ groupTypeText }}</span>
           </div>
-        </el-col>
-      </el-row>
-
-      <el-divider />
+        </div>
+      </header>
 
       <!-- 详细信息 -->
       <div class="group-detail__info">
@@ -46,7 +45,7 @@
       <div class="group-detail__actions">
         <el-button type="primary" @click="handleEnterGroup">
           {{ $t("business.group.actions.enter") }}
-          </el-button>
+        </el-button>
       </div>
     </el-card>
 
@@ -136,82 +135,115 @@ const handleEnterGroup = async () => {
 
 <style lang="scss" scoped>
 .group-detail {
-  min-height: calc(100vh - 80px);
+  min-height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 28px;
-  margin-top: -50px;
+  padding: 32px 48px;
   box-sizing: border-box;
+  background: var(--ui-bg-page);
 
   &__card {
-  width: 600px;
-  max-width: calc(100% - 32px);
-  border-radius: 5px;
-    transition: box-shadow 0.18s ease;
-
-    &:hover {
-      box-shadow: 0 12px 36px rgba(16, 24, 40, 0.08);
-    }
+    width: 560px;
+    max-width: calc(100% - 32px);
+    overflow: hidden;
+    background: var(--ui-bg-surface);
+    border: 1px solid var(--ui-border-light);
+    border-radius: var(--ui-radius-md);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.04);
   }
 
   &__header {
-    margin-bottom: 8px;
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 18px;
+    align-items: center;
+    padding: 22px 28px 20px;
+    border-bottom: 1px solid var(--ui-border-light);
+  }
+
+  &__avatar {
+    width: 72px;
+    height: 72px;
   }
 
   &__meta {
-    padding-left: 12px;
+    min-width: 0;
   }
 
   &__name {
-    font-size: 18px;
-    font-weight: 700;
-    color: #111827;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--ui-text-primary);
+    line-height: 28px;
     max-width: 100%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  &__tags {
+  &__summary {
     display: flex;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 8px;
+    color: var(--ui-text-secondary);
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  &__id {
+    color: var(--ui-text-secondary);
   }
 
   &__tag {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    color: var(--ui-text-regular);
     font-size: 12px;
-    color: #556;
-    background: #f3f6f9;
-    padding: 2px 8px;
+    background: var(--ui-bg-muted);
+    border: 1px solid var(--ui-border-light);
     border-radius: 999px;
   }
 
   &__info {
-    margin-bottom: 12px;
+    padding: 18px 28px 0;
   }
 
   &__row {
-      display: flex;
-      gap: 8px;
-      align-items: flex-start;
-      font-size: 14px;
-      color: #333;
-      margin-bottom: 8px;
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    column-gap: 22px;
+    align-items: center;
+    min-height: 36px;
+    font-size: 14px;
+    color: var(--ui-text-primary);
 
-      strong {
-        color: #6b6b6b;
-        min-width: 84px;
-      }
+    strong {
+      color: var(--ui-text-secondary);
+      font-weight: 500;
+      text-align: right;
     }
+
+    span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+  }
 
   &__actions {
     display: flex;
     justify-content: flex-end;
-    margin-top: 12px;
+    padding: 18px 28px 24px;
 
     .el-button {
-      min-width: 110px;
+      min-width: 126px;
+      height: 36px;
+      border-radius: 6px;
+      font-weight: 500;
     }
   }
 
@@ -220,18 +252,39 @@ const handleEnterGroup = async () => {
     font-size: 14px;
     text-align: center;
     padding: 18px;
-}
+  }
 }
 
 @media (max-width: 520px) {
-  .group-detail__card {
-    width: 92%;
+  .group-detail {
+    padding: 24px 16px;
 
-    .group-detail__actions {
+    &__card {
+      width: 100%;
+      max-width: none;
+    }
+
+    &__header {
+      grid-template-columns: 64px minmax(0, 1fr);
+      gap: 16px;
+      padding: 22px 20px 20px;
+    }
+
+    &__info {
+      padding: 18px 20px 0;
+    }
+
+    &__row {
+      grid-template-columns: 68px minmax(0, 1fr);
+      column-gap: 14px;
+    }
+
+    &__actions {
       justify-content: center;
+      padding: 20px;
 
       .el-button {
-        min-width: 86px;
+        min-width: 108px;
       }
     }
   }

@@ -214,6 +214,7 @@
           "theme": "Theme",
           "shortcut": "Shortcuts",
           "file": "File",
+          "plugins": "Plugins",
           "about": "About"
         },
         "general": {
@@ -241,12 +242,18 @@
             "cache": {
               "title": "Cache",
               "description": "Cache contains temporary chat data; clearing won't affect usage",
-              "clean": "Clean"
+              "clean": "Clean",
+              "cleanSuccess": "Cache cleared",
+              "cleanFailed": "Failed to clear cache, please try again",
+              "cleaning": "Cleaning…",
+              "empty": "No cache to clear",
+              "confirm": "Are you sure you want to clear the cache?"
             },
             "chat": {
               "title": "Chat Data",
               "description": "Includes chat images, videos, files, etc.",
-              "manage": "Manage"
+              "manage": "Manage",
+              "confirm": "Are you sure you want to clear all chat data? This action cannot be undone"
             },
             "other": {
               "title": "Other",
@@ -277,14 +284,22 @@
             "detect": "Detect Conflict",
             "tip": "Warn if conflicted"
           },
-          "resetDefault": "Reset to Default"
+          "resetDefault": "Reset to Default",
+          "messages": {
+            "resetSuccess": "Restored to defaults"
+          }
         },
         "file": {
           "title": "File Management",
           "settings": "File Settings",
           "saveLocation": "Default Save Location",
           "openFolder": "Open Folder",
-          "autoDownload": "Enable Auto Download (≤200MB)"
+          "autoDownload": "Enable Auto Download (≤200MB)",
+          "messages": {
+            "changeFailed": "Failed to change folder",
+            "openFailed": "Unable to open this folder",
+            "noPathSet": "Please set a default save folder first"
+          }
         },
         "about": {
           "title": "About",
@@ -303,6 +318,51 @@
             "download": "Download Update"
           },
           "helpUrl": "https://help.wechat.com"
+        },
+        "plugins": {
+          "hint": "Install extensions on demand to keep the app lightweight while unlocking extra features.",
+          "empty": "No plugins available",
+          "extensionFunction": "Features",
+          "install": "Install",
+          "uninstall": "Uninstall",
+          "forceInstall": "Reinstall",
+          "status": {
+            "NotInstalled": "Not installed",
+            "Installed": "Installed",
+            "Downloading": "Downloading",
+            "Unzipping": "Extracting",
+            "Uninstalling": "Uninstalling"
+          },
+          "messages": {
+            "initFailed": "Failed to initialize plugin service. Please try again later.",
+            "installSuccess": "Plugin installed successfully",
+            "installFailed": "Plugin installation failed. Check your network or download source.",
+            "reinstallSuccess": "Plugin reinstalled successfully",
+            "uninstallSuccess": "Plugin uninstalled",
+            "uninstallFailed": "Failed to uninstall plugin"
+          },
+          "items": {
+            "ffmpeg": {
+              "name": "Screen Recording",
+              "description": "Record and convert audio/video using FFmpeg",
+              "functionDescription": "Recording & media processing"
+            },
+            "rapid_ocr": {
+              "name": "Text Recognition",
+              "description": "High-performance OCR powered by RapidOCR for screenshot text extraction",
+              "functionDescription": "Screenshot OCR"
+            },
+            "screenshot_ext": {
+              "name": "Screenshot Enhancements",
+              "description": "Extended annotation tools and export options (no extra binaries)",
+              "functionDescription": "Screenshot annotations"
+            },
+            "translate": {
+              "name": "Translation",
+              "description": "Image and text translation (reserved)",
+              "functionDescription": "Multilingual translation"
+            }
+          }
         }
       }
     },
@@ -314,6 +374,7 @@
         "loading": "Loading...",
         "loadMore": "View More Messages",
         "loadMoreHistory": "View More History",
+        "multiSelect": "Multi-select",
         "avatar": {
           "mine": "My Avatar",
           "user": "{name}'s Avatar"
@@ -335,7 +396,11 @@
         },
         "clearChat": {
           "title": "Clear Chat History",
-          "confirm": "Are you sure you want to clear all chat history? This action cannot be undone"
+          "confirm": "Are you sure you want to clear all chat history? This action cannot be undone",
+          "success": "Chat history cleared",
+          "failed": "Failed to clear, please try again",
+          "empty": "No chat history yet",
+          "clearing": "Clearing…"
         },
         "deleteMessage": {
           "confirm": "Are you sure you want to delete this message?"
@@ -350,15 +415,19 @@
         "placeholder": "Search",
         "resultsLabel": "Search results",
         "noResult": "No results found",
+        "searching": "Searching…",
+        "locateFailed": "Couldn't locate the message (it may have been cleared or is out of range)",
         "count": "{count} related messages",
         "selected": "Selected: {type}",
         "tabs": {
           "all": "All",
           "contacts": "Contacts",
+          "groups": "Groups",
           "messages": "Messages"
         },
         "sections": {
           "contacts": "Contacts",
+          "groups": "Groups",
           "messages": "Messages"
         },
         "moreFriends": {
@@ -378,7 +447,14 @@
         "send": "Send",
         "cancel": "Cancel",
         "contactsBar": "Contacts",
-        "groupsBar": "Groups"
+        "groupsBar": "Groups",
+        "mergeForward": "Combine & forward",
+        "sendMerged": "Forward combined",
+        "multiCount": "[{count} messages]",
+        "recordTitle": "{name}'s chat history",
+        "recordTitlePair": "Chat history of {a} and {b}",
+        "chatRecord": "Chat history",
+        "selectedCount": "{count} selected"
       },
 
       "screen": {
@@ -396,6 +472,11 @@
           "undo": "Undo",
           "redo": "Redo",
           "clear": "Clear Canvas"
+        },
+        "permission": {
+          "title": "Screen Recording Permission Required",
+          "message": "Screenshot requires Screen Recording permission, otherwise only the desktop wallpaper can be captured. Please enable it for this app in System Settings and restart the app.",
+          "openSettings": "Open System Settings"
         }
       },
 
@@ -420,7 +501,8 @@
         "tip": {
           "recall": {
             "self": "You recalled a message",
-            "user": "{name} recalled a message"
+            "user": "{name} recalled a message",
+            "reedit": "Re-edit"
           }
         },
         "reply": {
@@ -432,7 +514,8 @@
           "location": "[Location]",
           "message": "[Message]",
           "action": "Reply",
-          "replyTo": "Reply to {name}"
+          "replyTo": "Reply to {name}",
+          "notFound": "Can't locate the original message"
         }
       }
     },
@@ -470,7 +553,10 @@
         },
         "messages": {
           "updateSuccess": "Profile updated successfully",
-          "updateFailed": "Update failed, please try again"
+          "updateFailed": "Update failed, please try again",
+          "avatarTooLarge": "Avatar image must not exceed 2MB",
+          "notImage": "Please upload an image file",
+          "uploadFailed": "Failed to upload avatar"
         }
       },
 
@@ -598,6 +684,7 @@
         },
         "messages": {
           "inviteSent": "Invitation sent",
+          "selectGroupFirst": "Select a one-to-one or group chat first",
           "joinModeUpdated": "Join mode updated",
           "muteAllOn": "Mute all enabled",
           "muteAllOff": "Mute all disabled",

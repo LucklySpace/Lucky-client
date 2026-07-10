@@ -1,7 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-
-// 日志
-const log = useLogger();
+import { logger } from "@/hooks/useLogger";
 
 /**
  * 分词工具类
@@ -27,7 +25,7 @@ class Segmenter {
       // 将结果转换回 Record 格式
       return Object.fromEntries(result);
     } catch (error) {
-      log.prettyError("database", "Error during batch segmentation:", error);
+      logger.error("database", "批量分词失败", error);
       return {};
     }
   }
@@ -43,7 +41,7 @@ class Segmenter {
       const result: string[] = await invoke("segment_text", { text, exact: true });
       return result;
     } catch (error) {
-      log.prettyError("database", "Error during segmentation:", error);
+      logger.error("database", "分词失败", error);
       return [];
     }
   }

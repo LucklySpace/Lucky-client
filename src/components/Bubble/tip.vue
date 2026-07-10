@@ -1,13 +1,16 @@
 <template>
   <div :id="`message-${message.messageId}`" v-memo="[message]" :class="['bubble', message.type]" class="message-bubble">
     <span class="message no-select">
-      <div>{{ displayText }}</div>
+      <span>{{ displayText }}</span>
+      <span v-if="canReedit" class="reedit-link" @click="onReedit">{{ t("components.bubble.tip.recall.reedit") }}</span>
     </span>
   </div>
 </template>
 
 <script lang="ts" setup>
-import { MessageContentType } from "@/constants";
+import { Events, MessageContentType } from "@/constants";
+import { globalEventBus } from "@/hooks/useEventBus";
+import { RECALL_WINDOW_MS } from "@/hooks/useMessageActions";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
@@ -21,18 +24,35 @@ const props = defineProps({
 
 const { t } = useI18n();
 
+const isRecalled = computed(() => props.message?.messageContentType === MessageContentType.RECALL_MESSAGE.code);
+
 const displayText = computed(() => {
-  const code = props.message?.messageContentType;
-  if (code === MessageContentType.RECALL_MESSAGE.code) {
+  if (isRecalled.value) {
     if (props.message?.isOwner) {
       return t("components.bubble.tip.recall.self");
     }
-    const name = props.message?.remark ?? props.message?.name ?? "";
+    const name = props.message?.alias ?? props.message?.name ?? "";
     return t("components.bubble.tip.recall.user", { name });
   }
   const text = props.message?.messageBody?.text;
   return typeof text === "string" ? text : "";
 });
+
+/** 「重新编辑」：仅本人撤回的文本消息、保留了原文、且仍在撤回时间窗内时可用 */
+const canReedit = computed(() => {
+  if (!isRecalled.value || !props.message?.isOwner) return false;
+  const reeditText = props.message?.messageBody?.reeditText;
+  if (typeof reeditText !== "string" || reeditText.length === 0) return false;
+  const recallTime = Number(props.message?.messageBody?.recallTime ?? 0);
+  return recallTime > 0 && Date.now() - recallTime <= RECALL_WINDOW_MS;
+});
+
+const onReedit = () => {
+  const reeditText = props.message?.messageBody?.reeditText;
+  if (typeof reeditText === "string" && reeditText.length > 0) {
+    globalEventBus.emit(Events.MESSAGE_REEDIT, reeditText);
+  }
+};
 </script>
 
 <style lang="scss" scoped>
@@ -47,6 +67,16 @@ const displayText = computed(() => {
     text-align: center;
     font-size: 12px;
     color: var(--content-message-font-color);
+  }
+
+  .reedit-link {
+    margin-left: 6px;
+    color: var(--el-color-primary, #409eff);
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
   }
 }
 </style>

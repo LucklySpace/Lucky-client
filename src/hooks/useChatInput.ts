@@ -1,6 +1,7 @@
 import { MessageContentType } from "@/constants";
 import type Chats from "@/database/entity/Chats";
 import { globalI18n } from "@/i18n";
+import { draftHtmlHasContent } from "@/hooks/useInputEditor";
 import { logger } from "@/hooks/useLogger";
 
 /* -------------------- 类型定义 -------------------- */
@@ -59,6 +60,15 @@ const HTML_ESCAPE_MAP: Readonly<Record<string, string>> = {
   "'": "&#39;"
 } as const;
 
+const HTML_ENTITY_MAP: Readonly<Record<string, string>> = {
+  amp: "&",
+  gt: ">",
+  lt: "<",
+  nbsp: " ",
+  quot: '"',
+  "#39": "'"
+} as const;
+
 const MENTION_ALL_IDS = ["all", "@all"] as const;
 const MENTION_ALL_NAMES = ["所有人"] as const;
 
@@ -72,23 +82,42 @@ const escapeHtml = (s?: string | null): string => {
 
 /** 移除 HTML 标签，保留纯文本 */
 const stripHtml = (html: string = ""): string => {
-  return String(html)
+  const text = String(html)
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, "")
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
+      const normalized = entity.toLowerCase();
+      const mapped = HTML_ENTITY_MAP[normalized];
+      if (mapped != null) return mapped;
+
+      if (normalized.startsWith("#x")) {
+        const codePoint = Number.parseInt(normalized.slice(2), 16);
+        return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : match;
+      }
+
+      if (normalized.startsWith("#")) {
+        const codePoint = Number.parseInt(normalized.slice(1), 10);
+        return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : match;
+      }
+
+      return match;
+    })
     .replace(ZERO_WIDTH_RE, "")
     .replace(MULTI_SPACE_RE, " ")
     .trim();
+
+  return text;
 };
 
 /** 标准化字符串（用于比较） */
 const normalize = (v: unknown): string => String(v ?? "").toLowerCase().trim();
 
 /** 获取翻译函数 */
-const getT = (): ((key: string, ...args: any[]) => string) => {
-  return globalI18n.global.t as (key: string, ...args: any[]) => string;
+const getT = (): ((key: string, ...args: unknown[]) => string) => {
+  return globalI18n.global.t as (key: string, ...args: unknown[]) => string;
 };
 
-type TFunction = (key: string, ...args: any[]) => string;
+type TFunction = (key: string, ...args: unknown[]) => string;
 
 /** 检查是否为 @所有人 */
 const isAllMention = (part: MessagePart, t: TFunction): boolean => {
@@ -100,9 +129,9 @@ const isAllMention = (part: MessagePart, t: TFunction): boolean => {
   const allMentionText = normalize(t("pages.chat.mention.all"));
 
   return (
-    MENTION_ALL_IDS.includes(id as any) ||
+    (MENTION_ALL_IDS as readonly string[]).includes(id) ||
     name === allMentionText ||
-    MENTION_ALL_NAMES.includes(name as any) ||
+    (MENTION_ALL_NAMES as readonly string[]).includes(name) ||
     content === "@all" ||
     content.includes("所有人") ||
     content.includes(allMentionText)
@@ -449,7 +478,7 @@ export function useChatInput() {
         ? removeHighlightsWithDOM(html, opts)
         : removeHighlightsWithRegex(html, opts);
     } catch (error) {
-      logger.warn("移除高亮标记失败:", error);
+      logger.warn("chat-input", "移除高亮标记失败", error);
       return html;
     }
   }
@@ -519,15 +548,15 @@ export function useChatInput() {
 
   // ==================== 其他工具 ====================
 
-  /** 构建草稿消息预览 */
-  function buildDraftMessagePreview(chatId: string | number, draftHtml: string): string {
-    if (!chatId && !draftHtml) return "";
+  /** 构建草稿消息预览；无实际内容（空 HTML/空白/仅 <br>）返回空串，避免「没有内容却显示草稿」 */
+  function buildDraftMessagePreview(_chatId: string | number, draftHtml: string): string {
+    if (!draftHtmlHasContent(draftHtml)) return "";
 
-    const plain = stripHtml(draftHtml);
+    const plain = stripHtml(draftHtml).replace(/[​﻿]/g, "").trim();
     const snippet = plain.length > DRAFT_PREVIEW_LIMIT ? `${plain.slice(0, DRAFT_PREVIEW_LIMIT)}...` : plain;
     const draftText = t("pages.chat.draft");
 
-    return `<span class="mention-highlight-draft">${escapeHtml(draftText)}</span>&nbsp;${escapeHtml(snippet)}`;
+    return [draftText, snippet].filter(Boolean).join(" ");
   }
 
   /** 在聊天列表中查找指定聊天 ID 的索引 */

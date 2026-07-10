@@ -11,7 +11,7 @@
                 <!-- 统一使用封装的头像组件 -->
                 <div class="avatar-img">
                   <Avatar :avatar="userAvatar" :name="profileForm.name || userStore.userInfo?.name" :width="100"
-                    :borderRadius="8" />
+                    :border-radius="8" />
                   <!-- 覆盖层图标：在 avatar 上方显示 -->
                   <div class="avatar-mask" title="更换头像">
                     <!-- 如果你使用 Element Plus 图标组件（推荐），请在 script 中 import 并用 <el-icon> 包裹 -->
@@ -32,14 +32,15 @@
           </el-form-item>
 
           <el-form-item :label="$t('business.profile.fields.birthday')">
-            <el-date-picker v-model="profileForm.birthday" :clearable="true" date-format="yyyy-MM-dd"
-              :placeholder="$t('business.profile.placeholder.birthday')" placement="bottom-start" type="date" />
+            <el-date-picker v-model="profileForm.birthday" :clearable="true" format="YYYY-MM-DD"
+              value-format="YYYY-MM-DD" :placeholder="$t('business.profile.placeholder.birthday')"
+              placement="bottom-start" type="date" />
           </el-form-item>
 
           <el-form-item :label="$t('business.profile.fields.sex.label')">
             <el-radio-group v-model="profileForm.gender">
-              <el-radio :label="1">{{ $t("business.profile.fields.sex.male") }}</el-radio>
-              <el-radio :label="0">{{ $t("business.profile.fields.sex.female") }}</el-radio>
+              <el-radio :value="1">{{ $t("business.profile.fields.sex.male") }}</el-radio>
+              <el-radio :value="0">{{ $t("business.profile.fields.sex.female") }}</el-radio>
             </el-radio-group>
           </el-form-item>
         </el-col>
@@ -77,18 +78,23 @@
 <script lang="ts" setup>
 import Avatar from "@/components/Avatar/index.vue";
 import { useUserStore } from "@/store/modules/user";
+import { getAvatarUploadPath, getPersistableAvatarUrl, isEphemeralAvatarUrl } from "@/utils/avatar";
 import { Camera } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
+import { useI18n } from "vue-i18n";
 
+const { t } = useI18n();
 const userStore = useUserStore();
 const userAvatar = ref("");
+const persistedAvatar = ref("");
+const localAvatarPreview = ref("");
 const uploadRef = ref();
-const getAvatarPath = (value: unknown): string | undefined => {
-  if (!value || typeof value !== "object") {
-    return undefined;
+
+const revokeLocalAvatarPreview = () => {
+  if (isEphemeralAvatarUrl(localAvatarPreview.value)) {
+    URL.revokeObjectURL(localAvatarPreview.value);
   }
-  const path = (value as { path?: unknown }).path;
-  return typeof path === "string" ? path : undefined;
+  localAvatarPreview.value = "";
 };
 
 // 表单数据
@@ -108,18 +114,32 @@ const handleAvatarSuccess = () => {
 // 上传文件
 const handleFileChange = async (file: File) => {
   if (file.size > 1024 * 1024 * 2) {
-    ElMessage.error("上传头像图片大小不能超过 2MB");
+    ElMessage.error(t("business.profile.messages.avatarTooLarge"));
     return false;
   }
   if (file.type.indexOf("image") === -1) {
-    ElMessage.error("请上传图片");
+    ElMessage.error(t("business.profile.messages.notImage"));
     return false;
   }
-  userAvatar.value = URL.createObjectURL(file);
-  const res = await userStore.uploadAvatar(file);
-  const path = getAvatarPath(res);
-  if (path) {
-    userAvatar.value = path;
+  revokeLocalAvatarPreview();
+  localAvatarPreview.value = URL.createObjectURL(file);
+  userAvatar.value = localAvatarPreview.value;
+  try {
+    const res = await userStore.uploadAvatar(file);
+    const path = getAvatarUploadPath(res);
+    if (path) {
+      persistedAvatar.value = path;
+      userAvatar.value = path;
+      revokeLocalAvatarPreview();
+      return false;
+    }
+    userAvatar.value = persistedAvatar.value || userStore.userInfo.avatar || "";
+    revokeLocalAvatarPreview();
+    ElMessage.error(t("business.profile.messages.uploadFailed"));
+  } catch {
+    userAvatar.value = persistedAvatar.value || userStore.userInfo.avatar || "";
+    revokeLocalAvatarPreview();
+    ElMessage.error(t("business.profile.messages.uploadFailed"));
   }
   return false;
 };
@@ -130,11 +150,11 @@ const handleSubmit = async () => {
     // 更新用户信息
     await userStore.updateUserInfo({
       ...profileForm.value,
-      avatar: userAvatar.value || userStore.userInfo.avatar
+      avatar: getPersistableAvatarUrl(persistedAvatar.value) || getPersistableAvatarUrl(userStore.userInfo.avatar)
     });
-    ElMessage.success("个人信息更新成功");
+    ElMessage.success(t("business.profile.messages.updateSuccess"));
   } catch (error) {
-    ElMessage.error("更新失败，请重试");
+    ElMessage.error(t("business.profile.messages.updateFailed"));
   }
 };
 
@@ -147,12 +167,17 @@ const init = () => {
     phone: String(userStore.userInfo?.phone ?? ""),
     selfSignature: String(userStore.userInfo?.selfSignature ?? "")
   };
-  userAvatar.value = (userStore.userInfo?.avatar as string) ?? "";
+  persistedAvatar.value = getPersistableAvatarUrl(userStore.userInfo?.avatar as string) ?? "";
+  userAvatar.value = persistedAvatar.value;
 };
 
 // 初始化表单数据
 onMounted(() => {
   init();
+});
+
+onBeforeUnmount(() => {
+  revokeLocalAvatarPreview();
 });
 </script>
 
@@ -161,7 +186,8 @@ onMounted(() => {
   padding: 15px 5px;
 
   .avatar-section {
-    text-align: center;
+    display: flex;
+    justify-content: center;
     margin-bottom: 8px;
 
     .el-avatar {
@@ -174,23 +200,23 @@ onMounted(() => {
     margin: 0 auto;
   }
 
-  .avatar-wrap {
-    position: relative;
+  .avatar-img {
     width: 100px;
     height: 100px;
-    display: inline-block;
-    padding-left: 25px;
+    position: absolute;
+    inset: 0;
   }
 
-  .avatar-img {
-    position: absolute;
-    width: 100%;
-    border-radius: 8px;
-    overflow: hidden;
+  .avatar-uploader {
+    display: inline-flex;
+    width: 100px;
+    height: 100px;
+    line-height: 0;
   }
 
   .avatar-wrap {
     position: relative;
+    flex: 0 0 100px;
     width: 100px;
     height: 100px;
     border-radius: 8px;
@@ -229,7 +255,6 @@ onMounted(() => {
     .camera-icon {
       font-size: 20px;
       margin-bottom: 2px;
-      margin-right: 26px;
     }
   }
 }

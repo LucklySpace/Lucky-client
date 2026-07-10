@@ -1,12 +1,14 @@
 <template>
-  <div :id="`message-${message.messageId}`" v-context-menu="menuConfig"
+  <div
+:id="`message-${message.messageId}`" v-context-menu="menuConfig"
     v-memo="[message, message.isOwner, parsed.parts?.length]"
     :class="['mixed-bubble', { 'mixed-bubble--owner': message.isOwner }]" class="mixed-bubble" role="group"
     @contextmenu="handleRootContextMenu">
     <div :aria-label="ariaLabel" class="mixed-bubble__inner" tabindex="0">
       <!-- 头像（可选） -->
       <div v-if="showAvatar" aria-hidden="true" class="mixed-bubble__avatar-wrap">
-        <Avatar :avatar="avatarUrl || ''" :name="message.name || message.chatId" :width="44" :borderRadius="8"
+        <Avatar
+:avatar="avatarUrl || ''" :name="message.name || message.chatId" :width="44" :borderRadius="8"
           class="mixed-bubble__avatar" />
       </div>
 
@@ -14,18 +16,21 @@
       <div class="mixed-bubble__content">
         <template v-for="(part, idx) in parsed.parts">
           <!-- 文本部分：支持简单 html（已转义）和 @ 提示高亮 -->
-          <div v-if="part.type === 'text'" :key="`p-text-${idx}`" class="mixed-bubble__part mixed-bubble__part--text"
-            v-html="renderTextPart(part)" @contextmenu="handlePartContextMenu($event, { type: 'text', part, idx })">
+          <div
+v-if="part.type === 'text'" :key="`p-text-${idx}`" class="mixed-bubble__part mixed-bubble__part--text"
+            @contextmenu="handlePartContextMenu($event, { type: 'text', part, idx })" v-html="renderTextPart(part)">
           </div>
 
           <!-- @ 提示单独渲染（如果你把 at 单独作为 part） -->
-          <div v-else-if="part.type === 'at'" :key="`p-at-${idx}`" class="mixed-bubble__part mixed-bubble__part--at"
+          <div
+v-else-if="part.type === 'at'" :key="`p-at-${idx}`" class="mixed-bubble__part mixed-bubble__part--at"
             @contextmenu="handlePartContextMenu($event, { type: 'at', part, idx })">
             <span :data-mention-id="part.id" class="mixed-bubble__mention">@{{ part.name || part.id }}</span>
           </div>
 
           <!-- 图片：缩略图 + 点击预览 -->
-          <div v-else-if="part.type === 'image'" :key="`p-img-${idx}`"
+          <div
+v-else-if="part.type === 'image'" :key="`p-img-${idx}`"
             class="mixed-bubble__part mixed-bubble__part--media"
             @contextmenu="handlePartContextMenu($event, { type: 'image', part, idx })">
             <!-- 使用 el-image 可自动支持预览功能 -->
@@ -39,15 +44,18 @@
           </div>
 
           <!-- 视频：内联 video 控件 -->
-          <div v-else-if="part.type === 'video'" :key="`p-video-${idx}`"
+          <div
+v-else-if="part.type === 'video'" :key="`p-video-${idx}`"
             class="mixed-bubble__part mixed-bubble__part--media"
             @contextmenu="handlePartContextMenu($event, { type: 'video', part, idx })">
-            <video :src="part.content?.key || part.content?.url || part.content" class="mixed-bubble__video" controls
+            <video
+:src="part.content?.key || part.content?.url || part.content" class="mixed-bubble__video" controls
               preload="metadata" @click.stop />
           </div>
 
           <!-- 文件：图标 + 文件名 + 下载按钮 -->
-          <div v-else-if="part.type === 'file'" :key="`p-file-${idx}`"
+          <div
+v-else-if="part.type === 'file'" :key="`p-file-${idx}`"
             class="mixed-bubble__part mixed-bubble__part--file"
             @contextmenu="handlePartContextMenu($event, { type: 'file', part, idx })">
             <div class="mixed-bubble__file-left">
@@ -73,7 +81,8 @@
           </div>
 
           <!-- 位置：标题 + 地址 -->
-          <div v-else-if="part.type === 'location'" :key="`p-loc-${idx}`"
+          <div
+v-else-if="part.type === 'location'" :key="`p-loc-${idx}`"
             class="mixed-bubble__part mixed-bubble__part--location" role="button" tabindex="0"
             @click.stop="openLocation(part)"
             @contextmenu="handlePartContextMenu($event, { type: 'location', part, idx })">
@@ -82,7 +91,8 @@
           </div>
 
           <!-- 回退：未知类型展示占位 -->
-          <div v-else :key="`p-unknown-${idx}`" class="mixed-bubble__part mixed-bubble__part--unknown"
+          <div
+v-else :key="`p-unknown-${idx}`" class="mixed-bubble__part mixed-bubble__part--unknown"
             @contextmenu="handlePartContextMenu($event, { type: 'unknown', part, idx })">
             [{{ t("mixed.unknown") }}]
           </div>

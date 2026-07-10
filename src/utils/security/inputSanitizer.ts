@@ -52,7 +52,7 @@ const PURIFY_CONFIG = {
     "data-*",
   ],
   // 允许的URI协议
-  ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|data):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+  ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|data):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
 };
 
 /**
@@ -178,7 +178,7 @@ export function sanitizeObject<T extends Record<string, any>>(
   const sanitized = {} as T;
 
   for (const key in obj) {
-    if (obj.hasOwnProperty(key)) {
+    if (Object.prototype.hasOwnProperty.call(obj, key)) {
       const value = obj[key];
 
       if (typeof value === "string") {
@@ -313,9 +313,10 @@ export function sanitizeFileName(fileName: string): string {
 
   // 移除危险字符和路径遍历字符
   let cleaned = fileName
+    // eslint-disable-next-line no-control-regex -- 有意移除 Windows 不允许的控制字符
     .replace(/[<>:"|?*\x00-\x1f]/g, "") // 移除Windows不允许的字符
     .replace(/\.\.+/g, "") // 移除路径遍历
-    .replace(/[\/\\]/g, "") // 移除路径分隔符
+    .replace(/[/\\]/g, "") // 移除路径分隔符
     .trim();
 
   // 限制文件名长度

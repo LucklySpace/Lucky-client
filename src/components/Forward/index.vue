@@ -8,22 +8,26 @@
         <div class="forward-dialog__section-left">
           <!-- 搜索框 -->
           <div class="forward-dialog__search-wrapper">
-            <el-input class="forward-dialog__search" ref='searchInput' :prefix-icon="Search" v-model="searchKeywords"
+            <el-input
+ref='searchInput' v-model="searchKeywords" class="forward-dialog__search" :prefixIcon="Search"
               type="text" :placeholder="t('components.forward.searchPlaceholder')" />
           </div>
 
           <!-- 搜索结果区 - 使用虚拟列表优化大数据渲染 -->
           <div v-if="searchKeywords.trim()" style="width: 100%;height: 100%;display: flex; justify-content: center;">
-            <div ref="searchResultContainer" class="forward-dialog__search-result-container"
+            <div
+ref="searchResultContainer" class="forward-dialog__search-result-container"
               @scroll="handleSearchResultScroll">
               <div class="forward-dialog__placeholder" :style="{ height: totalHeight + 'px' }" />
               <div class="forward-dialog__content" :style="{ transform: `translateY(${contentTop}px)` }">
                 <div v-for="item in visibleData" :key="`${item.id}` || `${item.label}`">
                   <div v-if="item.type === 'bar'" class="forward-dialog__bar">{{ item.label }}</div>
-                  <div v-else class="forward-dialog__items" :class="{ selected: selectedSet.has(item.id) }"
+                  <div
+v-else class="forward-dialog__items" :class="{ selected: selectedSet.has(item.id) }"
                     :style="{ height: itemHeight + 'px' }" @click="toggleSelect(item.id)">
-                    <el-checkbox :model-value="selectedSet.has(item.id)" @change="toggleSelect(item.id)" @click.stop />
-                    <Avatar class="forward-dialog__avatar" :avatar="item.avatar || ' '" :name="item.name"
+                    <el-checkbox :modelValue="selectedSet.has(item.id)" @change="toggleSelect(item.id)" @click.stop />
+                    <Avatar
+class="forward-dialog__avatar" :avatar="item.avatar || ' '" :name="item.name"
                       :borderRadius="3" />
                     <span>{{ item.name }}</span>
                   </div>
@@ -33,14 +37,17 @@
           </div>
 
           <!-- 会话列表区 - 默认显示最近聊天 -->
-          <div class="forward-dialog__contacts-list" v-else>
+          <div v-else class="forward-dialog__contacts-list">
             <div class="forward-dialog__head-title">{{ t('components.forward.latestChats') }}</div>
-            <RecycleScroller class="forward-dialog__contacts-container" :items="contacts" :item-size="50" key-filed="id"
-              v-slot="{ item }">
-              <div class="forward-dialog__list-item" :class="{ selected: selectedSet.has(item.id) }"
+            <RecycleScroller
+v-slot="{ item }" class="forward-dialog__contacts-container" :items="contacts" :itemSize="50"
+              keyFiled="id">
+              <div
+class="forward-dialog__list-item" :class="{ selected: selectedSet.has(item.id) }"
                 @click="toggleSelect(item.id)">
-                <el-checkbox :model-value="selectedSet.has(item.id)" @change="toggleSelect(item.id)" @click.stop />
-                <Avatar class="forward-dialog__avatar" :avatar="item.avatar || ' '" :name="item.name"
+                <el-checkbox :modelValue="selectedSet.has(item.id)" @change="toggleSelect(item.id)" @click.stop />
+                <Avatar
+class="forward-dialog__avatar" :avatar="item.avatar || ' '" :name="item.name"
                   :borderRadius="3" />
                 <span>{{ item.name }}</span>
               </div>
@@ -54,9 +61,11 @@
 
           <!-- 已选联系人列表 -->
           <ul class="forward-dialog__selected-list">
-            <li v-for="id in Array.from(selectedSet)" style="cursor: default;" :key="id"
+            <li
+v-for="id in Array.from(selectedSet)" :key="id" style="cursor: default;"
               class="forward-dialog__selected-item">
-              <Avatar class="forward-dialog__avatar" :avatar="getContactInfo(id, 'avatar')"
+              <Avatar
+class="forward-dialog__avatar" :avatar="getContactInfo(id, 'avatar')"
                 :name="getContactInfo(id, 'name')" :width="32" />
               <span>{{ getContactInfo(id, 'name') }}</span>
               <button class="forward-dialog__remove-btn" @click="toggleSelect(id)">×</button>
@@ -66,31 +75,36 @@
           <!-- 转发操作区 -->
           <div class="forward-dialog__actions">
             <!-- 待转发消息预览 -->
-            <el-popover trigger="click" placement="right" :width="200" :content="forwardMessage?.content">
-              <template #reference>
-                <div class="forward-dialog__message-preview">
-                  <span>{{ forwardMessage?.content }}</span>
-                  <div>
-                    <el-icon style="vertical-align:middle;">
-                      <ArrowRight />
-                    </el-icon>
-                  </div>
-                </div>
-              </template>
-            </el-popover>
+            <div class="forward-dialog__message-preview">
+              <span class="forward-dialog__preview-text">{{ forwardSummary }}</span>
+              <el-icon style="vertical-align:middle;">
+                <ArrowRight />
+              </el-icon>
+            </div>
+
+            <!-- 合并转发开关（多条时可选） -->
+            <el-checkbox
+v-if="forwardList.length > 1 && !forwardModeLocked" v-model="mergeMode" class="forward-dialog__merge-toggle">
+              {{ t('components.forward.mergeForward') }}
+            </el-checkbox>
 
             <!-- 留言输入框 -->
             <div class="forward-dialog__leave-message">
-              <el-input @keydown.enter="sendMessage()" v-model="leaveMessage.content"
-                :placeholder="t('components.forward.leaveMessagePlaceholder')" />
+              <el-input
+v-model="leaveMessage.content" :placeholder="t('components.forward.leaveMessagePlaceholder')"
+                @keydown.enter="sendMessage()" />
             </div>
 
             <!-- 操作按钮 -->
             <div class="forward-dialog__action-button">
-              <el-button type="primary" style="min-width: 100px; padding: 0 10px;" :disabled="selectedSet.size < 1"
+              <el-button
+type="primary" style="min-width: 100px; padding: 0 10px;" :disabled="selectedSet.size < 1"
                 @click="sendMessage()">{{
-                  selectedSet.size > 1 ?
-                    t('components.forward.sendSeparately', { count: selectedSet.size }) : t('components.forward.send')
+                  mergeMode
+                    ? t('components.forward.sendMerged')
+                    : (selectedSet.size > 1
+                      ? t('components.forward.sendSeparately', { count: selectedSet.size })
+                      : t('components.forward.send'))
                 }}</el-button>
               <el-button style="width: 100px;" @click="closeForward()">{{ t('components.forward.cancel') }}</el-button>
             </div>
@@ -102,10 +116,11 @@
 </template>
 
 <script lang="ts" setup>
-import { Events } from '@/constants';
-import Chats from '@/database/entity/Chats';
+import { Events, MessageContentType, MessageType } from '@/constants';
+import type Chats from '@/database/entity/Chats';
 import { globalEventBus } from '@/hooks/useEventBus';
-import { IMessagePart } from '@/models';
+import type { IMessagePart } from '@/models';
+import type { ChatMessage } from '@/models/chatMessage';
 import { useChatStore } from '@/store/modules/chat';
 import { useFriendsStore } from '@/store/modules/friends';
 import { useMessageStore } from '@/store/modules/message';
@@ -139,8 +154,32 @@ const selectedSet = ref<Set<string>>(new Set())
 // 搜索关键词
 const searchKeywords = ref("")
 
-// 待转发消息
-const forwardMessage = ref<IMessagePart>()
+// 待转发消息（支持多选）
+const forwardList = ref<ChatMessage[]>([])
+// 合并转发模式（多条时可选）：true=合并成一张聊天记录卡片；false=逐条转发
+const mergeMode = ref(false)
+const forwardModeLocked = ref(false)
+
+/** 单条消息的类型化预览文案（[图片]/[文件]/[视频] 或文本片段） */
+function summarizeMessage(m: ChatMessage): string {
+  const code = m?.messageContentType
+  if (code === MessageContentType.IMAGE.code) return t('components.bubble.reply.image')
+  if (code === MessageContentType.VIDEO.code) return t('components.bubble.reply.video')
+  if (code === MessageContentType.AUDIO.code) return t('components.bubble.reply.audio')
+  if (code === MessageContentType.FILE.code) return t('components.bubble.reply.file')
+  if (code === MessageContentType.STICKER.code) return t('components.bubble.reply.image')
+  if (code === MessageContentType.FORWARD.code) return String(m?.messageBody?.title ?? t('components.forward.chatRecord'))
+  const text = m?.messageBody?.text
+  return typeof text === 'string' ? (text.length > 40 ? text.slice(0, 40) + '...' : text) : t('components.bubble.reply.message')
+}
+
+/** 预览摘要：单条显示类型化预览；多条显示「[N条] 逐条/合并」 */
+const forwardSummary = computed(() => {
+  const n = forwardList.value.length
+  if (n === 0) return ''
+  if (n === 1) return summarizeMessage(forwardList.value[0])
+  return t('components.forward.multiCount', { count: n })
+})
 
 // 留言消息
 const leaveMessage = ref<IMessagePart>({
@@ -192,21 +231,25 @@ const searchGroups = computed(() =>
 // Fuse.js搜索实例
 let contactsFuse: Fuse<any> | null = null
 let groupsFuse: Fuse<any> | null = null
-// 配置全局Fuse.js搜索参数
-Fuse.config.threshold = 0.7
-Fuse.config.ignoreLocation = true
-Fuse.config.isCaseSensitive = false
-Fuse.config.shouldSort = true
-Fuse.config.findAllMatches = true
+// Fuse 搜索参数（按实例传入；fuse.js 7.4+ 的全局 Fuse.config 为只读，不能再全局赋值）
+const FUSE_OPTIONS = {
+  threshold: 0.7,
+  ignoreLocation: true,
+  isCaseSensitive: false,
+  shouldSort: true,
+  findAllMatches: true,
+} as const
 
 watch(searchContacts, (val) => {
   contactsFuse = new Fuse(val, {
+    ...FUSE_OPTIONS,
     keys: ['name', 'location'],
   })
 }, { immediate: true })
 
 watch(searchGroups, (val) => {
   groupsFuse = new Fuse(val, {
+    ...FUSE_OPTIONS,
     keys: ['name'],
   })
 }, { immediate: true })
@@ -239,7 +282,7 @@ const visibleCount = computed(() => {
 })
 const visibleData = computed(() => {
   // 普通切片
-  let result = allSearchResults.value.slice(startIndex.value, endIndex.value + 1);
+  const result = allSearchResults.value.slice(startIndex.value, endIndex.value + 1);
 
   // 检查是否全是bar
   let hasDataItem = result.some(item => item.type !== 'bar');
@@ -308,18 +351,36 @@ function toggleSelect(id: string) {
  * 发送转发消息
  */
 async function sendMessage(): Promise<void> {
-  let parts: IMessagePart[] = [forwardMessage.value as IMessagePart];
-  // 留言判断是否为空
-  if (leaveMessage.value.content.trim() !== '') {
-    parts.push(leaveMessage.value as IMessagePart);
-  }
-  let chats: Chats[] = [];
+  const chats: Chats[] = [];
   for (const chatId of selectedSet.value) {
     const chat = chatStore.getChatByToId(chatId);
     if (chat) chats.push(chat);
   }
+  if (!forwardList.value.length || chats.length === 0) {
+    closeForward();
+    return;
+  }
+  const title = buildForwardTitle();
+  const leaveWord = leaveMessage.value.content;
   closeForward();
-  await messageStore.handleSendMessageToSomeone(parts, chats);
+  // 全类型保真转发（复用已上传资源 key，不重新上传）；合并模式发一张聊天记录卡片
+  await messageStore.handleForwardMessages(forwardList.value, chats, {
+    merge: mergeMode.value,
+    title,
+    leaveWord,
+  });
+}
+
+/** 合并转发卡片标题（i18n）：群聊「群名的聊天记录」/ 单聊「A和B的聊天记录」/ 兜底「聊天记录」 */
+function buildForwardTitle(): string {
+  const chat = chatStore.currentChat;
+  if (chat?.chatType === MessageType.GROUP_MESSAGE.code && chat?.name) {
+    return t('components.forward.recordTitle', { name: chat.name });
+  }
+  const names = Array.from(new Set(forwardList.value.map(m => m.name).filter(Boolean))) as string[];
+  if (names.length >= 2) return t('components.forward.recordTitlePair', { a: names[0], b: names[1] });
+  if (names.length === 1) return t('components.forward.recordTitle', { name: names[0] });
+  return t('components.forward.chatRecord');
 }
 
 /**
@@ -365,7 +426,11 @@ watch(() => allSearchResults.value.length, () => {
  * 监听转发消息内容
  */
 globalEventBus.on(Events.MESSAGE_FORWARD_CONTENT, (msg) => {
-  forwardMessage.value = msg
+  // 新协议：{ messages: ChatMessage[] }；兼容旧单条对象
+  const list = Array.isArray(msg?.messages) ? msg.messages : (msg ? [msg] : [])
+  forwardList.value = list as ChatMessage[]
+  forwardModeLocked.value = typeof msg?.merge === 'boolean'
+  mergeMode.value = forwardModeLocked.value ? Boolean(msg?.merge) : false
 })
 </script>
 
