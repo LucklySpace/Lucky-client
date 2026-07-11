@@ -1,7 +1,9 @@
 <template>
   <div class="login-head">
-    <!-- 窗口控制交给原生装饰（macOS 交通灯 Overlay），此处仅作拖动区 -->
-    <el-row style="height: 30px" data-tauri-drag-region></el-row>
+    <!-- macOS 使用原生交通灯；Windows/Linux 使用前端 System 控制按钮 -->
+    <el-row class="login-head-drag" data-tauri-drag-region>
+      <System v-if="!isMacPlatform" />
+    </el-row>
   </div>
 
   <div class="login-control no-select">
@@ -79,12 +81,16 @@ v-model="loginForm.credentials" :placeholder="$t('pages.login.placeholder.code')
 <script lang="ts" setup>
 import api from "@/api";
 import defaultImg from '@/assets/img/icon1.png';
+import System from "@/components/System/index.vue";
 import svgIcon from "@/components/SvgIcon/index.vue";
+import { useSystemClose } from "@/hooks/useSystem";
 import { useUserStore } from "@/store/modules/user";
 import RSA from "@/utils/Auth";
 import { ElMessage } from "element-plus";
 
 const { t } = useI18n();
+const { currPlatform } = useSystemClose();
+const isMacPlatform = computed(() => currPlatform === "macos" || currPlatform === "ios");
 
 // RSA 加密实例（单例复用）
 const rsa = new RSA();
@@ -380,7 +386,14 @@ onUnmounted(() => {
 <style lang="scss" scoped>
 .login-head {
   // border-bottom: 1px solid var(--header-border-bottom-color);
+  position: relative;
+  height: 30px;
   background-color: var(--header-bg-color);
+}
+
+.login-head-drag {
+  position: relative;
+  height: 30px;
 }
 
 .login-control {

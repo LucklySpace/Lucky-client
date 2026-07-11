@@ -1,8 +1,10 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { StoresEnum } from "@/constants/index";
 import { createWebviewWindow, destroyWindow, getWindow, hideWindow, showAndFocus } from "@/windows/utils";
+import { platform as appPlatform } from "@tauri-apps/plugin-os";
 
 const logger = useLogger();
+const isMacPlatform = () => appPlatform() === "macos";
 
 /** 预览媒体项。 */
 export interface MediaPreviewItem {
@@ -71,6 +73,7 @@ export const ShowPreviewWindow = async (payload: MediaPreviewPayload) => {
   }
 
   try {
+    const isMac = isMacPlatform();
     // 首次创建：不在此直接 emit（可能早于子窗口监听就绪），交由子窗口 mount 后的 ready 回拉
     await createWebviewWindow(StoresEnum.PREVIEW_MEDIA, {
       url: "/preview/media",
@@ -78,8 +81,8 @@ export const ShowPreviewWindow = async (payload: MediaPreviewPayload) => {
       height: 650,
       center: true,
       decorations: true,
-      titleBarStyle: "overlay",
-      hiddenTitle: true,
+      titleBarStyle: isMac ? "overlay" : undefined,
+      hiddenTitle: isMac ? true : undefined,
       resizable: false,
       focus: true
     }, { focus: true, show: true });
@@ -104,14 +107,15 @@ export const CreatePreviewFileWindow = async (name: string, url: string) => {
   const route = `/preview/file?name=${encodeURIComponent(name)}&url=${encodeURIComponent(url)}`;
 
   try {
+    const isMac = isMacPlatform();
     await createWebviewWindow(StoresEnum.PREVIEW_FILE, {
       url: route,
       width: 900,
       height: 650,
       center: true,
       decorations: true,
-      titleBarStyle: "overlay",
-      hiddenTitle: true,
+      titleBarStyle: isMac ? "overlay" : undefined,
+      hiddenTitle: isMac ? true : undefined,
       resizable: true,
       focus: true,
       title: name

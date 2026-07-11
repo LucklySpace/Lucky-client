@@ -1,6 +1,7 @@
 import { StoresEnum } from "@/constants/index";
 import { logger } from "@/hooks/useLogger";
 import { closeWindow, createWebviewWindow, getWindow, showAndFocus } from "@/windows/utils";
+import { platform as appPlatform } from "@tauri-apps/plugin-os";
 import type { Window } from "@tauri-apps/api/window";
 import { LogicalSize } from "@tauri-apps/api/window";
 
@@ -28,10 +29,14 @@ const getModeConfig = (mode: MainWindowMode) => {
   return mode === "login" ? MAIN_WINDOW_LOGIN : MAIN_WINDOW_MESSAGE;
 };
 
+const isMacPlatform = () => appPlatform() === "macos";
+
 const applyMode = async (mainWindow: Window, mode: MainWindowMode) => {
   const config = getModeConfig(mode);
+  const isMac = isMacPlatform();
   await mainWindow.setTitle(config.title);
   await mainWindow.setResizable(config.resizable);
+  await mainWindow.setDecorations(isMac);
   await mainWindow.setMinSize(new LogicalSize(config.width, config.height));
   await mainWindow.setSize(new LogicalSize(config.width, config.height));
   await mainWindow.center();
@@ -50,6 +55,7 @@ export async function CreateMainWindow(mode: MainWindowMode = "message") {
   const config = getModeConfig(mode);
 
   try {
+    const isMac = isMacPlatform();
     await createWebviewWindow(StoresEnum.MAIN, {
       title: config.title,
       url: config.url,
@@ -59,14 +65,13 @@ export async function CreateMainWindow(mode: MainWindowMode = "message") {
       minHeight: config.height,
       center: true,
       resizable: config.resizable,
-      // 原生窗口装饰：macOS 交通灯 Overlay（JS API 用小写 'overlay'），Win/Linux 原生标题栏
-      decorations: true,
-      titleBarStyle: "overlay",
-      hiddenTitle: true,
+      // macOS 原生交通灯；Windows/Linux 无边框并交给前端 System 控制
+      decorations: isMac,
+      titleBarStyle: isMac ? "overlay" : undefined,
+      hiddenTitle: isMac ? true : undefined,
       alwaysOnTop: false,
       visible: true
     }, { focus: true, show: true });
-    // 交通灯位置由 tauri.conf.json 的 trafficLightPosition 原生配置（Tauri 2.4+），此处无需处理
   } catch (error) {
     logger.warn("main", "创建主窗口失败", error);
   }
