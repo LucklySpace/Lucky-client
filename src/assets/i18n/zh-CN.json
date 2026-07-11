@@ -81,6 +81,9 @@
           "phone": "手机号登录",
           "qrcode": "扫码登录"
         },
+        "actions": {
+          "changePhone": "更换手机号"
+        },
         "form": {
           "username": "用户名",
           "password": "密码",
@@ -97,6 +100,12 @@
           "login": "登 录",
           "sendCode": "发送验证码"
         },
+        "captcha": {
+          "preparing": "正在准备验证...",
+          "slide": "按住滑块，拖到最右侧",
+          "passed": "验证通过",
+          "sending": "正在发送..."
+        },
         "qrcode": {
           "loading": "加载二维码中...",
           "expired": "二维码已过期",
@@ -105,8 +114,15 @@
         "messages": {
           "success": "登录成功",
           "failed": "登录失败",
+          "initFailed": "初始化失败，请刷新重试",
+          "encryptRetry": "加密失败，正在重试...",
+          "encryptFailed": "加密失败，请刷新页面重试",
+          "authInvalid": "授权信息无效",
           "emptyFields": "用户名或密码为空",
-          "codeSendFailed": "验证码发送失败"
+          "codeSent": "验证码已发送",
+          "codeSendFailed": "验证码发送失败",
+          "captchaFailed": "滑动验证失败，请重试",
+          "phoneFormatError": "手机号格式不正确"
         }
       },
 

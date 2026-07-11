@@ -8,6 +8,7 @@ import type {
   LoginPayload,
   QrCodeQuery,
   QrCodeScanPayload,
+  SliderCaptchaChallengeQuery,
   SmsSendQuery,
 } from "@/types/auth";
 import type {
@@ -222,6 +223,10 @@ export default {
 
   /** 发送登录验证码 */
   Sms: (params: SmsSendQuery) => Http.get("/auth/api/v1/auth/sms", { params }),
+
+  /** 签发短信发送前置滑动验证码 */
+  GetSliderCaptchaChallenge: (params: SliderCaptchaChallengeQuery) =>
+    Http.get("/auth/api/v1/auth/slider/challenge", { params }),
 
   /** 生成认证二维码 */
   GetQRCode: (params: QrCodeQuery) => Http.get("/auth/api/v1/auth/qrcode", { params }),

@@ -81,6 +81,9 @@
           "phone": "Phone Login",
           "qrcode": "Scan to Login"
         },
+        "actions": {
+          "changePhone": "Change Phone"
+        },
         "form": {
           "username": "Username",
           "password": "Password",
@@ -97,6 +100,12 @@
           "login": "Login",
           "sendCode": "Send Code"
         },
+        "captcha": {
+          "preparing": "Preparing verification...",
+          "slide": "Hold and drag to the right",
+          "passed": "Verified",
+          "sending": "Sending..."
+        },
         "qrcode": {
           "loading": "Loading QR Code...",
           "expired": "QR Code expired",
@@ -105,8 +114,15 @@
         "messages": {
           "success": "Login successful",
           "failed": "Login failed",
+          "initFailed": "Initialization failed. Please refresh and try again",
+          "encryptRetry": "Encryption failed, retrying...",
+          "encryptFailed": "Encryption failed. Please refresh and try again",
+          "authInvalid": "Invalid authorization data",
           "emptyFields": "Username or password is empty",
-          "codeSendFailed": "Failed to send code"
+          "codeSent": "Code sent",
+          "codeSendFailed": "Failed to send code",
+          "captchaFailed": "Slider verification failed, please try again",
+          "phoneFormatError": "Invalid phone number"
         }
       },
 

@@ -23,6 +23,24 @@ export interface QrCodeScanPayload {
 /** SmsSendQueryDto */
 export interface SmsSendQuery {
   phone: string;
+  captchaChallengeId: string;
+  captchaToken: string;
+  captchaDurationMs: number;
+  captchaDistance: number;
+  captchaTrack: string;
+  captchaSignature: string;
+}
+
+/** SliderCaptchaChallengeQueryDto */
+export interface SliderCaptchaChallengeQuery {
+  phone: string;
+}
+
+/** SliderCaptchaChallengeVo */
+export interface SliderCaptchaChallenge {
+  challengeId: string;
+  token: string;
+  expireAt: number;
 }
 
 /** AuthUserIdQueryDto */
