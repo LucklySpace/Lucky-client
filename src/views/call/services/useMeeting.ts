@@ -1,71 +1,41 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import WebRTC from "@/views/call/services/WebRTC";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emit } from "@tauri-apps/api/event";
 import type { Participant } from "@/types/env";
+import { createRtcProvider, type MediaSession, type RtcProvider } from "@/views/call/services/rtc";
 
 /**
- * useMeeting - 会议核心逻辑（简化优化版）
+ * useMeeting - 会议核心逻辑（provider 无感版）。
  *
- * 说明（保留原有接口与行为）：
- * - 管理 WebSocket（join/leave/heartbeat/reconnect）、participants、video 元素引用、
- *   WebRTC publish/pull、聊天消息、底部控制自动隐藏、挂断/清理等。
- * - 暴露的状态和方法与原版本兼容，组件层无需修改调用位置。
+ * 职责切分：
+ * - **信令**：连 im-meet 的 /meet WebSocket（join/leave/update/heartbeat/signal + 重连）。
+ * - **媒体**：加入房间后服务端下发 {@link MediaSession}，据此用 {@link createRtcProvider}
+ *   选出 LiveKit / SRS 实现，所有推流/订阅/开关麦克风摄像头/屏幕共享都走统一的 {@link RtcProvider}。
+ *   房间花名册（谁在房间）由信令驱动，经 {@link RtcProvider.syncRoster} 通知 provider 增量订阅。
  *
- * 注意：
- * - 保留了原始变量名与信号协议字段（如 type: "join"/"leave"/"signal" 等）。
- * - 保留原有的「isVideoOff / cameraOn」映射（避免破坏后端或其它模块的期望）。
+ * 客户端对具体媒体后端无感；1:1 与多人共用本 composable（房间号不同而已）。
  */
 export default function useMeeting(options: { callStore: any; userStore: any }) {
   const { callStore, userStore } = options;
   const log = useLogger();
 
-  // ----------------- 配置（从环境变量读取） -----------------
-  const SRS_HTTP_PUBLISH = `${import.meta.env.VITE_API_SERVER_SRS}/publish/`;
-  const SRS_HTTP_PLAY = `${import.meta.env.VITE_API_SERVER_SRS}/play/`;
-  const WEBRTC_SIGNAL = `${import.meta.env.VITE_API_SERVER_WEBRTC}`;
+  // ----------------- 媒体后端（连接时按下发的 mediaSession 选定） -----------------
+  let rtcProvider: RtcProvider | null = null;
 
-  const WebRTCPublishParam = {
-    httpPublish: SRS_HTTP_PUBLISH,
-    httpPlay: SRS_HTTP_PLAY,
-    webrtc: WEBRTC_SIGNAL,
-    audio: {
-      echoCancellationType: "system",
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: false,
-      sampleRate: 24000,
-      sampleSize: 16,
-      channelCount: 2,
-      volume: 0.5
-    },
-    video: {
-      frameRate: { min: 30 },
-      width: { min: 640, ideal: 1920 },
-      height: { min: 360, ideal: 1080 },
-      aspectRatio: 16 / 9
-    }
-  };
-
-  // ----------------- 响应式状态 -----------------
-  const webRTC = ref(new WebRTC(WebRTCPublishParam));
-
-  // participants: 使用 Map 存储，key = userId -> value = Participant
+  // participants: key = userId -> Participant
   const participantsMap = ref<Map<string, Participant>>(new Map());
   const participantsList = computed(() => Array.from(participantsMap.value.values()));
 
   // video 元素引用 Map: key = userId -> HTMLVideoElement
   const videoRefs = ref<Map<string, HTMLVideoElement>>(new Map());
 
-  // 聊天消息
+  // 聊天
   const messages = ref<{ userId: string; body: string }[]>([]);
   const newMessage = ref("");
-
-  // 聊天栏折叠
   const isChatCollapsed = ref(true);
 
-  // 当前用户 / 房间 id
-  const currUserId = userStore.userId;
+  // 当前用户 / 房间
+  const currUserId = String(userStore.userId);
   const currRoomId = callStore.roomId;
 
   // WebSocket / 心跳 / 重连
@@ -76,23 +46,18 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
   const heartbeatIntervalMs = 5000;
   const initialReconnectDelayMs = 1000;
 
-  // 防重入 publish/pull 标记
-  const publishing = ref<Set<string>>(new Set());
-  const pulling = ref<Set<string>>(new Set());
-
-  // 控制区自动隐藏相关
+  // 控制区自动隐藏
   const showControls = ref(true);
   const hideTimer = ref<number | null>(null);
   const isMuted = ref(false); // false => 正在发送音频
-  const isVideoOff = ref(false); // false => 摄像头开启（注意：legacy 赋值可能反向）
+  const isVideoOff = ref(false); // false => 摄像头开启
+  const isScreenSharing = ref(false);
 
-  // ----------------- 辅助工具函数 -----------------
-  /** 是否 socket 已打开 */
+  // ----------------- 工具 -----------------
   function isSocketOpen() {
     return socket && socket.readyState === WebSocket.OPEN;
   }
 
-  /** 安全发送 JSON（socket 未连接或异常时静默） */
   function sendWebSocketMessage(payload: Record<string, any>) {
     if (!isSocketOpen()) return;
     try {
@@ -102,7 +67,13 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     }
   }
 
-  // ----------------- 自动隐藏 controls：计时器管理 -----------------
+  /** 当前房间花名册（含本人），驱动 SRS 增量订阅；LiveKit 下空转。 */
+  function syncRoster() {
+    const ids = [currUserId, ...participantsMap.value.keys()];
+    rtcProvider?.syncRoster([...new Set(ids)]);
+  }
+
+  // ----------------- 自动隐藏 controls -----------------
   function clearHideTimer() {
     if (hideTimer.value) {
       clearTimeout(hideTimer.value);
@@ -140,31 +111,26 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     resetHideTimer();
   }
 
-  // ----------------- 本地音视频控制（优先通过 webRTC 封装） -----------------
+  // ----------------- 本地音视频控制（统一走 provider） -----------------
   async function setLocalAudioEnabled(enabled: boolean) {
     try {
-      // 优先使用 webRTC 封装方法（若存在）
-      webRTC.value.toggleMicrophone(enabled);
-      return;
+      await rtcProvider?.setMicEnabled(enabled);
     } catch (e) {
-      // 若封装不存在或抛错，fallback 到直接操作 MediaStream tracks
-      log.debug("call-meeting", "toggleMicrophone 降级处理", e);
+      log.debug("call-meeting", "麦克风切换失败", e);
     }
   }
 
   async function setLocalVideoEnabled(enabled: boolean) {
     try {
-      webRTC.value.toggleCamera(enabled);
-      return;
+      await rtcProvider?.setCameraEnabled(enabled);
     } catch (e) {
-      log.debug("call-meeting", "toggleCamera 降级处理", e);
+      log.debug("call-meeting", "摄像头切换失败", e);
     }
   }
 
-  /** 切换静音（更新 UI 状态并通知服务端） */
   async function toggleMute() {
     isMuted.value = !isMuted.value;
-    await setLocalAudioEnabled(!isMuted.value); // isMuted true -> 禁用发送音频
+    await setLocalAudioEnabled(!isMuted.value);
     showControls.value = true;
     const user = participantsMap.value.get(currUserId);
     if (user) {
@@ -174,39 +140,65 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     resetHideTimer();
   }
 
-  /** 切换视频（注意保留原有 isVideoOff / cameraOn 的赋值关系以保证兼容性） */
   async function toggleVideo() {
     isVideoOff.value = !isVideoOff.value;
     await setLocalVideoEnabled(!isVideoOff.value);
     showControls.value = true;
     const user = participantsMap.value.get(currUserId);
     if (user) {
-      // 保持原有逻辑（若需要修正语义，请在整个项目中统一调整该字段）
-      user.cameraOn = isVideoOff.value;
+      user.cameraOn = !isVideoOff.value;
       sendWebSocketMessage({ type: "update", roomId: currRoomId, userId: currUserId, user });
     }
     resetHideTimer();
   }
 
-  // ----------------- DOM / Video 帮助 -----------------
+  async function toggleScreen() {
+    const next = !isScreenSharing.value;
+    try {
+      await rtcProvider?.setScreenEnabled(next);
+      isScreenSharing.value = next;
+      const user = participantsMap.value.get(currUserId);
+      if (user) {
+        user.screenShareOn = next;
+        sendWebSocketMessage({ type: "update", roomId: currRoomId, userId: currUserId, user });
+      }
+    } catch (e) {
+      log.warn("call-meeting", "屏幕共享切换失败", e);
+    }
+  }
+
+  // ----------------- DOM / Video -----------------
   async function safePlayVideo(video?: HTMLVideoElement | null) {
     if (!video) return;
     try {
       video.setAttribute?.("playsinline", "true");
       await video.play();
     } catch (err) {
-      // autoplay 被阻止是常见情况，忽略错误
       log.debug("call-meeting", "视频自动播放失败", err);
     }
   }
 
-  /** setRef - 将组件层传入的 video 元素保存到 Map（:ref="el => setRef(el, userId)"） */
+  /** setRef - 组件层把 video 元素登记进来（:ref="el => setRef(el, userId)"）。 */
   function setRef(el: Element | null | any, userId: string) {
     if (!(el instanceof HTMLVideoElement)) return;
     videoRefs.value.set(userId, el);
+    attachStreamToVideo(userId, el);
   }
 
-  /** 将服务端原始 user 规范化为本地 Participant（兼容多种字段名） */
+  /** 把 provider 提供的本地/远端流挂到对应 video。 */
+  function attachStreamToVideo(userId: string, video: HTMLVideoElement) {
+    if (!rtcProvider) return;
+    if (userId === currUserId) {
+      rtcProvider.attachLocalVideo(video);
+      return;
+    }
+    const stream = participantsMap.value.get(userId)?.stream ?? rtcProvider.getRemoteStream(userId);
+    if (stream instanceof MediaStream) {
+      video.srcObject = stream;
+      void safePlayVideo(video);
+    }
+  }
+
   function normalizeServerUser(raw: any): Participant {
     if (!raw) return null as any;
     const userId = raw.userId ?? raw.user?.id;
@@ -223,7 +215,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
       userId: String(userId),
       name,
       avatar,
-      isLocal: userId === currUserId,
+      isLocal: String(userId) === currUserId,
       muted,
       cameraOn,
       screenShareOn,
@@ -233,84 +225,28 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     } as Participant;
   }
 
-  /** 插入或合并 participant（不覆盖本地重要字段） */
   function upsertParticipant(pRaw: any) {
     if (!pRaw || !pRaw.userId) return;
-    if (pRaw.userId === currUserId) return; // 不覆盖本地自己
+    if (String(pRaw.userId) === currUserId) return;
     const p = normalizeServerUser(pRaw);
     const existing = participantsMap.value.get(p.userId) ?? ({} as Participant);
     const merged = { ...existing, ...p, isLocal: p.userId === currUserId } as Participant;
     participantsMap.value.set(p.userId, merged);
   }
 
-  /**
-   * handleUserJoin - 处理用户加入
-   * - 将 user 加入 participantsMap（若已存在则跳过）
-   * - DOM 更新后发布（自己）或拉流（他人）
-   */
+  /** 用户加入：登记到 map 并刷新花名册（provider 据此订阅）。 */
   function handleUserJoin(user: Participant) {
-    if (!user) return;
-    const userId = user.userId;
-    if (!userId) return;
-
-    participantsMap.value.set(userId, user);
-
-    // DOM 更新后再做 publish/pull，避免 videoRef 尚未就绪导致失败
-    void nextTick().then(async () => {
-      const videoEl = videoRefs.value.get(userId);
-      if (!videoEl) {
-        // 若 video 元素尚未被子组件回调 setRef，则后续 setRef 时可以触发相关逻辑（此处不额外轮询）
-        return;
-      }
-
-      // 自己：publish，本人 id 的 publish 有去重
-      if (userId === currUserId) {
-        if (publishing.value.has(userId)) return;
-        publishing.value.add(userId);
-        try {
-          await webRTC.value.publish(`${currRoomId}/${userId}`, videoEl);
-          // 确保发布后本地音视频状态生效
-          await setLocalAudioEnabled(!isMuted.value);
-          await setLocalVideoEnabled(!isVideoOff.value);
-          await safePlayVideo(videoEl);
-        } catch (err) {
-          log.error("call-meeting", `推流失败 ${userId}`, err);
-        } finally {
-          publishing.value.delete(userId);
-        }
-        return;
-      }
-
-      // 他人：pull
-      if (pulling.value.has(userId)) return;
-      pulling.value.add(userId);
-      try {
-        await webRTC.value.pull(`${currRoomId}/${userId}`, videoEl);
-        await safePlayVideo(videoEl);
-      } catch (err) {
-        log.error("call-meeting", `拉流失败 ${userId}`, err);
-      } finally {
-        pulling.value.delete(userId);
-      }
-    });
+    if (!user?.userId) return;
+    participantsMap.value.set(user.userId, user);
+    syncRoster();
   }
 
-  /**
-   * handleUserLeave - 用户离开房间
-   * - 释放 webRTC 资源（若实现存在），并从 map 中移除
-   */
+  /** 用户离开：释放该用户的远端资源并从 map 移除。 */
   function handleUserLeave(userId: string) {
     if (!userId) return;
-    try {
-      webRTC.value.removePull?.(userId);
-    } catch (e) {
-      log.warn("call-meeting", "移除拉流失败", e);
-    } finally {
-      participantsMap.value.delete(userId);
-      videoRefs.value.delete(userId);
-      publishing.value.delete(userId);
-      pulling.value.delete(userId);
-    }
+    participantsMap.value.delete(userId);
+    videoRefs.value.delete(userId);
+    syncRoster();
   }
 
   // ----------------- WS 消息解析 -----------------
@@ -321,19 +257,15 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
         join: () => {
           if (Array.isArray(msg.users)) {
             for (const u of msg.users) {
-              if (u) handleUserJoin(u);
+              if (u) handleUserJoin(normalizeServerUser(u));
             }
           }
         },
-        leave: () => {
-          handleUserLeave(msg.userId);
-        },
-        update: () => {
-          upsertParticipant(msg.user);
-        },
-        signal: () => {
-          messages.value.push({ userId: msg.userId, body: msg.body });
-        }
+        leave: () => handleUserLeave(String(msg.userId)),
+        update: () => upsertParticipant(msg.user),
+        signal: () => messages.value.push({ userId: msg.userId, body: msg.body }),
+        // 统一媒体会话：按 provider 选实现并连接（取代旧的 livekit 专用分支 + SRS 兜底）
+        mediaSession: () => void connectMedia(msg.mediaSession)
       };
       const handler = messageHandlers[msg.type];
       if (handler) {
@@ -343,6 +275,56 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
       }
     } catch (err) {
       log.error("call-meeting", "解析 WebSocket 消息失败", err);
+    }
+  }
+
+  /** 收到媒体会话描述符：选 provider、连接、挂本地流、订阅现有花名册。 */
+  async function connectMedia(session: MediaSession | undefined | null) {
+    if (!session?.provider) {
+      log.warn("call-meeting", "媒体会话缺少 provider，忽略");
+      return;
+    }
+    if (rtcProvider) {
+      return; // 已连接
+    }
+    try {
+      const provider = createRtcProvider(session);
+      rtcProvider = provider;
+
+      provider.on("remoteTrack", (identity, stream) => {
+        const existing = participantsMap.value.get(identity);
+        participantsMap.value.set(identity, {
+          ...(existing ?? normalizeServerUser({ userId: identity })),
+          stream,
+          connectionState: "connected"
+        } as Participant);
+        const video = videoRefs.value.get(identity);
+        if (video) {
+          video.srcObject = stream;
+          void safePlayVideo(video);
+        }
+      });
+
+      provider.on("participantLeft", identity => handleUserLeave(identity));
+
+      provider.on("connectionState", state => {
+        const local = participantsMap.value.get(currUserId);
+        if (local) local.connectionState = state;
+      });
+
+      await provider.connect(session, {
+        localVideo: videoRefs.value.get(currUserId),
+        video: !isVideoOff.value
+      });
+
+      const local = participantsMap.value.get(currUserId);
+      if (local) local.stream = provider.getLocalStream();
+
+      // 连接完成后，把已在房间的成员纳入订阅
+      syncRoster();
+    } catch (err) {
+      log.error("call-meeting", "连接媒体后端失败", err);
+      rtcProvider = null;
     }
   }
 
@@ -396,20 +378,19 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
 
       const userInfo = userStore.userInfo;
       const currUser = {
-        userId: userInfo.userId,
+        userId: String(userInfo.userId),
         name: userInfo.name,
         avatar: userInfo.avatar,
         muted: isMuted.value,
-        // 保持原有行为：cameraOn 使用 isVideoOff（该处沿用你原代码的赋值以兼容后端）
-        cameraOn: isVideoOff.value,
+        cameraOn: !isVideoOff.value,
         screenShareOn: false,
         role: "host"
       };
+      // 本地也进花名册，便于统一渲染
+      participantsMap.value.set(currUserId, { ...currUser, isLocal: true, connectionState: "connected" } as Participant);
 
-      // 向服务端声明加入，并在本地触发发布（handleUserJoin 会处理 publish）
-      sendWebSocketMessage({ type: "join", roomId: currRoomId, userId: userInfo.userId, user: currUser });
-
-      // 启动心跳
+      // 声明加入；服务端随后回 mediaSession 触发媒体连接
+      sendWebSocketMessage({ type: "join", roomId: currRoomId, userId: currUser.userId, user: currUser });
       startHeartbeat();
     };
 
@@ -423,14 +404,12 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
 
     socket.onerror = err => {
       log.error("call-meeting", "WebSocket 错误", err);
-      // onerror 通常会伴随 onclose，因此不重复 scheduleReconnect
     };
 
-    // 通知外部（例如 Tauri）call-ready
     void emit("call-ready", { label: "CALL" });
   }
 
-  // ----------------- 发送聊天 -----------------
+  // ----------------- 聊天 -----------------
   function sendMessage() {
     const body = newMessage.value.trim();
     if (!body || !isSocketOpen()) return;
@@ -439,17 +418,22 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
   }
 
   // ----------------- 挂断与清理 -----------------
+  function teardownMedia() {
+    try {
+      rtcProvider?.disconnect();
+    } catch (e) {
+      log.warn("call-meeting", "关闭媒体连接失败", e);
+    } finally {
+      rtcProvider = null;
+    }
+  }
+
   async function handUp() {
     try {
       sendWebSocketMessage({ type: "leave", roomId: currRoomId, userId: currUserId });
+      teardownMedia();
       try {
-        webRTC.value.close();
-      } catch (e) {
-        log.warn("call-meeting", "关闭 WebRTC 失败", e);
-      }
-      try {
-        const w = getCurrentWindow();
-        await w.close();
+        await getCurrentWindow().close();
       } catch (e) {
         log.warn("call-meeting", "关闭窗口失败", e);
       }
@@ -465,7 +449,6 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
   });
 
   onBeforeUnmount(() => {
-    // 尝试优雅离开
     try {
       if (isSocketOpen()) {
         sendWebSocketMessage({ type: "leave", roomId: currRoomId, userId: currUserId });
@@ -473,46 +456,22 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     } catch (e) {
       log.warn("call-meeting", "卸载前发送离开消息失败", e);
     }
-
-    // 关闭 socket
     try {
-      if (socket) {
-        socket.close();
-        socket = null;
-      }
+      socket?.close();
+      socket = null;
     } catch (e) {
       log.warn("call-meeting", "关闭 WebSocket 失败", e);
     }
-
     stopHeartbeat();
+    teardownMedia();
 
-    // 关闭 webRTC（移除 pull）
-    try {
-      participantsMap.value.forEach(item => {
-        try {
-          webRTC.value.removePull?.(item.userId);
-        } catch (e) {
-          log.warn("call-meeting", "移除拉流失败", e);
-        }
-      });
-      webRTC.value.close();
-    } catch (e) {
-      log.warn("call-meeting", "清理 WebRTC 失败", e);
-    }
-
-    // 清理本地 state
     participantsMap.value.clear();
     videoRefs.value.clear();
-    publishing.value.clear();
-    pulling.value.clear();
-
     clearHideTimer();
   });
 
-  // ----------------- 对外暴露 API -----------------
+  // ----------------- 对外 API -----------------
   return {
-    // 状态
-    webRTC,
     participantsMap,
     participantsList,
     videoRefs,
@@ -522,96 +481,21 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     showControls,
     isMuted,
     isVideoOff,
-    // DOM / 交互
+    isScreenSharing,
     setRef,
     onUserActivity,
     onUserEnter,
     onUserLeave,
     onControlsEnter,
     onControlsLeave,
-    // 音视频控制
     toggleMute,
     toggleVideo,
-    // 聊天 / 房间控制
+    toggleScreen,
     toggleChat: () => (isChatCollapsed.value = !isChatCollapsed.value),
     sendMessage,
     handleUserJoin,
     handleUserLeave,
     handUp,
-    // 手动控制 / 调试
     initializeWebSocket
   } as const;
 }
-
-// // 加入房间：设置 roomId 并添加本地 participant
-// joinRoom(roomId: string, local: Participant) {
-//   this.roomId = roomId;
-//   // 如果已存在本地，替换
-//   const exists = this.participants.find(p => p.id === local.id);
-//   if (!exists) this.participants.push(local);
-//   else Object.assign(exists, local);
-// },
-
-// // 离开房间：清空状态
-// leaveRoom() {
-//   this.participants = [];
-//   this.roomId = undefined;
-//   this.isScreenShared = false;
-// },
-
-// // 新参与者加入（远端）
-// addParticipant(p: Participant) {
-//   if (!this.participants.find(x => x.id === p.id)) {
-//     this.participants.push(p);
-//   } else {
-//     Object.assign(this.participants.find(x => x.id === p.id)!, p);
-//   }
-// },
-
-// // 参与者离开
-// removeParticipant(id: string) {
-//   this.participants = this.participants.filter(p => p.id !== id);
-// },
-
-// // 切换摄像头（本地或远端标记）
-// async toggleCam(participantId: string, on?: boolean) {
-//   const p = this.participants.find(x => x.id === participantId);
-//   if (!p) return;
-//   p.cameraOn = typeof on === "boolean" ? on : !p.cameraOn;
-// },
-
-// // 切换麦克风静音
-// async toggleMic(participantId: string, muted?: boolean) {
-//   const p = this.participants.find(x => x.id === participantId);
-//   if (!p) return;
-//   p.muted = typeof muted === "boolean" ? muted : !p.muted;
-// },
-
-// // 开始/停止屏幕共享
-// startScreenShare(participantId: string) {
-//   this.isScreenShared = true;
-//   const p = this.participants.find(x => x.id === participantId);
-//   if (p) p.screenShareOn = true;
-// },
-// stopScreenShare(participantId: string) {
-//   this.isScreenShared = false;
-//   const p = this.participants.find(x => x.id === participantId);
-//   if (p) p.screenShareOn = false;
-// },
-
-// // 改变布局
-// changeLayout(layout: LayoutMode) {
-//   this.layoutMode = layout;
-// },
-
-// // 设为主持人
-// setHost(participantId: string) {
-//   this.hostId = participantId;
-//   this.participants.forEach(p => (p.role = p.id === participantId ? "host" : "participant"));
-// },
-
-// // 更新 stream（用于 VideoTile 绑定）
-// attachStream(participantId: string, stream?: MediaStream | null) {
-//   const p = this.participants.find(x => x.id === participantId);
-//   if (p) p.stream = stream ?? null;
-// },

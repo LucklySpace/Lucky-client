@@ -1,10 +1,6 @@
 <template>
   <div class="video-call-header" data-tauri-drag-region>
-    <el-row style="height: 30px">
-      <el-col :span="20" data-tauri-drag-region></el-col>
-      <el-col :span="4">
-      </el-col>
-    </el-row>
+    <System v-if="!isMacPlatform" @handleClose="handUp" />
   </div>
 
   <div class="video-call-container no-select" @mouseenter="showControls" @mouseleave="startHideControlsTimer">
@@ -64,10 +60,12 @@ id="camera" :class="{ active: !cameraEnabled, 'with-slash': !cameraEnabled }" cl
 <script lang="ts" setup>
 import api from "@/api/index";
 import Avatar from "@/components/Avatar/index.vue";
+import System from "@/components/System/index.vue";
 import { CallType, ConnectionStatus, StoresEnum } from "@/constants";
+import { useSystemClose } from "@/hooks/useSystem";
 import { useCallStore } from "@/store/modules/call";
 import { useUserStore } from "@/store/modules/user";
-import WebRTC from "@/views/call/services/WebRTC";
+import { buildP2PRoomId, createRtcProvider, type MediaSession, type RtcProvider } from "@/views/call/services/rtc";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -76,32 +74,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 const callStore = useCallStore();
 const userStore = useUserStore();
 const log = useLogger();
-
-/** 配置：与页面保持一致 */
-const WebRTCPublishParam = {
-  httpPublish: `${import.meta.env.VITE_API_SERVER_SRS}/publish/`,
-  httpPlay: `${import.meta.env.VITE_API_SERVER_SRS}/play/`,
-  webrtc: `${import.meta.env.VITE_API_SERVER_WEBRTC}`,
-  audio: {
-    echoCancellationType: "system",
-    echoCancellation: true,
-    noiseSuppression: true,
-    autoGainControl: false,
-    sampleRate: 24000,
-    sampleSize: 16,
-    channelCount: 2,
-    volume: 0.5
-  },
-  video: {
-    frameRate: { min: 30 },
-    width: { min: 640, ideal: 1080 },
-    height: { min: 360, ideal: 720 },
-    aspectRatio: 16 / 9
-  }
-};
+const { currPlatform } = useSystemClose();
+const isMacPlatform = computed(() => currPlatform === "macos" || currPlatform === "ios");
 
 /** refs & state */
-const webRTC = ref<WebRTC>(new WebRTC(WebRTCPublishParam));
+// 媒体后端（连接时按下发的 mediaSession 选定：LiveKit / SRS，1:1 对后端无感）
+let rtcProvider: RtcProvider | null = null;
 const smallVideoRef = ref<HTMLVideoElement | null>(null);
 const mainVideoRef = ref<HTMLVideoElement | null>(null);
 
@@ -125,9 +103,10 @@ let unlistenCallLoadeds: UnlistenFn | null = null;
 let unlistenCallLoaded: UnlistenFn | null = null;
 
 /** 防重入 / 状态锁 */
-let isPublishingLocal = false;
-let isPullingRemote = false;
+let mediaStarted = false;
 let hasStartedTimer = false;
+let meetSocket: WebSocket | null = null;
+let mediaConnecting: Promise<boolean> | null = null;
 
 /** util: 安全调用 video.play() 防止浏览器阻塞 */
 async function safePlayVideo(v?: HTMLVideoElement | null) {
@@ -202,12 +181,118 @@ async function sendCallMessage(payload: any) {
   }
 }
 
+/** 1:1 确定性房间号（与后端 p2pRoomId 同口径）。 */
+function currentRoomId() {
+  return buildP2PRoomId(userStore.userId, callStore.friendInfo.id);
+}
+
+/** 房间花名册（1:1 固定为本人 + 对端），驱动 SRS 订阅；LiveKit 空转。 */
+function syncRoster() {
+  rtcProvider?.syncRoster([String(userStore.userId), String(callStore.friendInfo.id)]);
+}
+
+/**
+ * 连接媒体：连 im-meet /meet 加入 P2P 房间，收到 mediaSession 后按 provider 选实现并连接。
+ * 取代旧的 connectLiveKit（LiveKit 专用）+ SRS publish/pull 兜底，1:1 与多人共用同一套 provider。
+ */
+function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVideoElement | null) {
+  if (rtcProvider) {
+    return Promise.resolve(true);
+  }
+  if (mediaConnecting) {
+    return mediaConnecting;
+  }
+  mediaConnecting = new Promise<boolean>(resolve => {
+    const roomId = currentRoomId();
+    const self = String(userStore.userId);
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+
+    const attachRemote = (stream: MediaStream) => {
+      if (remoteVideo) {
+        remoteVideo.srcObject = stream;
+        void safePlayVideo(remoteVideo);
+      }
+    };
+
+    try {
+      meetSocket = new WebSocket(String(import.meta.env.VITE_API_MEET_SERVER_WS));
+      meetSocket.onopen = () => {
+        const userInfo = userStore.userInfo ?? {};
+        meetSocket?.send(JSON.stringify({
+          type: "join",
+          roomId,
+          userId: self,
+          user: {
+            userId: self,
+            name: userInfo.name,
+            avatar: userInfo.avatar,
+            muted: !microphoneEnabled.value,
+            cameraOn: cameraEnabled.value,
+            role: "participant"
+          }
+        }));
+      };
+      meetSocket.onmessage = async event => {
+        let msg: any;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        // 对端加入 → 刷新花名册（SRS 据此订阅其流）
+        if (msg?.type === "join" || msg?.type === "update") {
+          syncRoster();
+          return;
+        }
+        if (msg?.type === "leave") {
+          callStore.state = ConnectionStatus.CONNECTION_LOST.code;
+          return;
+        }
+        if (msg?.type !== "mediaSession" || !msg.mediaSession || rtcProvider) {
+          return;
+        }
+        try {
+          const provider = createRtcProvider(msg.mediaSession as MediaSession);
+          rtcProvider = provider;
+          provider.on("remoteTrack", (_identity, stream) => attachRemote(stream));
+          provider.on("participantLeft", () => {
+            callStore.state = ConnectionStatus.CONNECTION_LOST.code;
+          });
+          await provider.connect(msg.mediaSession as MediaSession, { localVideo, video: cameraEnabled.value });
+          provider.attachLocalVideo(localVideo);
+          syncRoster();
+          settle(true);
+        } catch (err) {
+          log.error("call", "连接媒体后端失败", err);
+          settle(false);
+        }
+      };
+      meetSocket.onerror = err => {
+        log.warn("call", "meet socket 错误", err);
+        settle(false);
+      };
+      window.setTimeout(() => settle(false), 8000);
+    } catch (err) {
+      log.warn("call", "创建 meet socket 失败", err);
+      settle(false);
+    }
+  }).finally(() => {
+    mediaConnecting = null;
+  });
+  return mediaConnecting;
+}
+
 /** 发起（A -> B） */
 async function call() {
   const payload = {
     fromId: userStore.userId,
     toId: callStore.friendInfo.id,
-    url: WebRTCPublishParam.httpPublish,
+    roomId: currentRoomId(),
     type: CallType.RTC_START_VIDEO_CALL.code
   };
   await sendCallMessage(payload);
@@ -218,7 +303,7 @@ async function accept() {
   const payload = {
     fromId: userStore.userId,
     toId: callStore.friendInfo.id,
-    url: WebRTCPublishParam.httpPublish,
+    roomId: currentRoomId(),
     type: CallType.RTC_ACCEPT.code
   };
   await sendCallMessage(payload);
@@ -257,11 +342,20 @@ async function replyCancelOrHangUp(isHangup = false) {
 async function closeCallWindow() {
   callStore.state = ConnectionStatus.CANCELLED.code;
   try {
-    webRTC.value?.close();
+    rtcProvider?.disconnect();
   } catch (err) {
-    log.warn("call", "关闭 WebRTC 失败", err);
+    log.warn("call", "关闭媒体连接失败", err);
+  } finally {
+    rtcProvider = null;
   }
   stopTimer();
+  try {
+    meetSocket?.send(JSON.stringify({ type: "leave", roomId: currentRoomId(), userId: String(userStore.userId) }));
+    meetSocket?.close();
+    meetSocket = null;
+  } catch {
+    meetSocket = null;
+  }
   try {
     const w = await getCurrentWindow();
     await w.close();
@@ -300,67 +394,24 @@ async function handleMessage(videoMessage: any) {
   if (!videoMessage || typeof videoMessage.type !== "number") return;
   const handlers: Record<number, () => Promise<void>> = {
     [CallType.RTC_START_VIDEO_CALL.code]: async () => {
-      // B 收到 A 的通话请求
+      // B 收到 A 的通话请求：加入同一房间（本地小窗、远端主窗），再回接受
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
 
-      // B 推送本地流（小窗口）
-      if (!isPublishingLocal && smallVideoRef.value) {
-        try {
-          isPublishingLocal = true;
-          await webRTC.value.publish(userStore.userId, smallVideoRef.value);
-          await safePlayVideo(smallVideoRef.value);
-        } catch (err) {
-          log.error("call", "本地推流失败（B）", err);
-          isPublishingLocal = false;
-        }
+      if (!mediaStarted) {
+        mediaStarted = true;
+        await connectMedia(smallVideoRef.value, mainVideoRef.value);
       }
-
-      // B 同意
       await accept();
 
-      // B 拉取 A 的流（主窗口）
-      if (!isPullingRemote && mainVideoRef.value) {
-        try {
-          isPullingRemote = true;
-          callStore.state = ConnectionStatus.CONNECTED.code;
-          await webRTC.value.pull(callStore.friendInfo.id, mainVideoRef.value);
-          await safePlayVideo(mainVideoRef.value);
-        } catch (err) {
-          log.error("call", "拉取远端流失败（B）", err);
-          isPullingRemote = false;
-        }
-      }
-
+      callStore.state = ConnectionStatus.CONNECTED.code;
       callEstablished.value = true;
       startTimer();
     },
     [CallType.RTC_ACCEPT.code]: async () => {
-      // A 收到 B 的接受，开始拉取 B 的流
+      // A 收到 B 的接受：媒体已在发起时连接（本地小窗、远端主窗），对端就位后刷新订阅
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
-
-      if (!isPullingRemote && mainVideoRef.value && smallVideoRef.value) {
-        try {
-          isPullingRemote = true;
-          callStore.state = ConnectionStatus.CONNECTED.code;
-
-          // 将 A 的本地流从主窗口移动到小窗口（保持推流）
-          try {
-            const mainStream = mainVideoRef.value.srcObject;
-            smallVideoRef.value.srcObject = mainStream ?? null;
-            // 保持 mainVideoRef 用于显示远端
-            mainVideoRef.value.srcObject = null;
-          } catch (e) {
-            log.warn("call", "交换本地流到小窗口失败", e);
-          }
-
-          await webRTC.value.pull(callStore.friendInfo.id, mainVideoRef.value);
-          await safePlayVideo(mainVideoRef.value);
-        } catch (err) {
-          log.error("call", "拉取远端流失败（A）", err);
-          isPullingRemote = false;
-        }
-      }
-
+      syncRoster();
+      callStore.state = ConnectionStatus.CONNECTED.code;
       callEstablished.value = true;
       startTimer();
     },
@@ -390,28 +441,19 @@ async function handleMessage(videoMessage: any) {
 /** 控制摄像头 听筒 麦克风  */
 function toggleCamera() {
   cameraEnabled.value = !cameraEnabled.value;
-  try {
-    webRTC.value.toggleCamera(cameraEnabled.value);
-  } catch (err) {
-    log.warn("call", "切换摄像头失败", err);
-  }
+  void rtcProvider?.setCameraEnabled(cameraEnabled.value).catch(err => log.warn("call", "切换摄像头失败", err));
 }
 
 function toggleMicrophone() {
   microphoneEnabled.value = !microphoneEnabled.value;
-  try {
-    webRTC.value.toggleMicrophone(microphoneEnabled.value);
-  } catch (err) {
-    log.warn("call", "切换麦克风失败", err);
-  }
+  void rtcProvider?.setMicEnabled(microphoneEnabled.value).catch(err => log.warn("call", "切换麦克风失败", err));
 }
 
+/** 扬声器：本地静音远端画面的音频输出（不影响对端）。 */
 function toggleSpeaker() {
   speakerEnabled.value = !speakerEnabled.value;
-  try {
-    webRTC.value.toggleSpeaker(speakerEnabled.value, callStore.friendInfo.id);
-  } catch (err) {
-    log.warn("call", "切换扬声器失败", err);
+  if (mainVideoRef.value) {
+    mainVideoRef.value.muted = !speakerEnabled.value;
   }
 }
 
@@ -420,22 +462,13 @@ onMounted(async () => {
   // 注册两个监听（call-loadeds 由主窗口发起用来触发推流并发送 call 请求）
   try {
     unlistenCallLoadeds = await listen("call-loadeds", async () => {
-      // 进入连接流程（A 发起）
+      // 进入连接流程（A 发起）：先加入房间连接媒体（本地小窗、远端主窗），再向对端发起
       callStore.state = ConnectionStatus.CONNECTING.code;
 
-      // 发布本地流到主视频（如果主容器存在）
-      if (!isPublishingLocal && mainVideoRef.value) {
-        try {
-          isPublishingLocal = true;
-          await webRTC.value.publish(userStore.userId, mainVideoRef.value);
-          await safePlayVideo(mainVideoRef.value);
-        } catch (err) {
-          log.error("call", "本地推流失败（A）", err);
-          isPublishingLocal = false;
-        }
+      if (!mediaStarted) {
+        mediaStarted = true;
+        await connectMedia(smallVideoRef.value, mainVideoRef.value);
       }
-
-      // 向对端发送通话请求
       await call();
     });
 
@@ -469,24 +502,35 @@ onBeforeUnmount(async () => {
     log.warn("call", "取消事件监听失败", err);
   }
 
-  // 停止计时器并关闭 webRTC
+  // 停止计时器并释放媒体
   stopTimer();
   try {
-    webRTC.value?.close();
+    rtcProvider?.disconnect();
   } catch (err) {
     /* noop */
+  } finally {
+    rtcProvider = null;
+  }
+  try {
+    meetSocket?.close();
+    meetSocket = null;
+  } catch {
+    meetSocket = null;
   }
 });
 </script>
 
 <style lang="scss" scoped>
 .video-call-header {
+  position: relative;
+  height: 36px;
   background-color: #f2f2f2;
+  flex: 0 0 36px;
 }
 
 .video-call-container {
   width: 100%;
-  height: 100%;
+  height: calc(100vh - 36px);
   position: relative;
   background: rgba(12, 18, 30, 0.72);
 

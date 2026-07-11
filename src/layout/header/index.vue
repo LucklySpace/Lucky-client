@@ -10,15 +10,20 @@
         </div>
       </el-col>
       <el-col :span="4" class="header-actions">
-        <!-- 窗口控制交给原生装饰（macOS 交通灯 / Win-Linux 原生标题栏），此处仅作拖动区 -->
-        <el-row class="actions-top drag-only" data-tauri-drag-region></el-row>
+        <!-- macOS 使用原生交通灯；Windows/Linux 使用前端 System 控制按钮 -->
+        <el-row class="actions-top drag-only" data-tauri-drag-region>
+          <System v-if="!isMacPlatform" />
+        </el-row>
 
         <el-row class="actions-bottom">
           <el-col :span="18"></el-col>
           <el-col :span="6" class="detail-entry">
             <el-button
-v-if="chatStore.getShowDetailBtn" class="control-el-button" link
-              @click="chatStore.handleChatDetail">
+              v-if="chatStore.getShowDetailBtn"
+              class="control-el-button"
+              link
+              @click="chatStore.handleChatDetail"
+            >
               <i class="iconfont icon-sandian" style="font-size: 25px"></i>
             </el-button>
           </el-col>
@@ -30,10 +35,14 @@ v-if="chatStore.getShowDetailBtn" class="control-el-button" link
 
 <script lang="ts" setup>
 import Search from "@/components/Search/index.vue";
+import System from "@/components/System/index.vue";
+import { useSystemClose } from "@/hooks/useSystem";
 import { useChatStore } from "@/store/modules/chat";
 import Name from "./name/index.vue";
 
 const chatStore = useChatStore();
+const { currPlatform } = useSystemClose();
+const isMacPlatform = computed(() => currPlatform === "macos" || currPlatform === "ios");
 </script>
 
 <style lang="scss" scoped>

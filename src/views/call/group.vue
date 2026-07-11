@@ -3,11 +3,7 @@
       <div
 :style="{ backgroundColor: showControls ? '#eee' : 'transparent' }" class="video-call-header"
         data-tauri-drag-region role="region">
-        <el-row style="height: 30px">
-          <el-col :span="20" data-tauri-drag-region></el-col>
-          <el-col :span="4">
-          </el-col>
-        </el-row>
+        <System v-if="!isMacPlatform" @handleClose="handUp" />
       </div>
 
     <el-container class="meeting-page" @mouseenter="onUserEnter" @mouseleave="onUserLeave" @mousemove="onUserActivity">
@@ -42,16 +38,20 @@ v-show="showControls" :isChatCollapsed="isChatCollapsed" :isMuted="isMuted"
 </template>
 
 <script lang="ts" setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useCallStore } from "@/store/modules/call";
 import { useUserStore } from "@/store/modules/user";
+import { useSystemClose } from "@/hooks/useSystem";
 import VideoGrid from "./components/VideoGrid.vue";
 import ChatPanel from "./components/ChatPanel.vue";
 import ControlsBar from "./components/ControlsBar.vue";
+import System from "@/components/System/index.vue";
 import useMeeting from "./services/useMeeting";
 
 const callStore = useCallStore();
 const userStore = useUserStore();
+const { currPlatform } = useSystemClose();
+const isMacPlatform = computed(() => currPlatform === "macos" || currPlatform === "ios");
 
 const meeting = useMeeting({ callStore, userStore });
 
@@ -118,6 +118,17 @@ $control-z: 1200;
   background: $video-bg;
   color: #fff;
   box-sizing: border-box;
+}
+
+.video-call-header {
+  position: relative;
+  height: $header-height;
+  flex: 0 0 $header-height;
+}
+
+.meeting-page {
+  height: calc(100vh - #{$header-height});
+  min-height: 0;
 }
 
 /* 侧栏：响应式宽度与抽屉样式 */

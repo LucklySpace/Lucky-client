@@ -20,6 +20,8 @@ let instance: {
   forceClose: () => Promise<void>;
 } | null = null;
 
+let currentEmitClose: (() => void) | undefined;
+
 /* ---------- 内部工具 ---------- */
 function detectPlatform() {
   return appPlatform();
@@ -33,6 +35,7 @@ function detectPlatform() {
  * - 支持 force 强制关闭，绕过所有交互
  */
 export function useSystemClose(emitClose?: () => void) {
+  currentEmitClose = emitClose;
   if (instance) return instance;
 
   const settingStore = useSettingStore();
@@ -93,7 +96,7 @@ export function useSystemClose(emitClose?: () => void) {
     }
     if (label === "call") {
       logger.info("system", `特殊窗口（${label}）→ 触发外部关闭回调`);
-      return emitClose?.();
+      return currentEmitClose?.();
     }
     logger.info("system", `特殊窗口（${label}）→ 默认关闭`);
     return getCurrentWindow().close();

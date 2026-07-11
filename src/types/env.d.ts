@@ -12,6 +12,8 @@ interface ImportMetaEnv {
 
   VITE_API_SERVER_SRS: string;
 
+  VITE_LIVEKIT_SERVER_URL: string;
+
   VITE_APP_NAME: string;
 
   VITE_APP_STORE: string;

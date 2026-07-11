@@ -50,13 +50,17 @@ export async function CreateCallWindow(
   isFullScreen = false
 ): Promise<MaybeWebview> {
   try {
+    const os = detectOS();
+    const isMac = os === "macOS";
     const webview = await createWebviewWindow(StoresEnum.CALL, {
       title,
       url,
       width: CALL_WINDOW_SIZE.width,
       height: CALL_WINDOW_SIZE.height,
       center: true,
-      decorations: false,
+      decorations: isMac,
+      titleBarStyle: isMac ? "overlay" : undefined,
+      hiddenTitle: isMac ? true : undefined,
       visible,
       shadow: false
     }, { focus: visible, show: visible });

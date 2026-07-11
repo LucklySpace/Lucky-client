@@ -65,6 +65,7 @@
     "google-protobuf": "^4.0.0",
     "highlight.js": "^11.11.1",
     "lodash-es": "^4.17.21",
+    "livekit-client": "^2.15.5",
     "markdown-it": "^14.1.0",
     "mitt": "^3.0.1",
     "pinia": "^2.1.7",
