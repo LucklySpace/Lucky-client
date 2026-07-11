@@ -38,12 +38,38 @@ export class DatabaseManager {
     const normalized = String(userId).trim();
     if (this.userId === normalized) return;
     this.userId = normalized;
-    // 关闭所有现有连接
-    for (const instance of this.instances.values()) {
-      await instance.close();
-    }
-    // 清空实例池，下次 getInstance 会创建新实例
+    // 切换用户：关闭并清空旧用户的所有连接，下次 getInstance 会按新 userId 重建
+    await this.closeAll();
+  }
+
+  /**
+   * 复位为「未就绪」状态（登出 / 切号 / 强制下线时调用）。
+   *
+   * 多账号客户端的数据隔离基石：清除全局 userId 并关闭所有连接后，任何后续 DB 访问
+   * 在下一次 {@link setUserId}（即 initDatabase）之前都会被 {@link assertReady} / getConnection
+   * 安全拒绝，而不会「静默连到上一个用户的库」造成串号读写或数据泄露。
+   * 这是把「登出后误连旧库」这一隐性数据事故，收敛成显式、可控的拒绝态的关键一步。
+   */
+  public static async reset(): Promise<void> {
+    if (!this.userId && this.instances.size === 0) return;
+    this.userId = "";
+    await this.closeAll();
+  }
+
+  /**
+   * 关闭并清空所有连接实例。
+   * 先快照再清空池，避免 close()→clearInstance 在遍历中改动底层 Map；单个关闭失败不阻断其余清理。
+   */
+  private static async closeAll(): Promise<void> {
+    const instances = [...this.instances.values()];
     this.instances.clear();
+    for (const instance of instances) {
+      try {
+        await instance.close();
+      } catch (e) {
+        logger.warn("db", "关闭数据库连接失败（已忽略）", e);
+      }
+    }
   }
 
   /** 底层连接对象 */

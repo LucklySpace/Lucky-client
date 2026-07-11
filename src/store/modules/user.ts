@@ -8,6 +8,7 @@ import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
 import router from "@/router";
 import { safeExecute, ValidationError } from "@/utils/ExceptionHandler";
 import { storage } from "@/utils/Storage";
+import { parseJwtSub } from "@/utils/jwt";
 import tokenManager from "@/utils/TokenManager"; // 导入刚才优化的管理器
 import { CreateMainWindow, SwitchMainWindowToLogin, SwitchMainWindowToMessage } from "@/windows/main";
 import { ElMessage } from "element-plus";
@@ -30,6 +31,24 @@ interface UserInfo {
   nickname?: string;
   [key: string]: any;
 }
+
+// ==================== 按用户隔离的资料缓存 ====================
+// 用户资料按 userId 分键缓存（取代原来的全局 `USER_ui` 持久化），
+// 从根上消除「切号后旧账号头像/昵称在新账号资料到达前闪现」的问题，
+// 同时保留冷启动 cached-first 的即时观感（对标微信/Telegram 的本地资料缓存）。
+const PROFILE_CACHE_PREFIX = "profile";
+const profileCacheKey = (uid: string) => `${PROFILE_CACHE_PREFIX}:${uid}`;
+
+const loadCachedProfile = (uid: string): UserInfo | null => {
+  if (!uid) return null;
+  const cached = storage.get<UserInfo | null>(profileCacheKey(uid), null);
+  return cached && typeof cached === "object" ? cached : null;
+};
+
+const saveCachedProfile = (uid: string, info: UserInfo): void => {
+  if (!uid) return;
+  storage.set(profileCacheKey(uid), info);
+};
 
 // ==================== Store ====================
 
@@ -61,15 +80,20 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
    */
   const initSession = async () => {
     const accessToken = await tokenManager.getAccess();
-    if (accessToken) {
-      status.value = LoginStatus.LOGGED_IN;
-      // 从本地存储恢复 userId（数据库初始化需要）
-      const storedUserId = storage.get("userId");
-      if (storedUserId) {
-        userInfo.value.userId = storedUserId;
-      }
-      await handleGetUserInfo(true);
+    if (!accessToken) return;
+
+    status.value = LoginStatus.LOGGED_IN;
+    // 恢复 userId：storage 优先，令牌 sub 兜底（防止 storage.userId 丢失/漂移导致后续 DB 初始化拿不到 userId）
+    const resolvedUserId = storage.get("userId") || parseJwtSub(accessToken);
+    if (resolvedUserId) {
+      userInfo.value.userId = resolvedUserId;
+      // 回填 storage，保持 userId 与令牌主体一致（TokenManager 依赖 storage.userId 定位/解密令牌库）
+      storage.set("userId", resolvedUserId);
+      // cached-first：先用本账号缓存的资料水合 UI，随后网络请求覆盖，避免首帧空资料
+      const cached = loadCachedProfile(resolvedUserId);
+      if (cached) userInfo.value = { ...cached, userId: resolvedUserId };
     }
+    await handleGetUserInfo(true);
   };
 
   /** 登录逻辑 */
@@ -83,11 +107,13 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
       // 1. 网络请求
       const res: any = await api.Login(form);
 
-      if (!res?.accessToken || !res?.userId) {
+      // userId 以响应为主、令牌 sub 兜底，避免个别登录方式响应缺 userId 时初始化失败
+      const resolvedUserId = res?.userId || parseJwtSub(res?.accessToken);
+      if (!res?.accessToken || !resolvedUserId) {
         throw new ValidationError("登录响应无效");
       }
 
-      storage.set("userId", res.userId);
+      storage.set("userId", resolvedUserId);
 
       // 2. 并行处理：安全存储 + 状态更新
       await Promise.all([
@@ -100,7 +126,7 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
         }),
         (async () => {
           token.value = res.accessToken;
-          userInfo.value.userId = res.userId;
+          userInfo.value.userId = resolvedUserId;
           wsUpdateToken(res.accessToken);
         })()
       ]);
@@ -108,7 +134,7 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
       status.value = LoginStatus.LOGGED_IN;
 
       // 3. 初始化本地数据库（需 userId 已可用）
-      await initDatabase(res.userId, { deferFTS: true });
+      await initDatabase(resolvedUserId, { deferFTS: true });
 
       // 4. 界面流转 (非阻塞)
       // 先加载数据，同时切换窗口，提升感知速度
@@ -131,6 +157,9 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
 
     try {
       // 1. 清理工作 (WebSocket & Backend)
+      // 通知主管理器统一拆除会话（销毁 WS/队列/监听器 + 重置会话内存态 + 归零 initializedUserId），
+      // 这是「重新登录能再次建连」与「切号不串数据」的关键。disconnectWebSocket 作为兜底保留。
+      globalEventBus.emit(Events.SESSION_TEARDOWN, undefined);
       disconnectWebSocket();
 
       if (uid && !force) {
@@ -160,7 +189,7 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
       if (refreshToken) {
         api.RefreshToken(refreshToken).then(async (res: any) => {
           if (res) {
-            const resolvedUserId = res.userId || userInfo.value.userId || storage.get("userId");
+            const resolvedUserId = res.userId || userInfo.value.userId || storage.get("userId") || parseJwtSub(res.accessToken);
             if (resolvedUserId) {
               storage.set("userId", resolvedUserId);
             }
@@ -215,6 +244,8 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
 
     if (res) {
       userInfo.value = { ...userInfo.value, ...res };
+      // 按 userId 分键缓存资料，供下次冷启动/切号 cached-first 水合（隔离到具体账号）
+      saveCachedProfile(userId.value, userInfo.value);
       // 懒加载表情包，不阻塞主流程
       fetchUserEmojis();
     }
@@ -310,13 +341,7 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
     getAccess: () => tokenManager.getAccess(),
     refreshToken,
   };
-}, {
-  // Pinia 持久化配置 (仅存储非敏感 UI 数据)
-  persist: [
-    {
-      key: `${StoresEnum.USER}_ui`,
-      paths: ["userInfo", "emojiPackIds"],
-      storage: localStorage,
-    }
-  ]
-});
+}
+  // 说明：不再用全局 Pinia persist 存 userInfo/emojiPackIds（那会导致切号闪现旧账号资料）。
+  // userInfo 改为按 userId 分键缓存（见 loadCachedProfile/saveCachedProfile），emojiPackIds 每次会话按需重取。
+);

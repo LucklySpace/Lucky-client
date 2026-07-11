@@ -49,7 +49,7 @@ vi.mock("@/windows/main", () => ({ ShowMainWindow: vi.fn() }));
 vi.mock("@/windows/record", () => ({ CreateRecordWindow: vi.fn() }));
 vi.mock("@/windows/screen", () => ({ CreateScreenWindow: vi.fn() }));
 vi.mock("./group", () => ({
-  useGroupStore: () => ({ members: {}, getMembersExcludeSelf: [], getMember: () => undefined }),
+  useGroupStore: () => ({ members: {}, getMembersExcludeSelf: [], getMember: () => undefined, reset: vi.fn() }),
 }));
 vi.mock("./message", () => ({ useMessageStore: () => ({ handleResetMessage: vi.fn(), handleClearMessage: vi.fn() }) }));
 vi.mock("./setting", () => ({ useSettingStore: () => ({ notification: { message: false } }) }));
@@ -205,5 +205,25 @@ describe("chat store · messageTime 防污染", () => {
     expect(chat.messageTime).not.toBe(snowflake);
     expect(chat.messageTime).toBeGreaterThan(1_600_000_000_000);
     expect(chat.messageTime).toBeLessThanOrEqual(Date.now());
+  });
+});
+
+describe("reset（登出 / 切号内存隔离）", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+  });
+
+  it("清空 chatList/currentChat 并复位明细/忽略态", () => {
+    const store = useChatStore();
+    store.chatList = [{ chatId: "c1", toId: "20001", chatType: 1 } as any];
+    store.currentChat = store.chatList[0] as any;
+    store.isShowDetail = true;
+
+    store.reset();
+
+    expect(store.chatList).toEqual([]);
+    expect(store.currentChat).toBeNull();
+    expect(store.isShowDetail).toBe(false);
   });
 });

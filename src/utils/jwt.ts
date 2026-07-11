@@ -14,10 +14,10 @@ export interface TokenExpiryInput {
 }
 
 /**
- * 解析 JWT 的 exp（秒）为毫秒时间戳；解析失败返回 null。
- * exp 是服务端校验令牌有效性的真实依据，据此设定过期时间可避免"客户端以为有效、服务端已拒绝"。
+ * 解析 JWT payload（第二段）为对象；非 JWT / 解析失败返回 null。
+ * 抽出为共享函数，供 exp / sub 等 claim 提取复用，避免各处重复 base64url 解码逻辑。
  */
-export function parseJwtExpMs(token?: string): number | null {
+export function parseJwtPayload(token?: string): Record<string, unknown> | null {
   if (!token) return null;
   const parts = token.split(".");
   if (parts.length < 2) return null;
@@ -31,10 +31,32 @@ export function parseJwtExpMs(token?: string): number | null {
         .join("")
     );
     const payload = JSON.parse(json);
-    return typeof payload.exp === "number" ? payload.exp * 1000 : null;
+    return payload && typeof payload === "object" ? payload : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * 解析 JWT 的 exp（秒）为毫秒时间戳；解析失败返回 null。
+ * exp 是服务端校验令牌有效性的真实依据，据此设定过期时间可避免"客户端以为有效、服务端已拒绝"。
+ */
+export function parseJwtExpMs(token?: string): number | null {
+  const payload = parseJwtPayload(token);
+  return payload && typeof payload.exp === "number" ? (payload.exp as number) * 1000 : null;
+}
+
+/**
+ * 解析 JWT 的 subject（用户标识）。优先 `sub`，兼容后端可能使用的 `userId`/`uid` claim。
+ * 用作 userId 的最后兜底来源，防止 storage.userId 与令牌主体漂移（切号/刷新时尤为关键）。
+ */
+export function parseJwtSub(token?: string): string | null {
+  const payload = parseJwtPayload(token);
+  if (!payload) return null;
+  const raw = payload.sub ?? payload.userId ?? payload.uid;
+  if (raw === null || raw === undefined) return null;
+  const sub = String(raw).trim();
+  return sub ? sub : null;
 }
 
 /**

@@ -11,6 +11,7 @@ import { IMessage, IMessageAction } from "./models";
 
 // 数据库
 import { initDatabase, useMappers } from "@/database";
+import { DatabaseManager } from "@/database/orm/core/DatabaseManager";
 
 // Hooks
 import { globalEventBus } from "@/hooks/useEventBus";
@@ -72,7 +73,7 @@ const scheduleIdleTask = (fn: () => void, delay = 50) => {
   }
 };
 
-const { connect, disconnect, onMessage, onReconnect, send, state: wsState } = useWebSocketWorker();
+const { connect, disconnect, destroy: wsDestroy, onMessage, onReconnect, send, state: wsState } = useWebSocketWorker();
 
 // ==================== 主管理器 ====================
 
@@ -83,8 +84,20 @@ const { connect, disconnect, onMessage, onReconnect, send, state: wsState } = us
  */
 class MainManager {
   private static instance: MainManager;
-  private initialized = false;
+  /**
+   * 已完成初始化的 userId（null = 未初始化 / 已 teardown）。
+   * 取代原来的布尔 `initialized`：布尔态在「登出→再次登录」时仍为 true，会让 initClient
+   * 直接短路、connect() 永不再执行，导致二次登录 WebSocket 死链。改为按 userId 归零后可重建。
+   */
+  private initializedUserId: string | null = null;
   private initPromise: Promise<void> | null = null;
+  /**
+   * 会话世代号（epoch）。每次 teardown 递增；跨会话的异步回调可据此丢弃过期结果，
+   * 防止旧账号的在途请求污染新账号（切号串号根治手段）。
+   */
+  private sessionEpoch = 0;
+  /** SESSION_TEARDOWN 是否已订阅（仅在构造时订阅一次，且永不随 teardown 移除） */
+  private teardownSubscribed = false;
 
   // ====== 命名常量（取代魔法数字） ======
   /** IdleTaskExecutor 每帧最大工作时间 */
@@ -213,18 +226,44 @@ class MainManager {
   // Mapper 实例
   private readonly mappers = useMappers();
 
-  private constructor() { }
+  private constructor() {
+    this.subscribeTeardown();
+  }
 
   static getInstance(): MainManager {
     return (MainManager.instance ??= new MainManager());
   }
 
+  /**
+   * 订阅会话拆除事件（登出 / 切号 / 强制下线由 userStore 统一发出）。
+   * 该订阅独立于 {@link eventHandlers}，teardown 不会移除它，否则登出后再也收不到下一次拆除。
+   */
+  private subscribeTeardown(): void {
+    if (this.teardownSubscribed) return;
+    this.teardownSubscribed = true;
+    globalEventBus.on(Events.SESSION_TEARDOWN, () => {
+      void this.teardown();
+    });
+  }
+
   // ==================== 公共 API ====================
 
-  /** 初始化客户端（主入口） */
+  /** 初始化客户端（主入口，幂等且随 userId 变化重建） */
   async initClient(): Promise<void> {
-    if (this.initialized) return;
+    const currentUserId = this.stores.user.userId || null;
+
+    // 已为「同一用户」初始化：幂等短路
+    if (this.initializedUserId && this.initializedUserId === currentUserId) return;
+    // 已为「其他用户」初始化（未经登出直接切号的兜底）：先拆除旧会话，再重建
+    if (this.initializedUserId && this.initializedUserId !== currentUserId) {
+      await this.teardown();
+    }
+    // 同一轮初始化正在进行：复用在途 Promise，避免双挂载重复初始化
     if (this.initPromise) return this.initPromise;
+
+    // 记录本轮初始化的世代号。若初始化过程中发生 teardown（登出/切号），epoch 递增，
+    // 结束时据此丢弃结果并回收，避免「登出打断初始化」后旧会话被静默复活。
+    const initEpoch = this.sessionEpoch;
 
     this.initPromise = (async () => {
       const t0 = performance.now();
@@ -236,6 +275,15 @@ class MainManager {
 
         // 2. 初始化用户信息
         await this.initUser();
+
+        // 关键前置：未认证（无 userId）则不再触碰依赖数据库/长连接的后续步骤。
+        // 否则 initDatabase 因无 userId 被跳过、而 initChatStore→selectList 仍会执行，
+        // 触发底层 "Database connection denied: require login and userId"（登录页/令牌过期冷启动的红色报错根因）。
+        // 保持 initializedUserId=null，登录成功后由登录流程重新 initClient 完整初始化。
+        if (!this.stores.user.userId) {
+          this.log.prettyInfo("core", boot.skip("未登录，跳过数据库/长连接初始化"));
+          return;
+        }
 
         // 3. 初始化数据库
         await this.initDatabase();
@@ -252,15 +300,25 @@ class MainManager {
         // 6. 初始化其他依赖
         this.initEventListeners();
 
+        // 本轮初始化期间若发生过 teardown（epoch 变化），说明用户已登出/切号：
+        // 不认领初始化态，并再拆一次回收本轮已建立的 WS/监听器，避免旧会话复活。
+        if (this.sessionEpoch !== initEpoch) {
+          this.log.prettyWarn("core", "初始化期间检测到会话拆除，丢弃本轮初始化结果");
+          void this.teardown();
+          return;
+        }
+
         // 7. 初始化后台任务
         this.initBackgroundTasks();
 
-        this.initialized = true;
+        // 以「初始化结束时实际就绪的 userId」为准（initSession 可能在此期间从 token 恢复出 userId）。
+        // 若仍为空（未登录），保持 null 以便后续登录后可重新初始化。
+        this.initializedUserId = this.stores.user.userId || currentUserId;
 
         this.log.prettySuccess("core", boot.done("客户端初始化", Math.round(performance.now() - t0)));
 
       } catch (err) {
-        this.initialized = false;
+        this.initializedUserId = null;
         this.log.prettyError("core", boot.fail("客户端初始化", Math.round(performance.now() - t0)), err);
         throw err;
       }
@@ -271,12 +329,23 @@ class MainManager {
     return this.initPromise;
   }
 
-  /** 销毁资源 */
-  async destroy(): Promise<void> {
-    this.log.prettyInfo("core", boot.start("资源清理"));
+  /**
+   * 拆除会话资源（登出 / 切号 / 强制下线统一出口，幂等）。
+   * 由 {@link Events.SESSION_TEARDOWN} 触发，也可在 initClient 检测到 userId 变更时主动调用。
+   * 关键：把 {@link initializedUserId} 归零，使随后的「重新登录」能再次走完整初始化并重连 WS，
+   * 并清空会话相关内存态，杜绝旧账号数据污染新账号。
+   */
+  async teardown(): Promise<void> {
+    // 未初始化则无需拆除（幂等，防止登出事件重复触发做无用功）
+    if (this.initializedUserId == null && this.initPromise == null) return;
+
+    this.log.prettyInfo("core", boot.start("会话拆除"));
+    // 递增世代号：此刻之后回来的旧会话异步回调应被丢弃
+    this.sessionEpoch++;
     try {
-      // WebSocket 清理
+      // WebSocket 清理（disconnect + 彻底销毁 worker，重登时由 initWebSocket 重新建连）
       disconnect();
+      wsDestroy();
       this.wsUnsubscribe?.();
       this.wsUnsubscribe = null;
 
@@ -284,7 +353,7 @@ class MainManager {
       this.wsReconnectUnsubscribe?.();
       this.wsReconnectUnsubscribe = null;
 
-      // 待执行的离线补发清理，避免销毁后仍发起请求
+      // 待执行的离线补发清理，避免拆除后仍发起请求
       if (this.offlineReplayTimer != null) {
         clearTimeout(this.offlineReplayTimer);
         this.offlineReplayTimer = null;
@@ -296,19 +365,59 @@ class MainManager {
         this.wsInitRetryTimer = null;
       }
 
-      // 事件监听器清理
+      // 业务事件监听器清理（SESSION_TEARDOWN 订阅不在此表内，不会被移除）
       this.eventHandlers.forEach((handler, event) => {
         globalEventBus.off(event, handler);
       });
       this.eventHandlers.clear();
 
       // 消息队列清理
-      this.messageQueue.stopAndClear("MainManager destroyed");
+      this.messageQueue.stopAndClear("session teardown");
 
-      this.initialized = false;
-      this.log.prettySuccess("core", boot.done("资源清理"));
+      // 会话相关内存态重置（只清内存，本地库已按 users/{userId} 隔离）
+      this.resetSessionStores();
+
+      // 数据库复位为「未就绪」：关闭旧用户连接并清除全局 userId。多账号客户端的隔离基石——
+      // 登出/切号后、下次登录 initDatabase 之前，任何漏网查询都被安全拒绝，
+      // 而非静默连到上一个用户的库造成串号读写。await 确保连接确实关闭后再放行下一次登录。
+      await DatabaseManager.reset();
+
+      // 会话内状态标志复位
+      this.ackedMessageIds.clear();
+      this.offlineReplayTriggered = false;
+      this.lastOfflineReplayAt = 0;
+
+      this.initializedUserId = null;
+      this.log.prettySuccess("core", boot.done("会话拆除"));
     } catch (err) {
-      this.log.prettyError("core", boot.fail("资源清理"), err);
+      // 即便清理途中出错，也必须归零 initializedUserId，否则会卡住无法重新初始化
+      this.initializedUserId = null;
+      this.log.prettyError("core", boot.fail("会话拆除"), err);
+    }
+  }
+
+  /** @deprecated 使用 {@link teardown}；保留别名兼容潜在外部调用。 */
+  async destroy(): Promise<void> {
+    return this.teardown();
+  }
+
+  /**
+   * 重置会话相关 Pinia 内存态（chat/message/friends/group）。
+   * 逐个 try 包裹：任一 store 重置抛错不应中断整体拆除。userInfo/token 由 userStore.logout 负责。
+   */
+  private resetSessionStores(): void {
+    const resets: Array<[string, () => void]> = [
+      ["chat", () => this.stores.chat.reset()],
+      ["message", () => this.stores.message.handleResetMessage()],
+      ["friend", () => this.stores.friend.reset()],
+      ["group", () => this.stores.group.reset()],
+    ];
+    for (const [name, fn] of resets) {
+      try {
+        fn();
+      } catch (err) {
+        this.log.prettyWarn("core", `会话内存态重置失败: ${name}`, err);
+      }
     }
   }
 

@@ -129,4 +129,24 @@ describe("friends store 列表加载", () => {
       expect(groupsMapper.deleteById).not.toHaveBeenCalled();
     });
   });
+
+  // 切号/登出内存隔离：reset 必须清空好友/群/新朋友内存态，避免旧账号数据污染新账号。
+  describe("reset（登出 / 切号内存隔离）", () => {
+    it("清空 contacts/groups/newFriends/shipInfo 并复位 type", async () => {
+      api.GetNewFriends.mockResolvedValue([{ id: "1", createTime: 100 }]);
+      const store = useFriendsStore();
+      await store.loadNewFriends();
+      store.type = "groups";
+      store.shipInfo = { a: 1 };
+      expect(store.newFriends).toHaveLength(1);
+
+      store.reset();
+
+      expect(store.contacts).toEqual([]);
+      expect(store.groups).toEqual([]);
+      expect(store.newFriends).toEqual([]);
+      expect(store.shipInfo).toEqual({});
+      expect(store.type).toBe("contacts");
+    });
+  });
 });

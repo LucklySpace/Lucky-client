@@ -2,6 +2,7 @@ import { pickPreviewText } from "@/utils/messagePreview";
 import api from "@/api/index";
 import { Events, MessageContentType, MessageType, StoresEnum } from "@/constants";
 import { useMappers } from "@/database";
+import { DatabaseManager } from "@/database/orm/core/DatabaseManager";
 import type Chats from "@/database/entity/Chats";
 import { toEpochMillisOrUndefined } from "@/database/sync/toEntity";
 import { AudioEnum, useAudioPlayer } from "@/hooks/useAudioPlayer";
@@ -193,6 +194,9 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   // ==================== 会话操作 ====================
   const initChat = async () => {
     if (state.chatList.length) return;
+    // 防御：未登录 / 数据库未就绪时直接跳过，避免 mapper 触发
+    // "Database connection denied: require login and userId" 的用户可见报错。
+    if (!DatabaseManager.isReady()) return;
     state.loading = true;
     const data = await exec(() => chatsMapper.selectList(), { op: "initChat" });
     if (Array.isArray(data) && data.length) {
@@ -200,6 +204,21 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
       hydrateSessionIdCache(data);
     }
     state.loading = false;
+  };
+
+  /**
+   * 重置会话内存态（登出 / 切号 / 强制下线时调用）。
+   * 只清内存，不动本地库（库已按 users/{userId} 物理隔离）。清空后 initChat 的
+   * `chatList.length` 短路失效，新账号才能从自己的库重新水合，杜绝旧号会话残留。
+   */
+  const reset = () => {
+    state.chatList = [];
+    state.currentChat = null;
+    state.isShowDetail = false;
+    state.ignoreList = [];
+    state.loading = false;
+    state.error = null;
+    getGroupStore().reset();
   };
 
   const changeChat = async (chatOrId: Chats | string | number | null) => {
@@ -505,6 +524,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
 
     // 会话操作
     handleInitChat: initChat,
+    reset,
     handleChangeCurrentChat: changeChat,
     handleChangeCurrentChatByTarget: changeChatByTarget,
     handleUpdateChatMeta: updateChatMeta,

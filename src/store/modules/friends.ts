@@ -355,6 +355,18 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
    */
 
   // 返回 store 实例的所有属性和方法
+  /**
+   * 重置好友/群/新朋友内存态（登出 / 切号 / 强制下线时调用）。
+   * 只清内存，防止旧账号联系人污染新账号；下次登录由 loadContacts/loadGroups 重新拉取。
+   */
+  const reset = () => {
+    contacts.value = [];
+    groups.value = [];
+    newFriends.value = [];
+    shipInfo.value = {};
+    type.value = "contacts";
+  };
+
   return {
     // 状态
     contacts,
@@ -369,6 +381,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
     getOwnerId,
 
     // Actions
+    reset,
     handleAddContact,
     handleApproveContact,
     handleDeleteContact,

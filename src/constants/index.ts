@@ -9,6 +9,12 @@ export * from "./CallType";
 export const Events = {
   /** 会话失效（令牌刷新失败 / refresh 过期）→ 统一登出出口 */
   SESSION_EXPIRED: "session:expired",
+  /**
+   * 会话拆除（登出 / 切号 / 强制下线）→ 主管理器统一 teardown。
+   * 由 userStore.logout 发出；MainManager 监听后销毁 WS/队列/监听器并重置会话内存态，
+   * 使 initializedUserId 归零，从而允许「重新登录」再次走完整初始化（修复二次登录 WS 死链）。
+   */
+  SESSION_TEARDOWN: "session:teardown",
   FRIEND_REMARK_UPDATED: "friend:remarkUpdated",
   GROUP_RENAMED: "group:renamed",
   GROUP_NOTICE_CHANGED: "group:noticeChanged",

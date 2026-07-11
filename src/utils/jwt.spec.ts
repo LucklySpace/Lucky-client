@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FALLBACK_ACCESS_TTL, normalizeTokenExpiry, parseJwtExpMs } from "./jwt";
+import { FALLBACK_ACCESS_TTL, normalizeTokenExpiry, parseJwtExpMs, parseJwtSub } from "./jwt";
 
 /** 构造一个仅含指定 payload 的 JWT（签名部分无意义，解析只看 payload） */
 function makeJwt(payload: Record<string, unknown>): string {
@@ -22,6 +22,25 @@ describe("parseJwtExpMs", () => {
     expect(parseJwtExpMs("")).toBeNull();
     expect(parseJwtExpMs("not-a-jwt")).toBeNull();
     expect(parseJwtExpMs("a.b.c")).toBeNull();
+  });
+});
+
+describe("parseJwtSub", () => {
+  it("解析 sub 为字符串 userId", () => {
+    expect(parseJwtSub(makeJwt({ sub: "10001" }))).toBe("10001");
+    expect(parseJwtSub(makeJwt({ sub: 10001 }))).toBe("10001");
+  });
+
+  it("兼容 userId / uid claim", () => {
+    expect(parseJwtSub(makeJwt({ userId: "20002" }))).toBe("20002");
+    expect(parseJwtSub(makeJwt({ uid: "30003" }))).toBe("30003");
+  });
+
+  it("无主体声明或非法 token 返回 null", () => {
+    expect(parseJwtSub(makeJwt({ exp: 123 }))).toBeNull();
+    expect(parseJwtSub(undefined)).toBeNull();
+    expect(parseJwtSub("not-a-jwt")).toBeNull();
+    expect(parseJwtSub(makeJwt({ sub: "  " }))).toBeNull();
   });
 });
 
