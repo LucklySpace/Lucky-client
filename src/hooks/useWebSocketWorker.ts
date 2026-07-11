@@ -36,6 +36,10 @@ class WebSocketClient {
   private sendBuffer: IMessageEnvelope[] = [];
   private autoReleaseTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly AUTO_RELEASE_TIMEOUT = 30_000;
+  /** 连续 worker 崩溃次数，用于崩溃重启退避（成功 open 后清零） */
+  private workerCrashCount = 0;
+  /** worker 崩溃后的重启定时器（destroy/terminate 时清理，避免销毁后又复活） */
+  private crashRestartTimer: ReturnType<typeof setTimeout> | null = null;
 
   private lastConnectArgs: {
     url: string;
@@ -136,6 +140,10 @@ class WebSocketClient {
   }
 
   private terminateWorker() {
+    if (this.crashRestartTimer) {
+      clearTimeout(this.crashRestartTimer);
+      this.crashRestartTimer = null;
+    }
     this.worker?.terminate();
     this.worker = null;
     this.state.connected = false;
@@ -159,6 +167,7 @@ class WebSocketClient {
         this.updateStatus("open");
         this.state.connected = true;
         this.state.error = null;
+        this.workerCrashCount = 0; // 连接成功，崩溃退避计数归零
         this.flushBuffer();
         // 首次打开是初次连接，之后再次打开即为重连 → 通知订阅者（事件驱动，替代轮询）
         if (this.hasOpenedBefore) {
@@ -210,15 +219,20 @@ class WebSocketClient {
     this.state.status = "error";
     this.state.error = err;
 
-    // Attempt restart if crashed
+    // 崩溃重启：指数退避 + 封顶，避免 worker 反复崩溃时以固定 5s 无限高频重启。
+    // terminateWorker 会清掉上一颗重启定时器；成功 open 后 workerCrashCount 归零。
     this.terminateWorker();
     if (this.lastConnectArgs) {
-      setTimeout(() => {
+      this.workerCrashCount++;
+      const delay = Math.min(2000 * 2 ** (this.workerCrashCount - 1), 30_000);
+      logger.warn("ws", `Worker 崩溃，${delay}ms 后重启（第 ${this.workerCrashCount} 次）`);
+      this.crashRestartTimer = setTimeout(() => {
+        this.crashRestartTimer = null;
         if (this.lastConnectArgs) {
           const { url, options, workerPath } = this.lastConnectArgs;
           this.connect(url, options, workerPath);
         }
-      }, 5000);
+      }, delay);
     }
   }
 

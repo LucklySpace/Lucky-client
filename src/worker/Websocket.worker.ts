@@ -33,8 +33,20 @@ const CONSTANTS = {
   },
   HEARTBEAT_DEFAULT: "ping",
   INTERVAL_DEFAULT: 30000,
+  /**
+   * 连接稳定阈值：open 后需持续至少这么久，才清零重连退避计数。
+   * 否则「open→秒断（如服务端回 1002 Protocol error）」会让每次 open 都把退避压回 0，
+   * 退避机制被击穿 → 变成 ~900ms 的紧凑重连风暴（日志表现为永远 Attempt 1）。
+   */
+  STABLE_AFTER_MS: 3000,
   /** 连续多少个心跳周期未收到任何入站帧即判定半开连接，主动重连 */
   HEARTBEAT_MISS_TOLERANCE: 2,
+  /**
+   * 握手超时：创建 WebSocket 后多久内未 open 即判定连接卡死并中止重连。
+   * 服务端接受 TCP 但不完成 WS 升级、或 SYN 无应答时，onopen 永不触发、onclose 又要等
+   * 系统 TCP 超时（30~120s），会把重连整条链路卡死。这里主动兜底，快速失败快速重连。
+   */
+  CONNECT_TIMEOUT_MS: 10000,
 };
 
 // --- Worker Class ---
@@ -43,6 +55,8 @@ class WebSocketWorker {
   private timers = {
     heartbeat: null as number | null,
     reconnect: null as number | null,
+    connect: null as number | null,
+    stable: null as number | null,
   };
 
   private state = {
@@ -126,16 +140,40 @@ class WebSocketWorker {
       this.ws.onmessage = this.handleMessage.bind(this);
       this.ws.onerror = this.handleError.bind(this);
       this.ws.onclose = this.handleClose.bind(this);
+
+      this.startConnectTimeout();
     } catch (err) {
       this.emit("error", { error: String(err) });
       this.scheduleReconnect();
     }
   }
 
+  /** 握手超时：CONNECT_TIMEOUT_MS 内未 open 即中止本次连接并按退避重连 */
+  private startConnectTimeout() {
+    this.clearConnectTimeout();
+    this.timers.connect = self.setTimeout(() => {
+      this.timers.connect = null;
+      if (this.ws && this.ws.readyState !== WebSocket.OPEN) {
+        this.log("warn", `握手超时（${CONSTANTS.CONNECT_TIMEOUT_MS}ms 未 open），中止并重连`);
+        // cleanup 会关闭卡住的连接并置空句柄（onclose 不会再触发），故随后手动排程重连
+        this.cleanup();
+        this.scheduleReconnect();
+      }
+    }, CONSTANTS.CONNECT_TIMEOUT_MS) as unknown as number;
+  }
+
+  private clearConnectTimeout() {
+    if (this.timers.connect) {
+      clearTimeout(this.timers.connect);
+      this.timers.connect = null;
+    }
+  }
+
   private handleOpen() {
     if (!this.ws || !this.config) return;
 
-    this.state.reconnectAttempts = 0;
+    this.clearConnectTimeout();
+    // 不在此立即清零退避：交给稳定计时器，避免「open→秒断」把退避压回 0 形成重连风暴
     this.state.activeProtocol = this.normalizeProtocol(this.ws.protocol, this.config.protocol);
     this.state.lastInboundAt = Date.now();
 
@@ -146,7 +184,27 @@ class WebSocketWorker {
     }
 
     this.startHeartbeat();
+    this.startStableTimer();
     this.emit("open", {});
+  }
+
+  /** 连接持续 STABLE_AFTER_MS 后判定稳定，方清零退避计数；期间断开则退避继续增长。 */
+  private startStableTimer() {
+    this.clearStableTimer();
+    this.timers.stable = self.setTimeout(() => {
+      this.timers.stable = null;
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.state.reconnectAttempts = 0;
+        this.log("info", "连接稳定，重连退避已复位");
+      }
+    }, CONSTANTS.STABLE_AFTER_MS) as unknown as number;
+  }
+
+  private clearStableTimer() {
+    if (this.timers.stable) {
+      clearTimeout(this.timers.stable);
+      this.timers.stable = null;
+    }
   }
 
   private handleMessage(evt: MessageEvent) {
@@ -211,6 +269,8 @@ class WebSocketWorker {
   }
 
   private cleanup() {
+    this.clearConnectTimeout();
+    this.clearStableTimer();
     this.stopHeartbeat();
     this.stopReconnect();
 

@@ -504,7 +504,9 @@ class MainManager {
         // 由随后到达的 REGISTER_SUCCESS 统一触发离线补发，避免在重新注册完成前补发导致丢失。
         this.wsReconnectUnsubscribe?.();
         this.wsReconnectUnsubscribe = onReconnect(() => {
-          this.log.prettyInfo("ws", "检测到 WebSocket 重连成功");
+          // 连接已重新打开（是否真正可用以随后的 REGISTER_SUCCESS 为准）。
+          // 此处仅重置补发标记，使这轮连接的 REGISTER_SUCCESS 能触发一次离线补发。
+          this.log.prettyInfo("ws", "WebSocket 连接已重新打开，等待注册确认");
           this.offlineReplayTriggered = false;
         });
       },

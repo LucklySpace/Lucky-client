@@ -227,3 +227,73 @@ describe("reset（登出 / 切号内存隔离）", () => {
     expect(store.isShowDetail).toBe(false);
   });
 });
+
+describe("会话列表优化 · O(1) 索引 + 合并排序（洪峰不卡）", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+  });
+
+  const raf = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+  it("getChatByToId 走 O(1) 索引：命中/未命中，且成员变更后自动失效", () => {
+    const store = useChatStore();
+    store.chatList = [makeChat({ chatId: "c1", toId: "u1" }), makeChat({ chatId: "c2", toId: "u2" })];
+
+    expect(store.getChatByToId("u1")?.chatId).toBe("c1");
+    expect(store.getChatByToId("u2")?.chatId).toBe("c2");
+    expect(store.getChatByToId("nope")).toBeUndefined();
+
+    // 整体替换（数组引用变化）→ 指纹失效 → 索引反映新成员
+    store.chatList = [makeChat({ chatId: "c9", toId: "u9" })];
+    expect(store.getChatByToId("u1")).toBeUndefined();
+    expect(store.getChatByToId("u9")?.chatId).toBe("c9");
+  });
+
+  it("与 Array.find 等价：随机数据下索引查找结果一致（无功能回归）", () => {
+    const store = useChatStore();
+    const M = 500;
+    store.chatList = Array.from({ length: M }, (_, i) => makeChat({ chatId: `c${i}`, toId: `u${i}` }));
+    for (let i = 0; i < M; i++) {
+      // 与在同一份（响应式）列表上的线性 find 对比，锁死索引与 Array.find 结果一致
+      const expected = store.chatList.find((c: any) => c.toId === `u${i}`);
+      expect(store.getChatByToId(`u${i}`)).toBe(expected);
+    }
+  });
+
+  it("广播洪峰：K 条消息命中既有会话，全部就地更新、成员不变、最终有序（合并排序只排一次）", async () => {
+    const store = useChatStore();
+    const M = 2_000;
+    store.chatList = Array.from({ length: M }, (_, i) =>
+      makeChat({ chatId: `c${i}`, toId: `u${i}`, chatType: 1000, messageTime: 1, isTop: 0 }));
+
+    const K = 4_000;
+    const t0 = performance.now();
+    for (let k = 0; k < K; k++) {
+      const i = (Math.random() * M) | 0;
+      const ex = store.getChatByToId(`u${i}`); // O(1) 索引查找
+      const msg = makeMessage(MessageContentType.TEXT.code, { text: `hi${k}` }, {
+        fromId: `u${i}`, messageTime: Date.now() + k, sequence: k + 1,
+      });
+      await store.handleCreateOrUpdateChat(msg, ex ?? null);
+    }
+    const ms = performance.now() - t0;
+    // eslint-disable-next-line no-console
+    console.log(`[opt·广播洪峰] ${M} 会话 × ${K} 消息（索引+合并排序）：${ms.toFixed(0)}ms`);
+
+    // 洪峰期间排序被合并挂起；此处 rAF 让其落地一次
+    await raf();
+
+    // 成员数不变、无重复
+    expect(store.chatList.length).toBe(M);
+    expect(new Set(store.chatList.map((c: any) => c.chatId)).size).toBe(M);
+    // 最终按 (isTop 降, messageTime 降) 有序 —— 合并排序产出的顺序正确，无功能回归
+    for (let i = 1; i < store.chatList.length; i++) {
+      const prev: any = store.chatList[i - 1];
+      const cur: any = store.chatList[i];
+      const ok = (prev.isTop || 0) > (cur.isTop || 0)
+        || ((prev.isTop || 0) === (cur.isTop || 0) && (prev.messageTime || 0) >= (cur.messageTime || 0));
+      expect(ok).toBe(true);
+    }
+  }, 20_000);
+});

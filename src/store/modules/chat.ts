@@ -78,7 +78,27 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   // ==================== 核心工具 ====================
   const ownerId = computed(() => userStore.userId || storage.get("userId"));
   const isSingle = (chat?: Chats | null) => chat?.chatType === MessageType.SINGLE_MESSAGE.code;
-  const findChatByToId = (toId: any) => state.chatList.find(item => item.toId === toId);
+  // 会话查找索引（按 toId/chatId → 会话对象），惰性重建。
+  // 指纹 = (数组引用, 长度)：push / splice / 整体替换都会改变指纹从而自动失效；
+  // 纯就地更新（不改成员）与排序不影响成员，索引保持有效。广播洪峰下（大量既有会话来消息、
+  // 成员不变）索引只建一次，单条消息的会话查找从 O(M) 线性降为 O(1)，是「会话越多越卡」的关键解药。
+  let _index: { arr: Chats[]; len: number; byToId: Map<string, Chats>; byChatId: Map<string, Chats> } | null = null;
+  const ensureIndex = () => {
+    const arr = state.chatList;
+    if (_index && _index.arr === arr && _index.len === arr.length) return _index;
+    const byToId = new Map<string, Chats>();
+    const byChatId = new Map<string, Chats>();
+    for (const c of arr) {
+      const t = String(c.toId);
+      if (!byToId.has(t)) byToId.set(t, c); // first-wins，对齐原 Array.find 语义
+      byChatId.set(String(c.chatId), c);
+    }
+    _index = { arr, len: arr.length, byToId, byChatId };
+    return _index;
+  };
+
+  const findChatByToId = (toId: any) => ensureIndex().byToId.get(String(toId));
+  const findChatObjById = (id: any) => ensureIndex().byChatId.get(String(id));
   const findIdx = (id: any) => findChatIndex(state.chatList, id);
   const sameId = (left: unknown, right: unknown) => left != null && right != null && String(left) === String(right);
 
@@ -115,15 +135,33 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     state.chatList.sort((a, b) => (b.isTop || 0) - (a.isTop || 0) || (b.messageTime || 0) - (a.messageTime || 0));
   };
 
-  const upsert = (chat: Partial<Chats> & { chatId?: any }): number => {
-    if (!chat?.chatId) return -1;
-    const idx = findIdx(chat.chatId);
-    if (idx !== -1) {
-      Object.assign(state.chatList[idx], chat);
-      return idx;
+  // 合并排序：把「每条消息一次整表排序」的 O(K·M·logM) 压成「每帧一次」。
+  // 消息洪峰下，未读/预览随 updateWithMsg 就地即时更新，仅列表「顺序」延到下一帧统一排一次——
+  // 与浏览器重绘节拍对齐，视觉无感却消灭了主要卡顿源。用户主动操作路径仍走同步 sortList()。
+  let _sortHandle: number | null = null;
+  const scheduleSort = () => {
+    if (_sortHandle != null) return;
+    const run = () => { _sortHandle = null; sortList(); };
+    _sortHandle = typeof requestAnimationFrame === "function"
+      ? requestAnimationFrame(run)
+      : (setTimeout(run, 16) as unknown as number);
+  };
+  const cancelScheduledSort = () => {
+    if (_sortHandle == null) return;
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_sortHandle);
+    clearTimeout(_sortHandle as unknown as ReturnType<typeof setTimeout>);
+    _sortHandle = null;
+  };
+
+  const upsert = (chat: Partial<Chats> & { chatId?: any }): Chats | null => {
+    if (!chat?.chatId) return null;
+    const existing = findChatObjById(chat.chatId);
+    if (existing) {
+      Object.assign(existing, chat);
+      return existing;
     }
     state.chatList.push(chat as Chats);
-    return state.chatList.length - 1;
+    return chat as Chats;
   };
 
   const persist = (chat: Partial<Chats>) => {
@@ -218,6 +256,8 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     state.ignoreList = [];
     state.loading = false;
     state.error = null;
+    cancelScheduledSort();
+    _index = null;
     getGroupStore().reset();
   };
 
@@ -226,13 +266,12 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     if (!chatOrId) { state.currentChat = null; return; }
 
     const id = typeof chatOrId === "object" ? chatOrId.chatId : chatOrId;
-    let idx = findIdx(id);
+    const idx = findIdx(id);
     let chat: Chats | null = null;
 
     if (idx === -1) {
       if (typeof chatOrId === "object") {
-        idx = upsert(chatOrId);
-        chat = state.chatList[idx];
+        chat = upsert(chatOrId);
       } else {
         state.currentChat = null;
         state.error = "会话不存在";
@@ -340,9 +379,10 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     let chat = existingChat;
     if (chat) {
       triggerNotify(chat, message);
-      const idx = findIdx(chat.chatId);
-      updateWithMsg(idx !== -1 ? state.chatList[idx] : chat, message, idx === -1);
-      if (idx === -1) upsert(chat);
+      // O(1) 命中既有会话对象（既有会话直接就地更新，缺失则视为新建并 upsert）
+      const existing = findChatObjById(chat.chatId);
+      updateWithMsg(existing ?? chat, message, !existing);
+      if (!existing) upsert(chat);
     } else if (message) {
       const toId = getToIdFromMessage(message);
       if (toId != null) {
@@ -362,7 +402,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
         }
       }
     }
-    if (chat) sortList();
+    if (chat) scheduleSort();
     state.loading = false;
   };
 
