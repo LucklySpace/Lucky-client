@@ -21,6 +21,7 @@ import { initAllCache } from "@/hooks/useImageCache";
 import { mediaCache } from "@/utils/mediaCache";
 import { clearStickerRegistry } from "@/utils/stickerRegistry";
 import { showDesktopNotification } from "@/utils/notify";
+import { listen } from "@tauri-apps/api/event";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { useTray } from "@/hooks/useTray";
 import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
@@ -264,6 +265,20 @@ class MainManager {
 
   private constructor() {
     this.subscribeTeardown();
+    this.subscribeNotificationClick();
+  }
+
+  /** 订阅桌面通知点击（macOS 原生回调 → 显示主窗口并跳转到对应会话）。应用生命周期内一次。 */
+  private notificationClickSubscribed = false;
+  private subscribeNotificationClick(): void {
+    if (this.notificationClickSubscribed) return;
+    this.notificationClickSubscribed = true;
+    void listen<string>("notify-open-chat", (e) => {
+      const toId = String(e.payload ?? "");
+      if (!toId) return;
+      void ShowMainWindow();
+      globalEventBus.emit(Events.OPEN_CHAT, toId);
+    }).catch(err => this.log.prettyWarn("notify", "订阅通知点击失败", err));
   }
 
   static getInstance(): MainManager {

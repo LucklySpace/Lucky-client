@@ -39,6 +39,8 @@ export const Events = {
   MESSAGE_UPDATE: "message:update",
   /** 群邀请审批事件 */
   GROUP_INVITE_APPROVE: "group:invite:approve",
+  /** 打开会话事件（点击桌面通知跳转，携带会话 toId） */
+  OPEN_CHAT: "chat:open",
   /** 文件打开事件 */
   MESSAGE_FILE_OPEN: "message:file:open",
   /** 文件预览事件 */

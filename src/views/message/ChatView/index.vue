@@ -27,7 +27,9 @@ import { useMediaCacheStore } from "@/store/modules/media";
 import { useMessageStore } from "@/store/modules/message";
 import { useResizeObserver } from "@vueuse/core";
 import { ElMessageBox } from "element-plus";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { globalEventBus } from "@/hooks/useEventBus";
+import { Events } from "@/constants";
 import ItemView from "./ItemView/index.vue";
 
 const chatMessageStore = useChatStore();
@@ -142,7 +144,15 @@ const getMenuConfig = (item: Chats) => {
   };
 };
 
+// 点击桌面通知跳转：按 toId 命中会话并打开（复用 handleChooseChat 的完整打开流程）
+const onOpenChatByTarget = (toId: string) => {
+  const item = chatMessageStore.chatList.find(c => String(c.toId) === String(toId));
+  if (item) void handleChooseChat(item);
+};
+onMounted(() => globalEventBus.on(Events.OPEN_CHAT, onOpenChatByTarget));
+
 onBeforeUnmount(() => {
+  globalEventBus.off(Events.OPEN_CHAT, onOpenChatByTarget);
   if (rafId !== null) cancelAnimationFrame(rafId);
 });
 </script>
