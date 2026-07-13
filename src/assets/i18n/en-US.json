@@ -263,7 +263,11 @@
               "cleanFailed": "Failed to clear cache, please try again",
               "cleaning": "Cleaning…",
               "empty": "No cache to clear",
-              "confirm": "Are you sure you want to clear the cache?"
+              "confirm": "Are you sure you want to clear the cache?",
+              "quotaLabel": "Cache limit",
+              "quotaUnit": "GB",
+              "quotaSaved": "Cache limit updated",
+              "quotaHint": "When exceeded, least-recently-used images/videos are evicted (stickers & avatars are kept)"
             },
             "chat": {
               "title": "Chat Data",
@@ -280,7 +284,8 @@
         "notification": {
           "title": "Notification Sound",
           "newMessage": "New Message Sound",
-          "call": "Call Notification Sound"
+          "call": "Call Notification Sound",
+          "popup": "Desktop Notification Popup"
         },
         "theme": {
           "title": "Theme",

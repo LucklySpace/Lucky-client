@@ -223,11 +223,17 @@ export type MessagePersistContext = {
 /** MessageRecordVo → single_message */
 export function singleEntityFromHistory(vo: MessageRecordVo, ctx: MessagePersistContext): Partial<SingleMessage> {
   if (vo.messageId == null) return {};
+  // 历史接口只回 fromId、不回 toId（会话式存储对端隐含）。私聊消息是双向的，对端须按方向推导：
+  // 自己发的 → toId=对端(ctx.toId)；对方发的 → toId=自己(ctx.ownerId)。若恒写成 ctx.toId，
+  // 对方发来的历史会存成 (from=对端, to=对端)，被 findMessage/getMaxSequence 的双向匹配全部漏掉 → 读不出来。
+  const fromId = str(vo.fromId);
+  const ownerId = str(ctx.ownerId);
+  const toId = fromId === ownerId ? str(ctx.toId) : ownerId;
   return {
     messageId: str(vo.messageId),
-    fromId: str(vo.fromId),
-    toId: str(ctx.toId),
-    ownerId: str(ctx.ownerId),
+    fromId,
+    toId,
+    ownerId,
     messageBody: serializeMessageBody(parseMessageBody(vo.message)),
     messageContentType: num(vo.messageContentType),
     messageTime: toMessageTimeMillis(vo.messageTime),

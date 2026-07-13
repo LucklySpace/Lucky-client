@@ -1,6 +1,31 @@
 import { ref } from "vue";
 import { logger } from "@/hooks/useLogger";
 
+// —— 自动播放解锁（模块级，仅注册一次）——
+// 浏览器/webview 的自动播放策略：无用户手势时 audio.play() 会被拒(NotAllowedError)，
+// 表现为「只有在用户刚操作过(前台活跃)时才出声」。首次用户手势时静音预播一次即可取得
+// 后续「无手势也能播放」的许可(document 级 media engagement)，让后台/收到消息即时提示音能响。
+let audioUnlocked = false;
+const unlockAudioOnce = () => {
+  if (audioUnlocked || typeof window === "undefined") return;
+  audioUnlocked = true;
+  try {
+    const url = new URL(audioSrcMap[AudioEnum.MESSAGE_ALERT], import.meta.url).href;
+    const a = new Audio(url);
+    a.muted = true;
+    a.play().then(() => { a.pause(); a.currentTime = 0; }).catch(() => void 0);
+  } catch { /* ignore */ }
+};
+if (typeof window !== "undefined") {
+  const onGesture = () => {
+    unlockAudioOnce();
+    window.removeEventListener("pointerdown", onGesture);
+    window.removeEventListener("keydown", onGesture);
+  };
+  window.addEventListener("pointerdown", onGesture, { once: true });
+  window.addEventListener("keydown", onGesture, { once: true });
+}
+
 export function useAudioPlayer() {
   // 缓存 Audio 实例
   const audios = new Map<AudioEnum, HTMLAudioElement>();

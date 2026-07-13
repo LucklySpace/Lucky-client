@@ -37,9 +37,26 @@ describe("singleEntityFromHistory（MessageRecordVo → 实体）", () => {
       { ownerId: "10001", messageTypeCode: 1000, toId: "10003" }
     );
     expect(e.fromId).toBe("10003");
-    expect(e.toId).toBe("10003");
     expect(e.messageContentType).toBe(1);
     expect(messageBodyTextForFts(e.messageBody)).toBe("你好");
+  });
+
+  it("对方发来的历史：toId 推导为自己（ownerId），双向匹配才读得出", () => {
+    const e = singleEntityFromHistory(
+      { messageId: "1", fromId: "10003", messageContentType: 1, message: { text: "你好" }, sequence: 5 },
+      { ownerId: "10001", messageTypeCode: 1000, toId: "10003" }
+    );
+    expect(e.fromId).toBe("10003");
+    expect(e.toId).toBe("10001");
+  });
+
+  it("自己发的历史：toId 推导为对端（ctx.toId）", () => {
+    const e = singleEntityFromHistory(
+      { messageId: "2", fromId: "10001", messageContentType: 1, message: { text: "hi" }, sequence: 6 },
+      { ownerId: "10001", messageTypeCode: 1000, toId: "10003" }
+    );
+    expect(e.fromId).toBe("10001");
+    expect(e.toId).toBe("10003");
   });
 
   it("无 messageId 返回空对象（会被上层过滤）", () => {

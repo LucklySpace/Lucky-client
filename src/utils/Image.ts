@@ -1,17 +1,8 @@
 import { logger } from "@/hooks/useLogger";
-import { appCacheDir, join } from "@tauri-apps/api/path";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 
-/**
- * 缓存或读取网络图片
- * @param url 图片网络地址
- * @param cacheDir 缓存目录名称
- * @returns 可访问的本地 URL 地址
- */
-export async function cacheMedia(url: string, cacheDir: string): Promise<string> {
-  const path = await getPath(url, cacheDir);
-  return convertFileSrc(path);
-}
+// 说明：图片/媒体的缓存已统一到 @/utils/mediaCache 引擎（分用户 + LRU + 原子写 + 断点续传）。
+// 本文件仅保留与缓存无关的图片处理工具（尺寸/RGBA/Base64 转换）。
 
 /**
  * 获取图片尺寸
@@ -25,29 +16,6 @@ export async function getImageSize(url: string): Promise<{ width: number; height
   } catch (error) {
     logger.error("image", "获取图片尺寸失败", error);
     return { width: 0, height: 0 };
-  }
-}
-
-/**
- * 获取图片缓存路径
- * @param url 图片网络地址
- * @param cacheDir 缓存目录名称
- * @returns 本地文件路径
- */
-export async function getPath(url: string, cacheDir: string): Promise<string> {
-  try {
-    const baseDir = await appCacheDir();
-    const imgCacheDir = await join(baseDir, cacheDir);
-
-    const path: string = await invoke("cache_image_to_path", {
-      url,
-      cacheBase: imgCacheDir
-    });
-    
-    return path;
-  } catch (error) {
-    logger.error("image", "获取图片路径失败", error);
-    throw error;
   }
 }
 
@@ -76,15 +44,6 @@ export async function url2rgba(url: string): Promise<{
     logger.error("image", "图片转 RGBA 失败", error);
     throw error;
   }
-}
-
-/**
- * 清空图片缓存
- * @todo 实现删除缓存目录下所有文件的逻辑
- */
-export async function clearImageCache(): Promise<void> {
-  // TODO: 调用 fs.removeDir 或 removeFile 遍历删除
-  logger.warn("image", "clearImageCache 功能尚未实现");
 }
 
 /**

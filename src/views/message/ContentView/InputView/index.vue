@@ -42,7 +42,8 @@ ref="stickerBtnRef" :title="$t('pages.chat.toolbar.sticker')"
         <i class="iconfont icon-biaoqing-xue"></i>
         <el-popover
 v-if="!isInputDisabled" ref="stickerPopoverRef" v-model:visible="stickerVisible"
-          :virtualRef="stickerBtnRef" placement="top" trigger="click" virtualTriggering width="390">
+          :virtualRef="stickerBtnRef" popper-class="sticker-popover" placement="top" trigger="click" virtualTriggering
+          width="440">
           <Sticker :historyStickerList="historyStickerList" @handleChooseSticker="handleChooseSticker" />
         </el-popover>
       </div>
@@ -148,6 +149,7 @@ import { useSettingStore } from "@/store/modules/setting";
 import ClipboardManager from "@/utils/Clipboard";
 import onPaste from "@/utils/Paste";
 import { storage } from "@/utils/Storage";
+import { preloadFavorites } from "@/utils/stickerRegistry";
 import { ElMessage } from "element-plus";
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -230,7 +232,6 @@ const handleChooseSticker = async (obj: string | StickerModel) => {
   if (typeof obj === "string") {
     const char = String(obj);
     editor.insertText(char);
-    editor.moveCursorToEnd();
     syncInputState();
     pushEmojiHistory(char);
   }
@@ -243,6 +244,9 @@ const handleChooseSticker = async (obj: string | StickerModel) => {
       const part: IMessagePart = {
         type: "sticker",
         content: obj.stickerId,
+        // 随体下发 url/name：接收端渲染免二次 GetEmojiInfo（高并发核心优化）
+        url: obj.url,
+        name: obj.name,
       };
       await messageStore.handleSendMessage([part]);
     }
@@ -255,7 +259,7 @@ const pushEmojiHistory = (ch: string) => {
   if (idx >= 0) list.splice(idx, 1);
   list.unshift(ch);
   if (list.length > 16) list.length = 16;
-  storage.set("emojiHistory", JSON.stringify(list));
+  storage.setUser("emojiHistory", list);
 };
 
 // ==================== 文件处理 ====================
@@ -538,12 +542,11 @@ watch(
 );
 
 onMounted(() => {
-  // 恢复 sticker 历史
-  try {
-    historyStickerList.value = JSON.parse(storage.get("emojiHistory")) || [];
-  } catch {
-    historyStickerList.value = [];
-  }
+  // 恢复 sticker 历史（按登录用户隔离）
+  historyStickerList.value = storage.getUser<string[]>("emojiHistory", []) || [];
+  storage.remove("emojiHistory"); // 清理历史遗留的全局键
+  // 预热收藏到注册表：救回只带 id 的老收藏消息（按用户去重，仅拉一次）
+  void preloadFavorites();
 
   // 注册全局快捷键
   try {
@@ -866,5 +869,18 @@ html.dark .reply-preview__label {
   .reply-preview {
     background: rgba(255, 255, 255, 0.05);
   }
+}
+
+:global(.el-popover.el-popper.sticker-popover) {
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+
+:global(.el-popover.el-popper.sticker-popover .el-popper__arrow::before) {
+  border: none;
+  background: #fff;
 }
 </style>

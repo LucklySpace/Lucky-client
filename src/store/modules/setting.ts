@@ -54,7 +54,9 @@ export const useSettingStore = defineStore(StoresEnum.SETTING, () => {
   /** 通知开关 */
   const notification = ref({
     message: true,
-    media: true
+    media: true,
+    // 桌面通知弹窗（原生系统通知，后台/最小化时也能提醒）
+    popup: true
   });
 
   /** 水印设置 */

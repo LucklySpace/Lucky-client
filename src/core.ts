@@ -2,7 +2,6 @@
 
 // 常量和类型
 import { Events, MessageType } from "@/constants";
-import type { MessageRecordVo } from "@/types/apiVo";
 import type { BusinessNotificationEvent } from "@/types/message";
 import { sendNativeNotification } from "@/utils/nativeNotify";
 import { ElNotification } from "element-plus";
@@ -13,19 +12,21 @@ import { IMessage, IMessageAction } from "./models";
 import { initDatabase, useMappers } from "@/database";
 import { DatabaseManager } from "@/database/orm/core/DatabaseManager";
 
+// 同步协调器
+import { DataSyncCoordinator, type SessionToken } from "@/core/dataSync";
+
 // Hooks
 import { globalEventBus } from "@/hooks/useEventBus";
-import { useIdleTaskExecutor } from "@/hooks/useIdleTaskExecutor";
 import { initAllCache } from "@/hooks/useImageCache";
+import { mediaCache } from "@/utils/mediaCache";
+import { clearStickerRegistry } from "@/utils/stickerRegistry";
+import { showDesktopNotification } from "@/utils/notify";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { useTray } from "@/hooks/useTray";
 import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
 import { wsRequestRegistry } from "@/hooks/useWsRequest";
 import type { IMessageEnvelope } from "@/types/ws";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
-
-// i18n
-import { getMessagePreviewText } from "@/utils/messagePreview";
 
 // Store
 import { useCallStore } from "@/store/modules/call";
@@ -38,6 +39,7 @@ import { useUserStore } from "@/store/modules/user";
 
 // 工具
 import { MessageQueue, Priority } from "@/utils/MessageQueue";
+import { RealtimeBuffer } from "@/utils/RealtimeBuffer";
 import ObjectUtils from "@/utils/ObjectUtils";
 
 // 路由和窗口
@@ -48,17 +50,8 @@ import { CreateScreenWindow } from "@/windows/screen";
 
 // API 和 Tauri
 import api from "@/api/index";
-import type Chats from "@/database/entity/Chats";
-import {
-  groupEntitiesFromHistory,
-  messageBodyTextForFts,
-  singleEntitiesFromHistory,
-  toChatEntities,
-} from "@/database/sync/toEntity";
-import { hydrateSessionIdCache, ingestChatSessionList, resolveSessionId } from "@/utils/chatCommand";
 import { boot, withBootTiming } from "@/utils/logMessage";
 import { resolveBusinessNotificationRoute } from "@/utils/businessNotification";
-import { toHistoryChatType } from "@/utils/messageCommand";
 import { downloadDir } from "@tauri-apps/api/path";
 import { exit } from "@tauri-apps/plugin-process";
 
@@ -75,12 +68,43 @@ const scheduleIdleTask = (fn: () => void, delay = 50) => {
 
 const { connect, disconnect, destroy: wsDestroy, onMessage, onReconnect, send, state: wsState } = useWebSocketWorker();
 
+// ==================== 初始化状态机 ====================
+
+/**
+ * 客户端初始化生命周期状态。取代原来只有 initializedUserId/initPromise 的「是否初始化」二态，
+ * 显式表达存储就绪、快照加载、连接、注册、关键同步、就绪、降级、拆除等阶段，供 UI 呈现与内部门控。
+ */
+export enum BootstrapState {
+  /** 未认证：未登录或令牌不可用 */
+  UNAUTHENTICATED = "unauthenticated",
+  /** 准备本地存储：initDatabase */
+  PREPARING_STORAGE = "preparing_storage",
+  /** 加载本地快照：会话/消息本地库 */
+  LOADING_LOCAL_SNAPSHOT = "loading_local_snapshot",
+  /** 建立长连接 */
+  CONNECTING_SOCKET = "connecting_socket",
+  /** 等待 WS 注册确认（REGISTER_SUCCESS） */
+  WAITING_SOCKET_REGISTER = "waiting_socket_register",
+  /** 关键增量同步中（会话列表 / 好友群组列表） */
+  SYNCING_CRITICAL_DATA = "syncing_critical_data",
+  /** 完全就绪：存储 + 注册 + 关键同步均完成 */
+  READY = "ready",
+  /** 降级运行：本地可用，但注册或关键同步未完成（离线/网络异常），后台仍在追赶 */
+  DEGRADED = "degraded",
+  /** 初始化失败 */
+  FAILED = "failed",
+  /** 拆除中（登出 / 切号） */
+  TEARING_DOWN = "tearing_down",
+}
+
 // ==================== 主管理器 ====================
 
 /**
  * IM 客户端主初始化管理器
- * - 关键路径：用户 → 数据库 → 聊天存储 → WebSocket
- * - 后台任务：文件目录、数据同步、托盘、快捷键
+ * - 关键路径：用户 → 数据库 → 聊天存储 → WebSocket → 关键同步 → READY
+ * - 全程异步操作绑定 sessionEpoch，旧会话迟到回调一律丢弃（防切号串号）
+ * - READY 前实时消息进 RealtimeBuffer，就绪后按序放行（防新消息覆盖旧快照）
+ * - 后台任务：文件目录、历史/群成员同步、托盘、快捷键
  */
 class MainManager {
   private static instance: MainManager;
@@ -99,9 +123,27 @@ class MainManager {
   /** SESSION_TEARDOWN 是否已订阅（仅在构造时订阅一次，且永不随 teardown 移除） */
   private teardownSubscribed = false;
 
+  /** 初始化生命周期状态（响应式，供 UI 呈现 loading/degraded/ready） */
+  public readonly bootstrapState = ref<BootstrapState>(BootstrapState.UNAUTHENTICATED);
+
+  /** 初始化期实时消息缓冲：READY 前把「写数据的实时消息」暂存，就绪后按序放行 */
+  private readonly realtimeBuffer = new RealtimeBuffer<IMessageEnvelope>(5000);
+  /** 本轮连接是否已收到 REGISTER_SUCCESS */
+  private registered = false;
+  /** 等待 REGISTER_SUCCESS 的一次性 waiter（超时或注册成功时兑现） */
+  private registerWaiter: { resolve: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+
+  /** 需在 READY 前缓冲的「写数据」消息码（其余控制/通知类消息不缓冲，立即处理） */
+  private static readonly BUFFERED_CODES: ReadonlySet<number> = new Set<number>([
+    MessageType.SINGLE_MESSAGE.code,
+    MessageType.GROUP_MESSAGE.code,
+    MessageType.GROUP_OPERATION.code,
+    MessageType.MESSAGE_OPERATION.code,
+  ]);
+  /** 等待 WS 注册确认的最长时间：超时则进入 DEGRADED，不无限阻塞就绪 */
+  private static readonly REGISTER_WAIT_MS = 8_000;
+
   // ====== 命名常量（取代魔法数字） ======
-  /** IdleTaskExecutor 每帧最大工作时间 */
-  private static readonly IDLE_WORK_TIME = 12;
   /** 消息队列每帧最大执行时间 (ms) */
   private static readonly QUEUE_MAX_FRAME_TIME = 6;
   /** 消息队列初始批大小 */
@@ -112,22 +154,16 @@ class MainManager {
   private static readonly QUEUE_BACKPRESSURE = 500;
   /** ACK 去重集合上限 */
   private static readonly ACKED_IDS_MAX_SIZE = 2000;
-  /** 历史消息同步每页数量 */
-  private static readonly HISTORY_PAGE_LIMIT = 100;
   /** 空闲任务调度延迟 — 首波 */
   private static readonly IDLE_TASK_DELAY_FIRST = 50;
   /** 空闲任务调度延迟 — 第二波 */
   private static readonly IDLE_TASK_DELAY_SECOND = 200;
   /** 空闲任务调度延迟 — 第三波 */
   private static readonly IDLE_TASK_DELAY_THIRD = 500;
-  /** 离线消息同步最大并发数 */
-  private static readonly MAX_CONCURRENT_SYNC = 5;
-  /** 离线补发最小触发间隔：重连风暴下避免把补发接口打穿 */
-  private static readonly OFFLINE_REPLAY_MIN_INTERVAL = 30_000;
 
   // ====== 消息处理器分发表 ======
   private static readonly MESSAGE_HANDLERS: Record<number, (data: any, code: number, ctx: MainManager, msg: IMessageEnvelope) => Promise<void> | void> = {
-    [MessageType.REGISTER_SUCCESS.code]: (_, __, ctx) => ctx.triggerOfflineReplay(),
+    [MessageType.REGISTER_SUCCESS.code]: (_, __, ctx) => { ctx.markRegistered(); ctx.dataSync.triggerOfflineReplay(); },
     [MessageType.HEART_BEAT_PONG.code]: () => { /* noop */ },
     [MessageType.REGISTER_FAILED.code]: (_, __, ctx) => ctx.log.prettyError("ws", boot.fail("连接注册")),
     [MessageType.HEART_BEAT_FAILED.code]: (_, __, ctx) => ctx.log.prettyWarn("ws", boot.fail("心跳")),
@@ -176,7 +212,6 @@ class MainManager {
 
   // 延迟初始化的依赖
   private readonly log = useLogger();
-  private readonly exec = useIdleTaskExecutor({ maxWorkTimePerIdle: MainManager.IDLE_WORK_TIME });
   private readonly messageQueue = new MessageQueue<any>({
     maxFrameTime: MainManager.QUEUE_MAX_FRAME_TIME,
     initialBatchSize: MainManager.QUEUE_INIT_BATCH,
@@ -196,12 +231,6 @@ class MainManager {
   private readonly tauriEvent = useTauriEvent();
   /** 轻量 ACK 去重（与 lucky-mobile ChatCoordinatorController 对齐） */
   private readonly ackedMessageIds = new Set<string>();
-  /** 是否已在本轮连接中触发过离线补发 */
-  private offlineReplayTriggered = false;
-  /** 上次真正发出补发请求的时刻，配合 OFFLINE_REPLAY_MIN_INTERVAL 节流 */
-  private lastOfflineReplayAt = 0;
-  /** 节流窗口内的待执行补发（窗口末尾合并触发一次） */
-  private offlineReplayTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** 事件监听器引用表（用于 destroy 时清理） */
   private readonly eventHandlers = new Map<string, (...args: any[]) => void>();
@@ -226,6 +255,13 @@ class MainManager {
   // Mapper 实例
   private readonly mappers = useMappers();
 
+  /** 数据同步协调器（会话 / 好友群组 / 历史 / 离线补发），同步细节内聚于此，core 只负责编排 */
+  private readonly dataSync = new DataSyncCoordinator({
+    stores: this.stores,
+    mappers: this.mappers,
+    isFresh: (token) => this.isSessionFresh(token),
+  });
+
   private constructor() {
     this.subscribeTeardown();
   }
@@ -246,7 +282,35 @@ class MainManager {
     });
   }
 
+  // ==================== 会话世代守卫 ====================
+
+  /**
+   * 会话是否仍是当初抓取的那一个（世代号未变且 userId 未变）。
+   * teardown（登出/切号/强制下线）必增 sessionEpoch，故一次校验即可覆盖全部拆除路径。
+   */
+  private isSessionFresh(token: SessionToken): boolean {
+    return token.epoch === this.sessionEpoch && token.userId === (this.stores.user.userId || "");
+  }
+
+  /** 状态迁移（带日志）。TEARING_DOWN/UNAUTHENTICATED 为终止态，可从任意态进入。 */
+  private transition(next: BootstrapState): void {
+    if (this.bootstrapState.value === next) return;
+    this.log.prettyDebug("core", `bootstrap: ${this.bootstrapState.value} → ${next}`);
+    this.bootstrapState.value = next;
+  }
+
   // ==================== 公共 API ====================
+
+  /** 当前初始化状态（供组件读取，避免直接触碰内部 ref） */
+  getBootstrapState(): BootstrapState {
+    return this.bootstrapState.value;
+  }
+
+  /** 是否已就绪（READY 或 DEGRADED 都视为可用） */
+  isUsable(): boolean {
+    return this.bootstrapState.value === BootstrapState.READY
+      || this.bootstrapState.value === BootstrapState.DEGRADED;
+  }
 
   /** 初始化客户端（主入口，幂等且随 userId 变化重建） */
   async initClient(): Promise<void> {
@@ -285,40 +349,42 @@ class MainManager {
           return;
         }
 
-        // 3. 初始化数据库
+        // 3. 准备本地存储
+        this.transition(BootstrapState.PREPARING_STORAGE);
         await this.initDatabase();
 
-        // 4. 初始化聊天存储
+        // 4. 加载本地快照（会话列表本地库）；恢复中占位降级为失败态供重发
+        this.transition(BootstrapState.LOADING_LOCAL_SNAPSHOT);
         await this.initChatStore();
-
-        // 4.1 sessionStorage 恢复的「发送中」占位已无在途请求，降级为失败态供重发
         this.stores.message.handleRecoverPendingSends();
 
-        // 5. 初始化 WebSocket（弹性重试：token 未就绪/首连失败会退避重试，不阻塞主流程）
-        void this.initWebSocketResilient();
-
-        // 6. 初始化其他依赖
-        this.initEventListeners();
-
-        // 本轮初始化期间若发生过 teardown（epoch 变化），说明用户已登出/切号：
-        // 不认领初始化态，并再拆一次回收本轮已建立的 WS/监听器，避免旧会话复活。
+        // 本轮初始化期间若发生过 teardown（epoch 变化）：不认领、回收，避免旧会话复活
         if (this.sessionEpoch !== initEpoch) {
           this.log.prettyWarn("core", "初始化期间检测到会话拆除，丢弃本轮初始化结果");
           void this.teardown();
           return;
         }
 
-        // 7. 初始化后台任务
-        this.initBackgroundTasks();
-
-        // 以「初始化结束时实际就绪的 userId」为准（initSession 可能在此期间从 token 恢复出 userId）。
-        // 若仍为空（未登录），保持 null 以便后续登录后可重新初始化。
+        // 认领会话（供 teardown / 重登判定）。注意：此刻只是「本地就绪」，
+        // 真正的 READY（含 WS 注册 + 关键增量同步）由 runBootstrapSync 异步推进。
         this.initializedUserId = this.stores.user.userId || currentUserId;
 
-        this.log.prettySuccess("core", boot.done("客户端初始化", Math.round(performance.now() - t0)));
+        // 5. 建立长连接（弹性重试，绑定本轮 epoch，切号后旧定时器不再为错误会话建连）
+        this.transition(BootstrapState.CONNECTING_SOCKET);
+        void this.initWebSocketResilient(0, initEpoch);
+
+        // 6. 业务事件监听 + 轻量后台任务（下载目录/托盘/快捷键/图片缓存）
+        this.initEventListeners();
+        this.initBackgroundTasks();
+
+        // 7. 关键增量同步 + READY 边界（异步，不阻塞窗口切换；全程绑定 epoch）
+        void this.runBootstrapSync(initEpoch);
+
+        this.log.prettySuccess("core", boot.done("客户端本地初始化", Math.round(performance.now() - t0)));
 
       } catch (err) {
         this.initializedUserId = null;
+        if (this.sessionEpoch === initEpoch) this.transition(BootstrapState.FAILED);
         this.log.prettyError("core", boot.fail("客户端初始化", Math.round(performance.now() - t0)), err);
         throw err;
       }
@@ -340,9 +406,18 @@ class MainManager {
     if (this.initializedUserId == null && this.initPromise == null) return;
 
     this.log.prettyInfo("core", boot.start("会话拆除"));
+    this.transition(BootstrapState.TEARING_DOWN);
     // 递增世代号：此刻之后回来的旧会话异步回调应被丢弃
     this.sessionEpoch++;
     try {
+      // 初始化状态复位：实时缓冲清空、注册信号复位、等待者兑现（避免 runBootstrapSync 挂死）
+      this.realtimeBuffer.reset();
+      this.registered = false;
+      if (this.registerWaiter) {
+        clearTimeout(this.registerWaiter.timer);
+        this.registerWaiter.resolve();
+        this.registerWaiter = null;
+      }
       // WebSocket 清理（disconnect + 彻底销毁 worker，重登时由 initWebSocket 重新建连）
       disconnect();
       wsDestroy();
@@ -353,11 +428,8 @@ class MainManager {
       this.wsReconnectUnsubscribe?.();
       this.wsReconnectUnsubscribe = null;
 
-      // 待执行的离线补发清理，避免拆除后仍发起请求
-      if (this.offlineReplayTimer != null) {
-        clearTimeout(this.offlineReplayTimer);
-        this.offlineReplayTimer = null;
-      }
+      // 数据同步协调器清理（待执行的离线补发 + 补发闸门/节流复位）
+      this.dataSync.dispose();
 
       // WS 初始化重试定时器清理
       if (this.wsInitRetryTimer) {
@@ -382,16 +454,20 @@ class MainManager {
       // 而非静默连到上一个用户的库造成串号读写。await 确保连接确实关闭后再放行下一次登录。
       await DatabaseManager.reset();
 
+      // 媒体缓存库句柄关闭（文件不删，保留以便快速重登；下次登录按新用户 init）
+      await mediaCache.close();
+      clearStickerRegistry(); // 清表情/收藏 id→url 映射，避免切号残留
+
       // 会话内状态标志复位
       this.ackedMessageIds.clear();
-      this.offlineReplayTriggered = false;
-      this.lastOfflineReplayAt = 0;
 
       this.initializedUserId = null;
+      this.transition(BootstrapState.UNAUTHENTICATED);
       this.log.prettySuccess("core", boot.done("会话拆除"));
     } catch (err) {
       // 即便清理途中出错，也必须归零 initializedUserId，否则会卡住无法重新初始化
       this.initializedUserId = null;
+      this.transition(BootstrapState.UNAUTHENTICATED);
       this.log.prettyError("core", boot.fail("会话拆除"), err);
     }
   }
@@ -411,6 +487,8 @@ class MainManager {
       ["message", () => this.stores.message.handleResetMessage()],
       ["friend", () => this.stores.friend.reset()],
       ["group", () => this.stores.group.reset()],
+      // 通话瞬态：$reset 复位 friendInfo/calldata/roomId 等，pinia-persist 随即清空 CALL_local
+      ["call", () => this.stores.call.$reset()],
     ];
     for (const [name, fn] of resets) {
       try {
@@ -505,9 +583,9 @@ class MainManager {
         this.wsReconnectUnsubscribe?.();
         this.wsReconnectUnsubscribe = onReconnect(() => {
           // 连接已重新打开（是否真正可用以随后的 REGISTER_SUCCESS 为准）。
-          // 此处仅重置补发标记，使这轮连接的 REGISTER_SUCCESS 能触发一次离线补发。
+          // 此处仅重置补发闸门，使这轮连接的 REGISTER_SUCCESS 能触发一次离线补发。
           this.log.prettyInfo("ws", "WebSocket 连接已重新打开，等待注册确认");
-          this.offlineReplayTriggered = false;
+          this.dataSync.resetReplayGate();
         });
       },
       this.log
@@ -521,22 +599,28 @@ class MainManager {
    * {@link initWebSocket} 抛错。原来是一次性 `.catch` 降级离线、永不重试 → 表现为“刷新后连不上”。
    * 这里失败时先触发一次 token 刷新（异步，内部会 wsUpdateToken），再退避重试，直到成功或达上限。
    */
-  private async initWebSocketResilient(attempt = 0): Promise<void> {
+  private async initWebSocketResilient(attempt = 0, epoch = this.sessionEpoch): Promise<void> {
     const MAX_ATTEMPTS = 8;
+    // 会话已变（登出/切号）：本轮重试属于旧会话，立即停手，绝不为错误会话建连
+    if (epoch !== this.sessionEpoch) {
+      this.log.prettyDebug("ws", "会话已变更，放弃过期的 WebSocket 初始化重试");
+      return;
+    }
     try {
       await this.initWebSocket();
       this.log.prettySuccess("ws", "WebSocket 初始化成功");
     } catch (err) {
+      if (epoch !== this.sessionEpoch) return; // 建连过程中发生切号，丢弃
       if (attempt >= MAX_ATTEMPTS) {
         this.log.prettyWarn("ws", `WebSocket 初始化连续 ${MAX_ATTEMPTS} 次失败，降级为离线模式`, err);
         return;
       }
-      // token 缺失/过期：触发一次刷新（fire-and-forget，成功后会 wsUpdateToken，下一次重试即可拿到有效 token）
+      // token 缺失/过期：触发一次刷新（单飞，成功后会 wsUpdateToken，下一次重试即可拿到有效 token）
       try { this.stores.user.refreshToken(); } catch { /* 刷新自身失败不阻断重试 */ }
       const delay = Math.min(1000 * 2 ** attempt, 15000);
       this.log.prettyWarn("ws", `WebSocket 初始化失败，${delay}ms 后重试（第 ${attempt + 1} 次）`, err);
       this.wsInitRetryTimer = setTimeout(() => {
-        void this.initWebSocketResilient(attempt + 1);
+        void this.initWebSocketResilient(attempt + 1, epoch);
       }, delay);
     }
   }
@@ -592,227 +676,100 @@ class MainManager {
         this.log.prettyWarn("image", "图片缓存初始化失败", err);
       });
     }, MainManager.IDLE_TASK_DELAY_SECOND);
+    // 关键增量同步（会话/好友/群组/历史）不再放这里，改由 runBootstrapSync 驱动，
+    // 以获得明确的 READY 边界与 epoch 绑定。
+  }
 
-    scheduleIdleTask(async () => {
-      const secondWave = [this.syncAllData()];
-      const secondResults = await Promise.allSettled(secondWave);
-      secondResults.forEach((r, i) => {
-        if (r.status === "rejected") this.log.prettyWarn("background", `延后任务 #${i + 1} 失败`, r.reason);
-      });
-      this.log.prettySuccess("background", boot.done("后台任务"));
-    }, MainManager.IDLE_TASK_DELAY_THIRD);
+  // ==================== 关键同步 + READY 边界 ====================
+
+  /**
+   * 关键增量同步 + READY 边界（priority #2/#3）。
+   * 等 WS 注册（超时进 DEGRADED）→ 同步会话列表 + 好友群组列表 → READY / DEGRADED，
+   * 随后放行实时缓冲、调度重历史/群成员等后台同步。全程绑定 epoch，切号后迟到结果一律丢弃。
+   */
+  private async runBootstrapSync(epoch: number): Promise<void> {
+    const token: SessionToken = { epoch, userId: this.stores.user.userId || "" };
+    try {
+      this.transition(BootstrapState.WAITING_SOCKET_REGISTER);
+      const registered = await this.awaitRegister(MainManager.REGISTER_WAIT_MS);
+      if (!this.isSessionFresh(token)) return;
+
+      this.transition(BootstrapState.SYNCING_CRITICAL_DATA);
+      await this.dataSync.syncChatSessions(token);
+      await this.dataSync.syncFriendLists(token);
+      if (!this.isSessionFresh(token)) return;
+
+      // 先拉历史消息，再放行实时缓冲（openRealtimeGate 在 finally）。顺序关键：
+      // 离线补发/实时消息此刻仍在缓冲、尚未落库，历史同步看到的是「拉取前」的本地库
+      //（清库→空→从 0 全量恢复）。若反过来先放行实时消息落库，getMaxSequence 会被高序号后缀顶高、
+      // 历史只拉更新而跳过更老的消息 → 丢消息。
+      await this.dataSync.syncHistory(token);
+      if (!this.isSessionFresh(token)) return;
+
+      // 注册成功且关键同步完成才算 READY；未注册（离线/超时）则 DEGRADED（本地可用、后台追赶）
+      this.transition(registered ? BootstrapState.READY : BootstrapState.DEGRADED);
+      this.log.prettySuccess("core", boot.done(registered ? "客户端就绪(READY)" : "客户端降级运行(DEGRADED)"));
+    } catch (err) {
+      this.log.prettyWarn("core", "关键同步失败，降级运行", err);
+      if (this.isSessionFresh(token)) this.transition(BootstrapState.DEGRADED);
+    } finally {
+      // 无论 READY / DEGRADED 都放行实时缓冲，保证消息可达；再调度后台重同步
+      if (this.isSessionFresh(token)) {
+        this.openRealtimeGate();
+        this.scheduleBackgroundSync(token);
+      }
+    }
+  }
+
+  /**
+   * 等待 REGISTER_SUCCESS，超时返回 false（不无限阻塞就绪）。
+   * 若本轮连接已注册则立即 true。
+   */
+  private awaitRegister(timeoutMs: number): Promise<boolean> {
+    if (this.registered) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => {
+        this.registerWaiter = null;
+        resolve(false);
+      }, timeoutMs);
+      this.registerWaiter = {
+        timer,
+        resolve: () => {
+          clearTimeout(timer);
+          this.registerWaiter = null;
+          resolve(true);
+        },
+      };
+    });
+  }
+
+  /** REGISTER_SUCCESS 到达：标记已注册并兑现等待者。 */
+  private markRegistered(): void {
+    this.registered = true;
+    this.registerWaiter?.resolve();
+  }
+
+  /** 放行实时缓冲：按序把 READY 前暂存的实时消息重新投入消息队列。 */
+  private openRealtimeGate(): void {
+    if (this.realtimeBuffer.isOpen) return;
+    const pending = this.realtimeBuffer.drain();
+    if (!pending.length) return;
+    this.log.prettyInfo("ws", `就绪，放行实时缓冲: ${pending.length} 条`);
+    for (const msg of pending) {
+      this.messageQueue.push(msg, this.getMessagePriority(msg.code as number))
+        .catch(e => this.log.prettyError("ws", "缓冲消息入队失败", e));
+    }
+  }
+
+  /** 后台同步：群成员缓存（历史消息已在关键路径的 syncHistory 拉过，这里只剩群成员，就绪后调度）。 */
+  private scheduleBackgroundSync(token: SessionToken): void {
+    scheduleIdleTask(() => { void this.dataSync.syncGroupMembers(token); }, MainManager.IDLE_TASK_DELAY_THIRD);
   }
 
   private async initDownloadPath(): Promise<void> {
     if (ObjectUtils.isEmpty(this.stores.setting.file.path)) {
       this.stores.setting.file.path = await downloadDir();
       this.log.prettyDebug("file", "下载目录已设置", this.stores.setting.file.path);
-    }
-  }
-
-  private async syncAllData(): Promise<void> {
-    return withBootTiming("sync", "远端数据同步", async () => {
-      // syncChatSessions 必须先完成（依赖会话数据）
-      await this.syncChatSessions();
-      // 离线消息和好友同步无依赖关系，可并行
-      await Promise.all([
-        this.syncOfflineMessages(),
-        Promise.resolve(this.syncFriends()),
-        this.syncGroupMemberCaches(),
-      ]);
-    }, this.log);
-  }
-
-  private async syncGroupMemberCaches(): Promise<void> {
-    const groupChats = (this.stores.chat.chatList || [])
-      .filter(chat => Number(chat.chatType) === MessageType.GROUP_MESSAGE.code && chat.toId != null);
-    if (!groupChats.length) return;
-
-    const groupIds = Array.from(new Set(groupChats.map(chat => String(chat.toId))));
-    const workerCount = Math.min(3, groupIds.length);
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < groupIds.length) {
-        const groupId = groupIds[cursor++];
-        try {
-          await this.stores.group.syncMembersFromServer(groupId);
-        } catch (err) {
-          this.log.prettyWarn("group", `群成员缓存同步失败: ${groupId}`, err);
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: workerCount }, worker));
-  }
-
-  private syncFriends(): void {
-    const { friend } = this.stores;
-    friend.loadNewFriends();
-    friend.loadGroups();
-    friend.loadContacts();
-  }
-
-  /**
-   * 触发服务端离线消息补发（需在 WS 注册成功后调用）。
-   *
-   * 每次重连都会重置 {@link offlineReplayTriggered}，于是重连风暴会把 REGISTER_SUCCESS
-   * 一比一放大成补发请求。这里做节流：窗口内的多次触发合并为窗口末尾的一次调用，
-   * 既压住风暴，又保证「风暴停止后的最后一次重连」仍会补发，不会被静默丢掉。
-   */
-  private triggerOfflineReplay(): void {
-    if (this.offlineReplayTriggered) return;
-    const ownerId = this.stores.user.userId;
-    if (!ownerId) return;
-
-    const waitMs = MainManager.OFFLINE_REPLAY_MIN_INTERVAL - (Date.now() - this.lastOfflineReplayAt);
-    if (waitMs > 0) {
-      // 已排队则不重复排；到点后重走本方法（届时 flag 与登录态重新判定）
-      if (this.offlineReplayTimer != null) return;
-      this.offlineReplayTimer = setTimeout(() => {
-        this.offlineReplayTimer = null;
-        this.triggerOfflineReplay();
-      }, waitMs);
-      return;
-    }
-
-    this.lastOfflineReplayAt = Date.now();
-    this.offlineReplayTriggered = true;
-    api.ReplayOfflineMessages().catch(err => {
-      this.offlineReplayTriggered = false;
-      this.log.prettyWarn("message", "离线消息补发失败", err);
-    });
-  }
-
-  private async syncOfflineMessages(): Promise<void> {
-    const { singleMessageMapper, groupMessageMapper, chatsMapper } = this.mappers;
-    const ownerId = this.stores.user.userId;
-    if (!ownerId) return;
-
-    const chats: Chats[] = (await chatsMapper.selectList()) ?? [];
-    if (!chats.length) {
-      this.log.prettyDebug("message", boot.skip("无本地会话，历史消息"));
-      return;
-    }
-
-    // Worker 池模式：固定并发数，共享 chat 迭代器
-    const chatIterator = chats[Symbol.iterator]();
-    const workerCount = Math.min(MainManager.MAX_CONCURRENT_SYNC, chats.length);
-    const workers = Array.from({ length: workerCount }, () =>
-      this.syncChatHistoryWorker(chatIterator, ownerId, singleMessageMapper, groupMessageMapper)
-    );
-    await Promise.all(workers);
-
-    this.log.prettySuccess("message", boot.done("消息历史同步"));
-  }
-
-  /**
-   * 单个历史同步 Worker：从共享迭代器不断取 chat 处理，直到耗尽
-   */
-  private async syncChatHistoryWorker(
-    chatIterator: IterableIterator<Chats>,
-    ownerId: string,
-    singleMessageMapper: any,
-    groupMessageMapper: any,
-  ): Promise<void> {
-    for (const chat of chatIterator) {
-      try {
-        const sessionId = await resolveSessionId(chat, ownerId);
-        if (!sessionId) {
-          this.log.prettyWarn("message", `会话 ${chat.chatId} 缺少 sessionId，跳过历史同步`);
-          continue;
-        }
-
-        const isSingle = chat.chatType === MessageType.SINGLE_MESSAGE.code;
-        const mapper = isSingle ? singleMessageMapper : groupMessageMapper;
-        const persistCtx = {
-          ownerId,
-          messageTypeCode: chat.chatType,
-          toId: chat.toId,
-          groupId: chat.toId,
-        };
-        let minSequence = isSingle
-          ? await singleMessageMapper.getMaxSequence(String(ownerId), String(chat.toId))
-          : await groupMessageMapper.getMaxSequence(String(ownerId), String(chat.toId));
-
-        while (true) {
-          const query = {
-            messageTypeCode: chat.chatType,
-            chatType: toHistoryChatType(chat.chatType),
-            userId: ownerId,
-            sessionId,
-            minSequence,
-            limit: MainManager.HISTORY_PAGE_LIMIT,
-          };
-
-          const res = isSingle
-            ? await api.GetSingleMessageList(query)
-            : await api.GetGroupMessageList(query);
-
-          if (!res?.length) break;
-
-          const rows = isSingle
-            ? singleEntitiesFromHistory(res as MessageRecordVo[], persistCtx)
-            : groupEntitiesFromHistory(res as MessageRecordVo[], persistCtx);
-
-          await mapper.batchInsert(rows);
-
-          const ftsRows = rows
-            .map(row => {
-              const text = messageBodyTextForFts(row.messageBody as string);
-              return text ? { ...row, messageBody: text } : null;
-            })
-            .filter((r): r is NonNullable<typeof r> => r != null);
-          if (ftsRows.length) {
-            mapper.batchInsertFTS5(ftsRows, undefined, 200, this.exec);
-          }
-
-          const maxSeq = res.reduce(
-            (max, m) => Math.max(max, Number((m as { sequence?: number }).sequence) || 0),
-            minSequence
-          );
-          if (maxSeq <= minSequence || res.length < MainManager.HISTORY_PAGE_LIMIT) break;
-          minSequence = maxSeq;
-        }
-      } catch (err) {
-        this.log.prettyWarn("message", `会话 ${chat.chatId} 历史同步失败`, err);
-      }
-    }
-  }
-
-  private async syncChatSessions(): Promise<void> {
-    const { chatsMapper } = this.mappers;
-    const { chat } = this.stores;
-    const ownerId = this.stores.user.userId;
-
-    try {
-      const lastChat = await chatsMapper.findLastChat();
-      const sequence = lastChat?.[0]?.sequence ?? 0;
-      const res: any = await api.GetChatList({ ownerId: ownerId, sequence });
-
-      if (Array.isArray(res) && res.length > 0) {
-        ingestChatSessionList(res);
-        const rows = toChatEntities(res, (item) => {
-          let parsedMessage = item.message;
-          try {
-            if (typeof item.message === "string" && item.message) {
-              parsedMessage = JSON.parse(item.message);
-            }
-          } catch {
-            /* 忽略解析错误 */
-          }
-          return this.formatMessagePreview(parsedMessage, item.messageContentType as number);
-        });
-
-        await chatsMapper.batchInsertOrUpdate(rows);
-        chatsMapper.batchInsertOrUpdateFTS(rows);
-        hydrateSessionIdCache(rows);
-      }
-      this.log.prettySuccess("chat", boot.done("会话列表同步"));
-    } catch (err) {
-      this.log.prettyWarn("chat", boot.fail("会话列表同步"), err);
-    } finally {
-      chat.chatList = (await chatsMapper.selectList()) ?? [];
-      hydrateSessionIdCache(chat.chatList);
-      chat.handleSortChatList();
     }
   }
 
@@ -891,6 +848,15 @@ class MainManager {
   // ==================== 消息处理 ====================
 
   private handleMessage(res: IMessageEnvelope): void {
+    // READY 前：把「写数据」的实时消息暂存，避免与关键同步互相覆盖/乱序。
+    // 控制/通知类（注册、踢下线、ACK、已读游标、业务通知等）不缓冲，立即处理。
+    if (res.code != null
+      && MainManager.BUFFERED_CODES.has(res.code)
+      && this.realtimeBuffer.offer(res)) {
+      this.log.prettyDebug("ws", "初始化中，实时消息入缓冲", { code: res.code, size: this.realtimeBuffer.size() });
+      return;
+    }
+
     // 根据消息类型确定优先级
     const priority = this.getMessagePriority(res.code);
 
@@ -938,34 +904,37 @@ class MainManager {
 
   private async handleChatMessage(code: number, data: any): Promise<void> {
     const { chat, setting, message: messageStore } = this.stores;
-    this.log.prettyInfo("ws", "[接收] handleChatMessage 进入", { code, hasData: !!data });
     const message = IMessage.fromPlainByType(data);
-    this.log.prettyInfo("ws", "[接收] fromPlainByType 完成", {
-      messageId: message?.messageId,
-      contentType: message?.messageContentType,
-      bodyText: (message?.messageBody as { text?: string })?.text,
-    });
     if (!message) return;
 
     const targetId = this.resolveChatTargetId(message, code);
-    this.log.prettyInfo("ws", "[接收] 解析 targetId", { targetId, currentToId: chat.currentChat?.toId });
     if (targetId == null) return;
 
-    if (setting.notification.message && (await appIsMinimizedOrHidden())) {
-      this.tray.flash(true);
+    const fromSelf = String(message.fromId ?? "") === String(this.stores.user.userId ?? "");
+    if (!fromSelf && (await appIsMinimizedOrHidden())) {
+      if (setting.notification.message) {
+        this.tray.flash(true);
+      }
+      // 桌面通知弹窗（原生系统通知，后台/最小化时可见+响系统提示音）。老用户无该字段时默认开启
+      if (setting.notification.popup !== false) {
+        const row = chat.getChatByToId(targetId);
+        const title = row?.name || (message as { senderNickname?: string }).senderNickname || "新消息";
+        const preview = chat.buildPreviewFromMessage?.(message);
+        const body = (preview?.plainText || preview?.originalText || "").slice(0, 120) || "你有一条新消息";
+        void showDesktopNotification(title, body, String(targetId));
+      }
     }
 
-    const existingChat = chat.getChatByToId(targetId);
-    // 会话更新：await + try/catch，避免 async 拒绝被静默吞掉
+    // 会话更新与消息入库各自 try/catch，避免任一 async 拒绝被静默吞掉
     try {
-      await chat.handleCreateOrUpdateChat(message, existingChat ?? null);
+      await chat.handleCreateOrUpdateChat(message, chat.getChatByToId(targetId) ?? null);
     } catch (e) {
-      this.log.prettyError("ws", "[接收] 会话创建/更新失败", e);
+      this.log.prettyError("ws", "会话创建/更新失败", e);
     }
     try {
       messageStore.handleCreateMessage(targetId, message, code);
     } catch (e) {
-      this.log.prettyError("ws", "[接收] 写入消息失败", e);
+      this.log.prettyError("ws", "消息写入失败", e);
     }
 
     // ACK：仅对“非自己发送”的实时消息确认；失败不阻塞、不回滚去重（ACK 幂等）
@@ -1082,13 +1051,6 @@ class MainManager {
         api.AcknowledgeMessage({ messageId }).catch(() => undefined);
       }
     });
-  }
-
-  // ==================== 工具方法 ====================
-
-  /** 格式化消息预览文本（统一走 messagePreview 单一事实源）。 */
-  private formatMessagePreview(messageObj: any, contentType: any): string {
-    return getMessagePreviewText(contentType, messageObj);
   }
 
 }

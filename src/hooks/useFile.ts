@@ -1,4 +1,5 @@
 import { useSettingStore } from "@/store/modules/setting";
+import { mediaCache } from "@/utils/mediaCache";
 import ObjectUtils from "@/utils/ObjectUtils";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { appCacheDir, join } from "@tauri-apps/api/path";
@@ -351,8 +352,13 @@ export function useFile() {
           ElMessage.info("文件地址无效");
           return;
         }
-        previewPath = await buildPreviewCachePath(name);
-        await tauriDownload(path, previewPath);
+        // 走统一媒体缓存引擎（分用户隔离 + LRU），命中即复用，未命中下载并登记
+        previewPath = await mediaCache.resolvePath(path, "file");
+        if (ObjectUtils.isEmpty(previewPath)) {
+          // 引擎失败兜底：退回原有的一次性预览缓存
+          previewPath = await buildPreviewCachePath(name);
+          await tauriDownload(path, previewPath);
+        }
       }
 
       await ShowPreviewFileWindow(name, convertFileSrc(previewPath));

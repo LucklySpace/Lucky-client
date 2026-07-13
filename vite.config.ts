@@ -1,7 +1,45 @@
 import vue from "@vitejs/plugin-vue";
+import fs from "fs";
 import path from "path";
-import type { ConfigEnv, UserConfig } from "vite";
+import type { ConfigEnv, Plugin, UserConfig } from "vite";
 import { defineConfig } from "vite";
+
+/**
+ * 跨平台 emoji：把 `@twemoji/svg` 的图集提供给前端。
+ * dev 用中间件按需从 node_modules 读取；build 时全量拷到产物 `twemoji/` 目录。离线可用、无 CDN。
+ * 前端按码点拼 `twemoji/{codepoints}.svg` 取图（见 src/utils/twemoji.ts）。
+ */
+function twemojiAssets(): Plugin {
+  const svgDir = path.resolve(__dirname, "node_modules/@twemoji/svg");
+  const prefix = "/twemoji/";
+  return {
+    name: "twemoji-assets",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const url = req.url || "";
+        if (url.startsWith(prefix) && url.includes(".svg")) {
+          const file = path.join(svgDir, path.basename(url.split("?")[0]));
+          if (fs.existsSync(file)) {
+            res.setHeader("Content-Type", "image/svg+xml");
+            res.setHeader("Cache-Control", "max-age=31536000, immutable");
+            fs.createReadStream(file).pipe(res);
+            return;
+          }
+        }
+        next();
+      });
+    },
+    generateBundle() {
+      let n = 0;
+      for (const f of fs.readdirSync(svgDir)) {
+        if (!f.endsWith(".svg")) continue;
+        this.emitFile({ type: "asset", fileName: `twemoji/${f}`, source: fs.readFileSync(path.join(svgDir, f)) });
+        n++;
+      }
+      this.info?.(`[twemoji-assets] 拷贝 ${n} 个 emoji svg 到 twemoji/`);
+    },
+  };
+}
 
 import vueDevTools from "vite-plugin-vue-devtools";
 import AutoImport from "unplugin-auto-import/vite";
@@ -21,6 +59,7 @@ export default defineConfig(({ mode: _mode }: ConfigEnv): UserConfig => {
     assetsInclude: ["**/*.xml"], // https://cn.vitejs.dev/config/#server-host
     plugins: [
       vue(),
+      twemojiAssets(),
       vueDevTools(),
       // 自动导入参考： https://github.com/sxzz/element-plus-best-practices/blob/main/vite.config.ts
       AutoImport({

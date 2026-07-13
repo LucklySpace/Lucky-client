@@ -62,7 +62,6 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
   const token = ref("");
   const userInfo = ref<UserInfo>({});
   const status = ref<LoginStatus>(LoginStatus.IDLE);
-  const emojiPackIds = ref<string[]>([]);
 
   // 3. 计算属性 (Getters)
   const isLogged = computed(() => status.value === LoginStatus.LOGGED_IN);
@@ -182,40 +181,47 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
   };
 
   /**
-   * 刷新 AccessToken
+   * 刷新 AccessToken（严格单飞 / SingleFlight）。
+   * HTTP 拦截器、WS 弹性重连、初始化可能同时发现令牌失效并并发触发刷新——多次刷新会互相作废
+   * refreshToken、打乱 token 状态。这里用共享的 refreshInFlight 合并并发调用：在途则复用同一 Promise，
+   * 完成后清空。所有调用方都能 await 到同一结果。
    */
-  const refreshToken = async () => {
-    tokenManager.getRefresh().then(async (refreshToken) => {
-      if (refreshToken) {
-        api.RefreshToken(refreshToken).then(async (res: any) => {
-          if (res) {
-            const resolvedUserId = res.userId || userInfo.value.userId || storage.get("userId") || parseJwtSub(res.accessToken);
-            if (resolvedUserId) {
-              storage.set("userId", resolvedUserId);
-            }
+  let refreshInFlight: Promise<void> | null = null;
+  const refreshToken = (): Promise<void> => {
+    if (refreshInFlight) return refreshInFlight;
+    refreshInFlight = (async () => {
+      const rt = await tokenManager.getRefresh();
+      if (!rt) return;
+      const res: any = await api.RefreshToken(rt);
+      if (!res) return;
 
-            await Promise.all([
-              tokenManager.set({
-                accessToken: res.accessToken,
-                refreshToken: res.refreshToken,
-                // 过期时间由 TokenManager 依据 JWT exp 归一化
-                accessExpiresAt: res.accessExpiresAt,
-                refreshExpiresAt: res.refreshExpiresAt
-              }),
-              (async () => {
-                token.value = res.accessToken;
-                if (resolvedUserId) {
-                  userInfo.value.userId = resolvedUserId;
-                }
-              })()
-            ]);
-            if (res.accessToken) {
-              wsUpdateToken(res.accessToken);
-            }
-          }
-        });
+      const resolvedUserId = res.userId || userInfo.value.userId || storage.get("userId") || parseJwtSub(res.accessToken);
+      if (resolvedUserId) {
+        storage.set("userId", resolvedUserId);
       }
-    });
+      await Promise.all([
+        tokenManager.set({
+          accessToken: res.accessToken,
+          refreshToken: res.refreshToken,
+          // 过期时间由 TokenManager 依据 JWT exp 归一化
+          accessExpiresAt: res.accessExpiresAt,
+          refreshExpiresAt: res.refreshExpiresAt
+        }),
+        (async () => {
+          token.value = res.accessToken;
+          if (resolvedUserId) {
+            userInfo.value.userId = resolvedUserId;
+          }
+        })()
+      ]);
+      if (res.accessToken) {
+        wsUpdateToken(res.accessToken);
+      }
+    })()
+      // 刷新失败不在此弹窗：HTTP 401 兜底会发 SESSION_EXPIRED 统一走强制下线
+      .catch(() => { /* swallow：交由 SESSION_EXPIRED 处理 */ })
+      .finally(() => { refreshInFlight = null; });
+    return refreshInFlight;
   }
 
   /** 强制下线 (被踢/Token失效) */
@@ -246,18 +252,6 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
       userInfo.value = { ...userInfo.value, ...res };
       // 按 userId 分键缓存资料，供下次冷启动/切号 cached-first 水合（隔离到具体账号）
       saveCachedProfile(userId.value, userInfo.value);
-      // 懒加载表情包，不阻塞主流程
-      fetchUserEmojis();
-    }
-  };
-
-  /** 获取用户表情包 */
-  const fetchUserEmojis = async () => {
-    const res: any = await api.GetUserEmojis({ userId: userId.value });
-
-    // GetUserEmojis 现返回 StickerPackVo[]，提取 packId 供后续 GetEmojiPackInfo 逐个取详情
-    if (Array.isArray(res)) {
-      emojiPackIds.value = res.map((p: any) => p?.packId).filter(Boolean);
     }
   };
 
@@ -319,7 +313,6 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
     token,
     userInfo,
     status,
-    emojiPackIds,
 
     // Getters
     isLogged,
@@ -342,6 +335,6 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
     refreshToken,
   };
 }
-  // 说明：不再用全局 Pinia persist 存 userInfo/emojiPackIds（那会导致切号闪现旧账号资料）。
-  // userInfo 改为按 userId 分键缓存（见 loadCachedProfile/saveCachedProfile），emojiPackIds 每次会话按需重取。
+  // 说明：不再用全局 Pinia persist 存 userInfo（那会导致切号闪现旧账号资料）。
+  // userInfo 改为按 userId 分键缓存（见 loadCachedProfile/saveCachedProfile）。表情包由 Sticker 面板按需拉取。
 );

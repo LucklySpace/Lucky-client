@@ -263,7 +263,11 @@
               "cleanFailed": "清理缓存失败，请重试",
               "cleaning": "正在清理…",
               "empty": "暂无可清理的缓存",
-              "confirm": "确定要清理缓存吗？"
+              "confirm": "确定要清理缓存吗？",
+              "quotaLabel": "缓存上限",
+              "quotaUnit": "GB",
+              "quotaSaved": "缓存上限已更新",
+              "quotaHint": "超过上限时自动清理最久未用的图片/视频（表情、头像不受影响）"
             },
             "chat": {
               "title": "聊天数据",
@@ -280,7 +284,8 @@
         "notification": {
           "title": "通知声音",
           "newMessage": "新消息通知声音",
-          "call": "语音和视频通话通知声音"
+          "call": "语音和视频通话通知声音",
+          "popup": "桌面通知弹窗"
         },
         "theme": {
           "title": "主题设置",

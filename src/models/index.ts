@@ -645,6 +645,8 @@ type IMessagePart = {
   id?: string;
   /** 用户名/文件名 */
   name?: string;
+  /** 资源直链（表情消息随体下发 url，接收端免二次解析） */
+  url?: string;
   /** 附件文件 */
   file?: File;
   /** 引用消息信息 */

@@ -17,6 +17,8 @@ dependencies = [
  "image 0.24.9",
  "jieba-rs",
  "log",
+ "mac-notification-sys",
+ "notify-rust",
  "reqwest",
  "screenshots",
  "serde",

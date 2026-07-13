@@ -1,249 +1,45 @@
 import { defineStore } from "pinia";
-import { appCacheDir, join } from "@tauri-apps/api/path";
-import { exists, mkdir, writeFile } from "@tauri-apps/plugin-fs";
-import { Store as TauriStore } from "@tauri-apps/plugin-store";
-import { convertFileSrc } from "@tauri-apps/api/core";
-import { markRaw, ref, computed } from "vue";
-import { CacheEnum, StoresEnum } from "@/constants";
-import { logger } from "@/hooks/useLogger";
+import { computed, ref } from "vue";
+import { StoresEnum } from "@/constants";
+import { mediaCache } from "@/utils/mediaCache";
 
 /**
- * 媒体缓存 Store（简化优化版）
+ * 媒体缓存 Store —— 已统一到 {@link mediaCache} 引擎，这里只是面向消息列表的薄封装：
+ * - mediaMap: messageId -> 本地 asset 地址（或原始 URL 回退），供列表按 id 读取
+ * - 真正的下载/落盘/索引/LRU 都在引擎里（分用户隔离，视频归入 video 类目）
  *
- * 说明：
- * - mediaMap: key -> 本地 file:// 地址 或 原始 URL（作为回退）
- * - storage: TauriStore 实例（标记为 markRaw，避免响应式处理）
- * - 使用 inflightPromises 避免并发重复下载同一资源
+ * 注意：分用户隔离以「登录用户」为准，引擎在登录时已按登录用户 init。
  */
-
-const inflightPromises = new Map<string, Promise<string>>(); // 并发去重
-
-function safeBase64(input: string) {
-  // base64 并替换 URL 不友好字符，作为文件名的一部分
-  return btoa(input).replace(/[+/=]/g, "_");
-}
-
-function extFromUrl(url: string) {
-  try {
-    const p = new URL(url).pathname;
-    const seg = p.split(".");
-    const last = seg.pop() || "";
-    return last.includes("/") ? "" : last;
-  } catch {
-    return "";
-  }
-}
-
-/**
- * 确保缓存目录存在并返回目录路径
- */
-async function ensureCacheDir(): Promise<string> {
-  const baseDir = await appCacheDir();
-  const cacheDir = await join(baseDir, CacheEnum.IMAGE_CACHE);
-  if (!(await exists(cacheDir))) {
-    await mkdir(cacheDir);
-  }
-  return cacheDir;
-}
-
 export const useMediaCacheStore = defineStore(
   StoresEnum.MEDIA_CACHE,
   () => {
-    // state
     const mediaMap = ref<Record<string, string>>({});
-    const storage = ref<TauriStore | null>(null);
+    // 当前会话对端 id：仅用于 UI guard（video.vue 在会话就绪后才触发缓存）
     const targetId = ref<string | null>(null);
 
-    // getters
     const getMedia = computed(() => (key: string) => mediaMap.value[key] ?? "");
     const getId = computed(() => () => targetId.value);
 
-    /**
-     * 初始化用户存储（优先 load）
-     * - id: 用户 id，用于区分不同用户的缓存文件
-     */
+    /** 记录当前会话对端 id 并确保引擎已就绪（引擎以登录用户隔离，与对端 id 无关）。 */
     const initStorage = async (id: string) => {
-      const idHash = safeBase64(id);
-      const name = `./media/media-cache-${idHash}.dat`;
-
-      try {
-        // 尽量使用 load，若不存在 plugin 会返回一个新 store
-        const store = await TauriStore.load(name);
-        storage.value = markRaw(store);
-        targetId.value = id;
-
-        // 尝试从存储读取 mediaMap（兼容旧版本：可能直接保存了 entries）
-        try {
-          const saved = (await storage.value.get("mediaMap")) as Record<string, string> | undefined;
-          if (saved && typeof saved === "object") {
-            mediaMap.value = { ...saved };
-          } else {
-            // 兼容读取全部 entries（如果之前使用 entries 存储）
-            const entries = await storage.value.entries();
-            mediaMap.value = entries
-              .filter(([_, v]) => typeof v === "string")
-              .reduce((map, [k, v]) => ({ ...map, [k]: v as string }), {});
-          }
-        } catch (e) {
-          mediaMap.value = {};
-          logger.warn("media", "加载 mediaMap 失败", e);
-        }
-      } catch (e) {
-        storage.value = null;
-        targetId.value = id;
-        mediaMap.value = {};
-        logger.error("media", "初始化存储失败", e);
-      }
+      targetId.value = id;
+      await mediaCache.init();
     };
 
-    /**
-     * 持久化 mediaMap（可传单个 key 来只写入单条）
-     */
-    const persist = async (key?: string) => {
-      if (!storage.value) return;
-      try {
-        if (key) {
-          await storage.value.set(key, mediaMap.value[key]);
-        } else {
-          await storage.value.set("mediaMap", mediaMap.value);
-        }
-        await storage.value.save();
-      } catch (e) {
-        logger.error("media", "持久化失败", e);
-      }
-    };
-
-    /**
-     * 将远程 URL 缓存到本地并返回可在前端使用的路径（convertFileSrc -> file://）
-     * - 若文件已存在则直接返回
-     */
-    const cacheUrl = async (url: string): Promise<string> => {
-      try {
-        const cacheDir = await ensureCacheDir();
-
-        const ext = extFromUrl(url);
-        const filename = safeBase64(url) + (ext ? `.${ext}` : "");
-        const filePath = await join(cacheDir, filename);
-
-        // 若存在直接返回转换后的本地路径
-        if (await exists(filePath)) {
-          return convertFileSrc(filePath);
-        }
-
-        // 防止并发重复下载同一 URL（optional: 也可以把 inflight key 用 key 而非 URL）
-        if (inflightPromises.has(filePath)) {
-          return inflightPromises.get(filePath)!;
-        }
-
-        const p = (async () => {
-          const res = await fetch(url);
-          if (!res.ok) throw new Error(`fetch failed: ${res.status}`);
-          const buf = await res.arrayBuffer();
-          await writeFile(filePath, new Uint8Array(buf));
-          return convertFileSrc(filePath);
-        })();
-
-        inflightPromises.set(filePath, p);
-        try {
-          const result = await p;
-          return result;
-        } finally {
-          inflightPromises.delete(filePath);
-        }
-      } catch (e) {
-        logger.warn("media", "缓存 URL 失败，回退到原始地址", e);
-        return url;
-      }
-    };
-
-    /**
-     * 加载并缓存资源（key 通常是消息 id 或 url 的 hash）
-     * - 若已存在则直接返回
-     */
+    /** 按消息 id 加载并缓存媒体，结果写入 mediaMap。 */
     const loadMedia = async (key: string, url: string) => {
-      // 已缓存或正在缓存时直接返回
-      const existing = mediaMap.value[key];
-      if (existing) return;
-
-      // 先标记占位（避免短时间内并发触发 UI 闪烁）
-      mediaMap.value[key] = "";
-      // 并发去重：如果其他地方也调用 loadMedia，先检查 inflightPromises（以 key 为单位）
-      if (inflightPromises.has(key)) {
-        try {
-          const path = await inflightPromises.get(key)!;
-          mediaMap.value[key] = path;
-          await persist(key);
-          return;
-        } catch {
-          // ignore and proceed to try
-        }
-      }
-
-      // 将下载 Promise 存入 inflightPromises（用 key 作为标识）
-      const promise = (async () => {
-        try {
-          const local = await cacheUrl(url);
-          mediaMap.value[key] = local || url;
-        } catch {
-          mediaMap.value[key] = url;
-        } finally {
-          try {
-            await persist(key);
-          } catch {
-            /* ignore persist errors */
-          }
-        }
-        return mediaMap.value[key];
-      })();
-
-      inflightPromises.set(key, promise);
-
-      try {
-        await promise;
-      } finally {
-        inflightPromises.delete(key);
-      }
+      if (mediaMap.value[key] || !url) return;
+      mediaMap.value[key] = url; // 先占位为远端地址，避免 UI 闪烁
+      mediaMap.value[key] = (await mediaCache.resolveSrc(url, "video")) || url;
     };
 
-    /**
-     * 清除单条缓存映射（不删除本地文件）
-     */
-    const removeKey = (key: string) => {
-      if (mediaMap.value[key]) {
-        delete mediaMap.value[key];
-        persist(); // 异步持久化（不 await）
-      }
-    };
-
-    /**
-     * 清空内存映射与持久化存储（不会删除本地缓存文件）
-     */
-    const clearAll = async () => {
-      mediaMap.value = {};
-      if (storage.value) {
-        await storage.value.set("mediaMap", {});
-        await storage.value.save();
-      }
-    };
-
-    // 返回 store 实例的内容
     return {
-      // state
       mediaMap,
-      storage,
       targetId,
-
-      // getters
       getMedia,
       getId,
-
-      // actions
       initStorage,
-      persist,
-      cacheUrl,
-      loadMedia,
-      removeKey,
-      clearAll
+      loadMedia
     };
   },
   {

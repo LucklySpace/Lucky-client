@@ -1,6 +1,6 @@
 import { pickPreviewText } from "@/utils/messagePreview";
 import api from "@/api/index";
-import { Events, MessageContentType, MessageType, StoresEnum } from "@/constants";
+import { Events, MessageType, StoresEnum } from "@/constants";
 import { useMappers } from "@/database";
 import { DatabaseManager } from "@/database/orm/core/DatabaseManager";
 import type Chats from "@/database/entity/Chats";
@@ -16,7 +16,6 @@ import type { ChatSessionResponse } from "@/types/chat";
 import { buildChatSessionPayload, hydrateSessionIdCache, ingestChatSession } from "@/utils/chatCommand";
 import { safeExecute } from "@/utils/ExceptionHandler";
 import { storage } from "@/utils/Storage";
-import { textReplaceMention } from "@/utils/Strings";
 import { ShowMainWindow } from "@/windows/main";
 import { CreateRecordWindow } from "@/windows/record";
 import { CreateScreenWindow } from "@/windows/screen";
@@ -220,11 +219,9 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   const buildPreview = (msg?: IMessage) => {
     if (!msg) return null;
     try {
-      const prev = buildMessagePreview(msg, { currentUserId: ownerId.value, highlightClass: "mention-highlight", asHtml: true });
-      if (prev && Number((msg as any)?.messageContentType) === MessageContentType.TEXT.code) {
-        prev.html = textReplaceMention(prev.html || "", "#ee4628");
-      }
-      return prev;
+      // buildMessagePreview 已按「@我 / @所有人」生成红色 badge，正文里的 @ 名字保持纯文本；
+      // 不再对所有 @ 名字全量标红（原 textReplaceMention 会误标非本人/非@全体的提及）
+      return buildMessagePreview(msg, { currentUserId: ownerId.value, highlightClass: "mention-highlight", asHtml: true });
     } catch { return null; }
   };
 
@@ -258,6 +255,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     state.error = null;
     cancelScheduledSort();
     _index = null;
+    countedMessageIds.clear();
     getGroupStore().reset();
   };
 
@@ -406,6 +404,25 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     state.loading = false;
   };
 
+  // 未读计数去重：记住近期已计数的 messageId。断线重连/离线补发/后端重投会让同一条消息到达多次，
+  // 消息列表与 DB 按 messageId 幂等去重，但未读是独立计数器——若不去重会被「翻倍」。有界防增长，登出清空。
+  const countedMessageIds = new Set<string>();
+  const COUNTED_CAP = 1000;
+  const claimUnreadOnce = (id: string): boolean => {
+    if (!id) return true; // 无 id 无法去重，视为新消息照常计数
+    if (countedMessageIds.has(id)) return false; // 已计过 → 不再 +1
+    countedMessageIds.add(id);
+    if (countedMessageIds.size > COUNTED_CAP) {
+      const it = countedMessageIds.values();
+      for (let i = 0; i < COUNTED_CAP / 5; i++) {
+        const next = it.next();
+        if (next.done) break;
+        countedMessageIds.delete(next.value);
+      }
+    }
+    return true;
+  };
+
   const updateWithMsg = (chat: Chats, message?: IMessage, isNew = false) => {
     if (!chat) return;
     const now = Date.now();
@@ -416,14 +433,15 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
       return;
     }
 
-    // 预览取值口径收敛到 pickPreviewText（见其 doc：非文本 originalText 为空串，须回退 plainText）
+    // 存智能预览 HTML（buildMessagePreview 产出：仅 @我/@所有人 带红 badge，正文纯文本转义）
+    // title/aria 由 ItemView 用 stripHtml 派生纯文本；Chats 的 FTS 只索引 name，存 HTML 不影响检索
     const preview = buildPreview(message);
-    const text = pickPreviewText(preview);
+    const text = preview?.html ?? pickPreviewText(preview);
     const isCurrent = String(chat.toId) === String(state.currentChat?.toId);
     const isSelf = String(message.fromId) === String(ownerId.value);
 
-    // 只有非当前会话、非新建会话、且不是自己发的消息，才增加未读
-    if (!isCurrent && !isNew && !isSelf) {
+    // 只有非当前会话、非新建会话、非自己发、且该 messageId 未计过，才 +1 未读（去重防翻倍）
+    if (!isCurrent && !isNew && !isSelf && claimUnreadOnce(String(message.messageId ?? ""))) {
       chat.unread = (chat.unread || 0) + 1;
     }
 

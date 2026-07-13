@@ -63,6 +63,22 @@
             <el-button size="small" :loading="cacheClearing" @click="handleClearCache"> {{ $t("pages.settings.general.storage.cache.clean") }}</el-button>
           </div>
           <div class="item-desc">{{ $t("pages.settings.general.storage.cache.description") }}</div>
+          <!-- 缓存上限（LRU 配额） -->
+          <div class="cache-quota">
+            <span class="quota-label">{{ $t("pages.settings.general.storage.cache.quotaLabel") }}</span>
+            <el-input-number
+              v-model="quotaGB"
+              :min="0.1"
+              :max="50"
+              :step="0.5"
+              :precision="1"
+              size="small"
+              controls-position="right"
+              @change="applyQuota"
+            />
+            <span class="quota-unit">{{ $t("pages.settings.general.storage.cache.quotaUnit") }}</span>
+          </div>
+          <div class="item-desc quota-hint">{{ $t("pages.settings.general.storage.cache.quotaHint") }}</div>
         </div>
 
         <!-- 其他 -->
@@ -85,8 +101,7 @@
   import { useStorageSpace } from "@/hooks/useStorageSpace";
   import { useLogger } from "@/hooks/useLogger";
   import { useMessageStore } from "@/store/modules/message";
-  import { appCacheDir, join } from "@tauri-apps/api/path";
-  import { readDir, remove } from "@tauri-apps/plugin-fs";
+  import { mediaCache } from "@/utils/mediaCache";
   import { ElMessage, ElMessageBox } from "element-plus";
   import { useI18n } from "vue-i18n";
 
@@ -98,6 +113,14 @@
   const dialogVisible = ref(false);
   const cacheClearing = ref(false);
   const chatClearing = ref(false);
+  // 缓存上限（GB），映射到引擎的 MB 配额
+  const quotaGB = ref(1.5);
+
+  /** 应用缓存上限：写入引擎（会触发一次 LRU 校验）。 */
+  const applyQuota = () => {
+    mediaCache.setQuotaMB(Math.round(quotaGB.value * 1024));
+    ElMessage.success(t("pages.settings.general.storage.cache.quotaSaved"));
+  };
 
   const handleClose = () => {
     dialogVisible.value = false;
@@ -165,30 +188,9 @@
       duration: 0
     });
     try {
-      const cacheDir = await appCacheDir();
-      const entries = await readDir(cacheDir);
-      if (entries.length === 0) {
-        ElMessage.info(t("pages.settings.general.storage.cache.empty"));
-        return;
-      }
-
-      let removed = 0;
-      for (const entry of entries) {
-        try {
-          const full = await join(cacheDir, entry.name);
-          await remove(full, { recursive: true });
-          removed++;
-        } catch (err) {
-          // 个别文件可能被占用，跳过并记录，保证整体尽力清理
-          logger.warn("plugin", `清理缓存条目失败：${entry.name}`, err);
-        }
-      }
-
-      if (removed > 0) {
-        ElMessage.success(t("pages.settings.general.storage.cache.cleanSuccess"));
-      } else {
-        ElMessage.error(t("pages.settings.general.storage.cache.cleanFailed"));
-      }
+      // 只清当前登录用户的媒体缓存（文件 + 索引），不再全量爆破 appCacheDir、也不触及他人缓存
+      await mediaCache.clear();
+      ElMessage.success(t("pages.settings.general.storage.cache.cleanSuccess"));
       await refresh();
     } catch (err) {
       logger.error("plugin", "清理缓存失败", err);
@@ -202,6 +204,8 @@
   // 打开对话框的方法
   const showDialog = () => {
     dialogVisible.value = true;
+    // 载入当前缓存上限（MB→GB，保留一位）
+    quotaGB.value = Math.round((mediaCache.getQuotaMB() / 1024) * 10) / 10;
     // 每次打开时刷新，保证统计数据最新
     void refresh();
   };
@@ -337,5 +341,26 @@
         }
       }
     }
+  }
+
+  .cache-quota {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+
+    .quota-label {
+      font-size: 13px;
+      color: #606266;
+    }
+
+    .quota-unit {
+      font-size: 13px;
+      color: #909399;
+    }
+  }
+
+  .quota-hint {
+    margin-top: 6px;
   }
 </style>

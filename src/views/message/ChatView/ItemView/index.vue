@@ -47,7 +47,6 @@
 import Avatar from "@/components/Avatar/index.vue";
 import { MessageType } from "@/constants";
 import { useTimeFormat } from "@/hooks/useTimeFormat";
-import { textReplaceMention } from "@/utils/Strings";
 import { MuteNotification } from "@element-plus/icons-vue";
 import { computed } from "vue";
 
@@ -99,7 +98,7 @@ const isMuted = computed(() => props.data.isMute === 1);
 
 // 将 message 转为纯文本（用于 title / aria）
 const plainTextMessage = computed(() => {
-  const raw = normalizeLegacyPreviewHtml(props.data.message || "");
+  const raw = props.data.message || "";
   // 去掉标签，转义空格
   return raw ? stripHtml(raw).replace(/\s+/g, " ").trim() : "";
 });
@@ -127,27 +126,26 @@ function escapeHtml(str = ""): string {
     .replace(/'/g, "&#39;");
 }
 
-function normalizeLegacyPreviewHtml(message = ""): string {
-  if (!/\bmention-highlight(?:-draft)?\b/.test(message)) return message;
-  return stripHtml(message).replace(/\s+/g, " ").trim();
-}
-
 function renderMessagePreviewHtml(message: string): string {
   const draftMatch = message.match(/^(\[(?:草稿|Draft)\])(\s*)/i);
-  if (!draftMatch) return textReplaceMention(escapeHtml(message), "#ee4628");
-
-  const [, draftPrefix, spacing = ""] = draftMatch;
-  const rest = message.slice(draftMatch[0].length);
-  const draftHtml = `<span class="mention-highlight-draft">${escapeHtml(draftPrefix)}</span>`;
-  const spacingHtml = spacing ? "&nbsp;" : "";
-  return `${draftHtml}${spacingHtml}${textReplaceMention(escapeHtml(rest), "#ee4628")}`;
+  if (draftMatch) {
+    // 草稿：前缀高亮，正文转义为纯文本（不对 @ 名字标红）
+    const [, draftPrefix, spacing = ""] = draftMatch;
+    const rest = message.slice(draftMatch[0].length);
+    const draftHtml = `<span class="mention-highlight-draft">${escapeHtml(draftPrefix)}</span>`;
+    const spacingHtml = spacing ? "&nbsp;" : "";
+    return `${draftHtml}${spacingHtml}${escapeHtml(rest)}`;
+  }
+  // 普通消息：chat.message 已是 buildMessagePreview 的安全 HTML——仅「@我 / @所有人」带红 badge、
+  // 正文已转义，直接渲染即可（v-dompurify 再做安全过滤）。不再对所有 @ 名字全量标红。
+  return message;
 }
 
 /* -------------------- 展示内容（HTML / placeholder） -------------------- */
 const displayMessageHtml = computed(() => {
-  const raw = normalizeLegacyPreviewHtml(props.data.message || "");
+  const raw = props.data.message || "";
   if (!raw || raw.trim() === "") return ""; // 空 -> 占位
-  // 预览统一为纯文本(originalText)：转义后派生 @ 高亮；模板 v-dompurify 再做安全过滤
+  // chat.message 已是安全 HTML；草稿走前缀高亮，其余直接渲染，模板 v-dompurify 兜底过滤
   return renderMessagePreviewHtml(raw);
 });
 

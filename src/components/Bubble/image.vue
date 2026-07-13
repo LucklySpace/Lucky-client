@@ -4,7 +4,7 @@
     :class="['message-bubble', 'image-bubble', { owner: message.isOwner }]">
     <div class="image-wrapper" @click="handlePreview">
       <img v-if="imageUrl" :src="imageUrl" alt="Image" class="img-bubble lazy-img" loading="lazy"
-        @error="handleImageError" />
+        decoding="async" @error="handleImageError" />
       <div v-else-if="loadState === 'loading'" class="loading-placeholder">
         <div class="spinner"></div>
       </div>
@@ -18,7 +18,7 @@
 </template>
 
 <script lang="ts" setup>
-import { CacheEnum, Events, MessageContentType } from "@/constants";
+import { Events, MessageContentType } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useFile } from "@/hooks/useFile";
 import { useLogger } from "@/hooks/useLogger";
@@ -29,7 +29,7 @@ import type { ReplyMessageInfo } from "@/models";
 import { useChatStore } from "@/store/modules/chat";
 import { useMessageStore } from "@/store/modules/message";
 import ClipboardManager from "@/utils/Clipboard";
-import { getPath } from "@/utils/Image";
+import { mediaCache } from "@/utils/mediaCache";
 import { storage } from "@/utils/Storage";
 import { ShowPreviewWindow, singleMediaPayload } from "@/windows/preview";
 import { readFile } from "@tauri-apps/plugin-fs";
@@ -132,7 +132,8 @@ const handleSaveAs = async (target: MessageItem) => {
 
 const handleCopy = async (target: MessageItem) => {
   await ClipboardManager.clear();
-  const key = await getPath(target.messageBody?.path || "", CacheEnum.IMAGE_CACHE);
+  const key = await mediaCache.resolvePath(target.messageBody?.path || "", "image");
+  if (!key) throw new Error("图片缓存失败，无法复制");
   const imgBuf = await readFile(key);
   await ClipboardManager.writeImage(imgBuf);
   logger.prettySuccess("bubble", "复制图片成功", target.messageBody?.path);
@@ -194,7 +195,13 @@ const fetchImageInfo = async () => {
   previewUrl.value = path;
   imageUrl.value = thumbnailPath;
   loadState.value = imageUrl.value ? "loaded" : "error";
-  if (!imageUrl.value) logger.warn("bubble", "图片消息缺少文件地址", props.message.messageId);
+  if (!imageUrl.value) {
+    logger.warn("bubble", "图片消息缺少文件地址", props.message.messageId);
+    return;
+  }
+  // 走统一媒体缓存：先即时显示远端缩略图，命中/下载后切到本地地址
+  const local = await mediaCache.resolveSrc(thumbnailPath, "image");
+  if (local && imageUrl.value === thumbnailPath) imageUrl.value = local;
 };
 
 watch(
@@ -244,6 +251,9 @@ watch(
     border-radius: 7px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
     transition: transform 0.2s ease;
+    // 提升为独立合成层：GIF 逐帧重绘只在本层(GPU)进行，不牵动整条消息列表重绘（且不裁剪阴影）
+    transform: translateZ(0);
+    backface-visibility: hidden;
   }
 
   .image-wrapper:hover .img-bubble {

@@ -470,14 +470,52 @@ export default {
   DeleteContact: (data: FriendDeletePayload) =>
     Http.post("/business/api/v1/relationship/deleteFriendById", normalizeApiIds(data)),
 
-  /** 获取用户可用表情包（列出所有启用表情包，调用方提取 packId） */
-  GetUserEmojis: (params: any) => Http.get("/business/api/v1/sticker/pack/list", { params }),
-
   /** 获取表情包详情 */
   GetEmojiPackInfo: (id: string) => Http.get(`/business/api/v1/sticker/pack/${id}`),
 
   /** 获取表情详情（单个表情，含 url） */
   GetEmojiInfo: (id: string) => Http.get(`/business/api/v1/sticker/item/${id}`),
+
+  /** 批量获取表情详情（高并发下合并多条表情消息的解析请求为一次） */
+  GetEmojiInfoBatch: (ids: string[]) => Http.post(`/business/api/v1/sticker/items/batch`, { ids }),
+
+  /** 表情包内表情列表 */
+  GetEmojiPackItems: (packId: string) => Http.get(`/business/api/v1/sticker/pack/${packId}/items`),
+
+  /** —— 收藏表情包（用户从众多平台包里挑选若干） —— */
+
+  /** 我收藏的表情包（含包详情，按收藏顺序） */
+  GetCollectedPacks: (userId: string) =>
+    Http.get("/business/api/v1/sticker/pack/collected", { params: { userId } }),
+
+  /** 收藏一个平台表情包 */
+  CollectEmojiPack: (packId: string, userId: string) =>
+    Http.post(`/business/api/v1/sticker/pack/${packId}/collect`, undefined, { params: { userId } }),
+
+  /** 取消收藏一个平台表情包 */
+  UncollectEmojiPack: (packId: string, userId: string) =>
+    Http.delete(`/business/api/v1/sticker/pack/${packId}/collect`, { params: { userId } }),
+
+  /** —— 收藏单张图片（个人表情，图片上传 / 消息转储） —— */
+
+  /** 我的收藏图片表情 */
+  GetFavoriteStickers: (userId: string) =>
+    Http.get("/business/api/v1/sticker/favorite/list", { params: { userId } }),
+
+  /** 收藏一张图片：先经 im-oss 上传拿到 url，再登记（url 必填；name 可选） */
+  AddFavoriteSticker: (data: {
+    userId: string
+    url: string
+    name?: string
+    bucket?: string
+    objectKey?: string
+    contentType?: string
+    fileSize?: number
+  }) => Http.post("/business/api/v1/sticker/favorite", data),
+
+  /** 取消收藏图片 */
+  RemoveFavoriteSticker: (id: string, userId: string) =>
+    Http.delete(`/business/api/v1/sticker/favorite/${id}`, { params: { userId } }),
 
 
   /** ================================================== 平台模块 =============================================================== */

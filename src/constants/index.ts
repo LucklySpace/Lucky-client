@@ -187,12 +187,6 @@ export const GroupStatus = {
   NORMAL: { code: 1, label: "正常" }
 } as const;
 
-export enum CacheEnum {
-  IMAGE_CACHE = "image_cache",
-
-  VIDEO_CACHE = "video_cache"
-}
-
 /** 备注最大长度 */
 export const MAX_REMARK_LEN = 30;
 

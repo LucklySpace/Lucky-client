@@ -83,6 +83,9 @@ importers:
       '@tauri-apps/plugin-websocket':
         specifier: ^2.4.0
         version: 2.4.2
+      '@twemoji/svg':
+        specifier: ^15.0.0
+        version: 15.0.0
       '@types/js-cookie':
         specifier: ^3.0.6
         version: 3.0.6
@@ -1226,6 +1229,9 @@ packages:
   '@trysound/sax@0.2.0':
     resolution: {integrity: sha512-L7z9BgrNEcYyUYtF+HaEfiS5ebkh9jXqbszz7pC0hRBPaatV0XjSD3+eHrpqFemQfgwiFF0QPIarnIihIDn7OA==}
     engines: {node: '>=10.13.0'}
+
+  '@twemoji/svg@15.0.0':
+    resolution: {integrity: sha512-ZSPef2B6nBaYnfgdTbAy4jgW95o7pi2xPGwGCU+WMTxo7J6B1lMPTWwSq/wTuiMq+N0khQ90CcvYp1wFoQpo/w==}
 
   '@types/chai@5.2.2':
     resolution: {integrity: sha512-8kB30R7Hwqf40JPiKhVzodJs2Qc1ZJ5zuT3uzw5Hq/dhNCl3G3l83jfpdI1e20BP348+fV7VIL/+FxaXkqBmWg==}
@@ -5666,6 +5672,8 @@ snapshots:
       '@tauri-apps/api': 2.8.0
 
   '@trysound/sax@0.2.0': {}
+
+  '@twemoji/svg@15.0.0': {}
 
   '@types/chai@5.2.2':
     dependencies:

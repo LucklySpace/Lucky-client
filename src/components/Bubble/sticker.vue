@@ -4,7 +4,7 @@
     v-memo="[message.messageId, message.isOwner, stickerUrl]"
     :class="['bubble', message.type, { owner: message.isOwner }]" class="message-bubble image-bubble">
     <div class="image-wrapper">
-      <img v-if="stickerUrl" :src="stickerUrl" alt="Sticker" class="img-bubble lazy-img" loading="lazy" />
+      <img v-if="stickerUrl" :src="stickerUrl" alt="Sticker" class="img-bubble lazy-img" loading="lazy" decoding="async" />
       <div v-else class="loading-placeholder">
         <div class="spinner"></div>
       </div>
@@ -13,12 +13,13 @@
 </template>
 
 <script lang="ts" setup>
-import API from "@/api";
+import { resolveSticker } from "@/utils/stickerRegistry";
 import { Events } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useLogger } from "@/hooks/useLogger";
 import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { mediaCache } from "@/utils/mediaCache";
 import { ElMessageBox } from "element-plus";
 import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -27,6 +28,8 @@ type MessageBody = {
   key?: string;
   id?: string;
   content?: string;
+  url?: string;
+  name?: string;
 };
 
 type MessageItem = {
@@ -48,24 +51,37 @@ const logger = useLogger();
 const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 let lastRequestedStickerId = "";
 
+/** 先即时显示远端地址，命中/下载后切到本地 asset（带竞态守卫）。 */
+const setFromRemote = async (remote: string, id: string) => {
+  if (!remote) {
+    if (lastRequestedStickerId === id) stickerUrl.value = props.message.messageBody?.key || "";
+    return;
+  }
+  if (lastRequestedStickerId === id) stickerUrl.value = remote;
+  const local = await mediaCache.resolveSrc(remote, "sticker");
+  if (lastRequestedStickerId === id && local) stickerUrl.value = local;
+};
+
 const fetchStickerInfo = async () => {
   const body = props.message.messageBody;
   const stickerId = body?.content || body?.id;
   lastRequestedStickerId = stickerId || "";
 
+  // 1) 新契约：消息体随体携带 url → 直接渲染，0 RPC
+  if (body?.url) {
+    await setFromRemote(body.url, lastRequestedStickerId);
+    return;
+  }
+  // 2) 连 id 都没有：用兜底 key
   if (!stickerId) {
     stickerUrl.value = body?.key || "";
     return;
   }
-
+  // 3) 老消息：经注册表解析 id→url（会话内缓存 + 并发去重 + 微批量）
   try {
-    const res = await promiseTry(() => API.GetEmojiInfo(stickerId)) as { url?: string };
+    const meta = await resolveSticker(stickerId);
     if (lastRequestedStickerId !== stickerId) return;
-    if (res && res.url) {
-      stickerUrl.value = res.url;
-    } else {
-      stickerUrl.value = body?.key || "";
-    }
+    await setFromRemote(meta?.url || body?.key || "", stickerId);
   } catch (error) {
     if (lastRequestedStickerId !== stickerId) return;
     stickerUrl.value = body?.key || "";
@@ -137,32 +153,34 @@ const { menuConfig, setTarget } = useMessageContextMenu<MessageItem>({
     position: relative;
     display: flex;
     box-sizing: border-box;
-    border: 1px solid var(--ui-border-regular, #d9dee5);
     border-radius: 5px;
     overflow: hidden;
     transition: transform 0.2s ease;
-    min-height: 40px;
-    min-width: 40px;
+    // 固定盒子：虚拟列表在图片异步加载前即可量到稳定行高，避免相邻表情重叠
+    width: 120px;
+    height: 120px;
     justify-content: center;
     align-items: center;
-    background: var(--ui-bg-surface, #fff);
+    background: transparent;
 
     img {
       display: block;
-      max-width: 120px;
-      max-height: 120px;
-      object-fit: cover;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain; // 不裁剪，非方图居中留白
       cursor: pointer;
       border-radius: 4px;
-      /* box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); */
+      // 提升为独立合成层：动画表情逐帧重绘只在本层(GPU)，减少滚动/多图时的卡顿
+      transform: translateZ(0);
+      backface-visibility: hidden;
     }
 
     .loading-placeholder {
       display: flex;
       justify-content: center;
       align-items: center;
-      width: 50px;
-      height: 50px;
+      width: 100%;
+      height: 100%;
     }
   }
 

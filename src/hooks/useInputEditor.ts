@@ -149,7 +149,8 @@ export function debounceWithCancel<T extends (...args: any[]) => any>(fn: T, wai
 class DraftManager {
   private static instance: DraftManager;
   private draftMap: Record<string, string> = {};
-  private initialized = false;
+  // 已加载草稿所属的用户 id（null=未加载）。切号时据此重载，避免把 A 的草稿写进 B 的桶。
+  private loadedUserId: string | null = null;
 
   private constructor() { }
 
@@ -160,18 +161,17 @@ class DraftManager {
     return DraftManager.instance;
   }
 
-  /** 初始化（从存储加载） */
+  /**
+   * 确保 draftMap 与当前登录用户一致：首次或切号时按 userId 从对应桶重载。
+   * 草稿属用户私有内容，必须分用户隔离（否则未发文本跨账号可见）。
+   */
   init(): void {
-    if (this.initialized) return;
-    try {
-      const stored = storage.get(DRAFT_STORAGE_KEY);
-      if (stored) {
-        this.draftMap = JSON.parse(stored);
-      }
-    } catch {
-      this.draftMap = {};
-    }
-    this.initialized = true;
+    const uid = storage.get<string>("userId", "") || "guest";
+    if (this.loadedUserId === uid) return;
+    this.draftMap = storage.getUser<Record<string, string>>(DRAFT_STORAGE_KEY, {}) || {};
+    this.loadedUserId = uid;
+    // 清理历史遗留的全局键（旧版本未分用户），避免残留串号
+    storage.remove(DRAFT_STORAGE_KEY);
   }
 
   /** 获取草稿 */
@@ -214,13 +214,9 @@ class DraftManager {
     return draftHtmlHasContent(this.draftMap[String(chatId)]);
   }
 
-  /** 持久化到存储 */
+  /** 持久化到当前用户维度的存储（Storage 负责序列化，无需手工 JSON）。 */
   private persist(): void {
-    try {
-      storage.set(DRAFT_STORAGE_KEY, JSON.stringify(this.draftMap));
-    } catch {
-      /* ignore */
-    }
+    storage.setUser(DRAFT_STORAGE_KEY, this.draftMap);
   }
 }
 
@@ -400,6 +396,31 @@ export function useInputEditor(options: UseInputEditorOptions) {
 
   // ==================== 内容操作 ====================
 
+  const isRangeInEditor = (range: Range) => {
+    const el = editorRef.value;
+    if (!el) return false;
+    const container = range.commonAncestorContainer;
+    return container === el || el.contains(container);
+  };
+
+  const placeCaretAfter = (node: Node) => {
+    const sel = getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.setStartAfter(node);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  };
+
+  const appendInlineText = (text: string) => {
+    const el = editorRef.value;
+    if (!el) return;
+    const node = document.createTextNode(text);
+    el.appendChild(node);
+    placeCaretAfter(node);
+  };
+
   /** 插入文本到当前光标位置 */
   const insertText = (text: string) => {
     const el = editorRef.value;
@@ -408,18 +429,20 @@ export function useInputEditor(options: UseInputEditorOptions) {
     el.focus();
     const sel = getSelection();
     if (!sel?.rangeCount) {
-      el.appendChild(document.createTextNode(text));
-      moveCursorToEnd();
+      appendInlineText(text);
       return;
     }
 
     const range = sel.getRangeAt(0);
+    if (!isRangeInEditor(range)) {
+      appendInlineText(text);
+      return;
+    }
+
+    range.deleteContents();
     const node = document.createTextNode(text);
     range.insertNode(node);
-    range.setStartAfter(node);
-    range.collapse(true);
-    sel.removeAllRanges();
-    sel.addRange(range);
+    placeCaretAfter(node);
   };
 
   /** 插入图片到编辑器 */

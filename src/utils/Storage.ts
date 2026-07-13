@@ -130,6 +130,37 @@ export class Storage {
   has(key: string): boolean {
     return this.storage.getItem(this.cacheKey(key)) !== null;
   }
+
+  // ==================== 用户维度隔离 ====================
+  //
+  // Tauri 不提供多账号数据隔离原语（隔离是 App 的责任）。DB / 令牌 / 媒体缓存已按 users/{userId}
+  // 物理分目录；对于落在 localStorage 的用户内容（草稿、常用表情、会话映射等），这里提供按当前
+  // 登录用户自动分桶的读写，单一口径避免各处手工拼 key 造成串号。
+
+  /** 当前登录用户 id（分桶依据）；缺失时回落到 guest 桶，避免写入无主数据。 */
+  private currentUserId(): string {
+    return this.get<string>("userId", "") || "guest";
+  }
+
+  /** 用户维度键：`u:{userId}:{key}`，不同账号物理隔离。 */
+  private userScopedKey(key: string): string {
+    return `u:${this.currentUserId()}:${key}`;
+  }
+
+  /** 读取当前用户维度的缓存。 */
+  getUser<T = any>(key: string, def?: T): T {
+    return this.get<T>(this.userScopedKey(key), def);
+  }
+
+  /** 写入当前用户维度的缓存。 */
+  setUser<T = any>(key: string, value: T): void {
+    this.set<T>(this.userScopedKey(key), value);
+  }
+
+  /** 删除当前用户维度的缓存。 */
+  removeUser(key: string): void {
+    this.remove(this.userScopedKey(key));
+  }
 }
 
 export const storage = new Storage("im", localStorage);

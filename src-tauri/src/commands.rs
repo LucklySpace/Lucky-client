@@ -120,64 +120,147 @@ pub async fn url_to_rgba(url: String) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((width, height, rgba))
 }
 
+/// media_download 的返回：本地路径 + 字节数 + MIME（供前端写入缓存索引）。
+#[derive(Serialize)]
+pub struct MediaMeta {
+    pub path: String,
+    pub size: u64,
+    pub mime: Option<String>,
+}
+
 /**
- * 根据URL图片地址缓存图片到本地
- * url： 图片地址
- * cache_base: tauri本地缓存目录
+ * 下载远程媒体到指定的目标路径（目标路径由前端缓存引擎计算：分用户 + 分类 + 分片 + hash）。
  *
- * 1. 根据图片名称生成hash名称
- * 2. 创建文件目录
- * 3. 判断文件是否存在 存在直接返回文件地址 否则 第4步
- * 4. 下载并缓存到本地 返回文件地址
- *
+ * 严谨性：
+ * - 断点续传：下载写入持久 `*.part`，重启后按其大小发 `Range: bytes=N-` 从断点继续；
+ *   服务端不支持 Range（返回 200）时自动从头覆写；416（区间不可满足）视为已完整直接落地。
+ * - 原子落地：`*.part` 完成后 rename 到最终路径，杜绝崩溃留下半文件被误判为命中。
+ * - 流式写入：边下边写，避免大文件（视频）整包驻留内存。
+ * - 幂等：目标已存在则直接返回其元数据，不重复下载。
+ * - 返回 size/mime，供前端 LRU 配额与展示使用。
  */
 #[tauri::command]
-pub async fn cache_image_to_path(url: String, cache_base: String) -> Result<String, String> {
-    use reqwest::Client;
-    use sha2::{Digest, Sha256};
-    use std::fs::{self, File};
-    use std::io::Write;
+pub async fn media_download(url: String, dest: String) -> Result<MediaMeta, String> {
+    use futures_util::StreamExt;
+    use reqwest::{Client, StatusCode, header};
+    use std::fs;
     use std::path::PathBuf;
+    use tokio::fs::OpenOptions;
+    use tokio::io::AsyncWriteExt;
 
-    let ext = url
-        .rsplit('.')
-        .next()
-        .and_then(|s| s.split(&['?', '#'][..]).next())
-        .filter(|s| s.len() <= 5)
-        .unwrap_or("jpg");
+    let dest_path = PathBuf::from(&dest);
 
-    let mut hasher = Sha256::new();
-    hasher.update(url.as_bytes());
-    let filename = format!("{:x}.{}", hasher.finalize(), ext);
-
-    let dir = PathBuf::from(cache_base);
-
-    // ✅ 确保目录创建不会因权限或路径失败
-    fs::create_dir_all(&dir).map_err(|e| format!("mkdir error: {}", e))?;
-
-    let mut file_path = dir.clone();
-    file_path.push(&filename);
-
-    if file_path.exists() {
-        return Ok(file_path.to_string_lossy().into_owned());
+    // 目标已存在：返回既有元数据（命中，前端也会先查索引，这里是二次保险）
+    if dest_path.exists() {
+        let size = fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+        return Ok(MediaMeta { path: dest, size, mime: None });
     }
 
-    // ✅ 下载数据
-    let bytes = Client::new()
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("request error: {}", e))?
-        .bytes()
-        .await
-        .map_err(|e| format!("bytes error: {}", e))?;
+    if let Some(parent) = dest_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir error: {}", e))?;
+    }
 
-    // ✅ 写入文件
-    let mut file = File::create(&file_path).map_err(|e| format!("file create: {}", e))?;
-    file.write_all(&bytes)
-        .map_err(|e| format!("write error: {}", e))?;
+    // 断点续传：已下载字节数取自持久的 .part 文件
+    let part_path = PathBuf::from(format!("{}.part", dest));
+    let mut downloaded: u64 = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
 
-    Ok(file_path.to_string_lossy().into_owned())
+    let mut req = Client::new().get(&url);
+    if downloaded > 0 {
+        req = req.header(header::RANGE, format!("bytes={}-", downloaded));
+    }
+    let resp = req.send().await.map_err(|e| format!("request error: {}", e))?;
+    let status = resp.status();
+
+    // 416：区间不可满足（.part 往往已是完整文件）——直接落地
+    if status == StatusCode::RANGE_NOT_SATISFIABLE && downloaded > 0 {
+        fs::rename(&part_path, &dest_path).map_err(|e| format!("rename error: {}", e))?;
+        return Ok(MediaMeta { path: dest, size: downloaded, mime: None });
+    }
+    if !status.is_success() {
+        return Err(format!("http status: {}", status));
+    }
+
+    let mime = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.split(';').next().unwrap_or(s).trim().to_string());
+
+    // 206 且本地有进度才追加；否则（服务端返回 200 忽略 Range）从头覆写
+    let append = status == StatusCode::PARTIAL_CONTENT && downloaded > 0;
+    if !append {
+        downloaded = 0;
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(append)
+        .truncate(!append)
+        .open(&part_path)
+        .await
+        .map_err(|e| format!("open part error: {}", e))?;
+
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| format!("stream error: {}", e))?;
+        file.write_all(&bytes)
+            .await
+            .map_err(|e| format!("write error: {}", e))?;
+        downloaded += bytes.len() as u64;
+    }
+    file.flush().await.map_err(|e| format!("flush error: {}", e))?;
+    drop(file);
+
+    // 原子落地
+    fs::rename(&part_path, &dest_path).map_err(|e| format!("rename error: {}", e))?;
+
+    Ok(MediaMeta { path: dest, size: downloaded, mime })
+}
+
+/**
+ * 弹出系统桌面通知（原生，绕过 webview——后台/最小化时也能弹窗+响系统提示音）。
+ * fire-and-forget：另起线程显示，避免阻塞 IPC/主线程。
+ * target：会话目标 id（toId/groupId）。macOS 上点击通知→激活主窗口并 emit「notify-open-chat」跳转会话。
+ */
+#[tauri::command]
+pub fn show_notification(app: tauri::AppHandle, title: String, body: String, target: Option<String>) {
+    #[cfg(target_os = "macos")]
+    {
+        std::thread::spawn(move || {
+            use mac_notification_sys::{set_application, Notification, NotificationResponse};
+            // 归属到本应用（否则默认 Finder：通知显示为 Finder 发、点击也激活 Finder）。Once 保护，重复调用安全。
+            let _ = set_application("com.xy.im");
+            let resp = Notification::new()
+                .title(&title)
+                .message(&body)
+                .wait_for_click(true) // 等待 body 点击，返回 Click
+                .send();
+            if let Ok(NotificationResponse::Click) = resp {
+                use tauri::{Emitter, Manager};
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+                if let Some(t) = target {
+                    let _ = app.emit("notify-open-chat", t);
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (&app, &target);
+        std::thread::spawn(move || {
+            if let Err(e) = notify_rust::Notification::new()
+                .summary(&title)
+                .body(&body)
+                .show()
+            {
+                log::warn!("系统通知显示失败: {}", e);
+            }
+        });
+    }
 }
 
 /**

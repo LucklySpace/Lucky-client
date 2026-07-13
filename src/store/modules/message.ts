@@ -23,6 +23,7 @@ import type { IMessageEnvelope } from "@/types/ws";
 import { toApiIdString } from "@/utils/apiIds";
 import { buildChatSessionPayload } from "@/utils/chatCommand";
 import { safeExecute } from "@/utils/ExceptionHandler";
+import { compressImage } from "@/utils/imageCompress";
 import { buildRecallActionPayload } from "@/utils/messageRecall";
 import { upsertOrderedWindowed } from "@/utils/messageList";
 import { storage } from "@/utils/Storage";
@@ -204,12 +205,11 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     }
 
     if (part.type === "sticker") {
-      const payload = buildPayload(
-        { id: part.content },
-        chat,
-        MessageContentType.STICKER.code,
-        {}
-      );
+      // 随体带上 url/name，接收端可直接渲染，免每条消息一次 GetEmojiInfo
+      const stickerBody: Record<string, unknown> = { id: part.content };
+      if (part.url) stickerBody.url = part.url;
+      if (part.name) stickerBody.name = part.name;
+      const payload = buildPayload(stickerBody, chat, MessageContentType.STICKER.code, {});
       await exec(() => send(payload, chat), { op: "sendText" });
       return;
     }
@@ -440,6 +440,10 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
   };
 
   const uploadAndSend = async (file: File, chat: Chats, contentType: number, replyMessage?: any) => {
+    // 图片发送前压缩（离主线程、原生编码；不适用/失败自动回退原图）
+    if (contentType === MessageContentType.IMAGE.code) {
+      file = await compressImage(file);
+    }
     const md5Str = String(await md5(file));
     const formData = new FormData();
     formData.append("file", file);

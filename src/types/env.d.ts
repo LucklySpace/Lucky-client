@@ -42,6 +42,9 @@ interface ImportMetaEnv {
 
   /** API 签名 appSecret */
   VITE_APP_SECRET: string;
+
+  /** 图片发送压缩档位：original=原图直发 / hd=高清 / normal=普通 */
+  VITE_IMAGE_COMPRESS_TIER: "original" | "hd" | "normal";
 }
 
 interface ImportMeta {

@@ -39,6 +39,7 @@ class SingleMessageMapper extends BaseFTS5Mapper<SingleMessage> {
   async getMaxSequence(ownerId: string, toId: string): Promise<number> {
     const res = await this.querySql("getMaxSequence", { ownerId, toId });
     const v = res?.[0]?.maxSequence;
+    // 空表 MAX(sequence) 返回 NULL → 归一为 0，历史拉取据此从 0 全量恢复
     return Number.isFinite(Number(v)) ? Number(v) : 0;
   }
 

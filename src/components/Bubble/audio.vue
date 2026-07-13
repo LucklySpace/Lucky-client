@@ -41,6 +41,7 @@ import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
 import type { ReplyMessageInfo } from "@/models";
 import { useChatStore } from "@/store/modules/chat";
+import { mediaCache } from "@/utils/mediaCache";
 import { storage } from "@/utils/Storage";
 import { ElMessageBox } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -131,8 +132,14 @@ const bubbleStyle = computed(() => {
 const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 
 const fetchAudioInfo = async () => {
-  audioUrl.value = messageBody.value.path || "";
-  if (!audioUrl.value) logger.warn("bubble", "音频消息缺少文件地址", props.message.messageId);
+  const remote = messageBody.value.path || "";
+  audioUrl.value = remote; // 先即时用远端地址
+  if (!remote) {
+    logger.warn("bubble", "音频消息缺少文件地址", props.message.messageId);
+    return;
+  }
+  const local = await mediaCache.resolveSrc(remote, "audio");
+  if (messageBody.value.path === remote && local) audioUrl.value = local;
 };
 
 const handleLoadedMetadata = () => {

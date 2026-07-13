@@ -17,6 +17,12 @@
         <div class="switch-label">{{ $t("pages.settings.notification.call") }}</div>
         <el-switch v-model="media" />
       </el-form-item>
+
+      <!-- 桌面通知弹窗 -->
+      <el-form-item class="switch-item">
+        <div class="switch-label">{{ $t("pages.settings.notification.popup") }}</div>
+        <el-switch v-model="popup" />
+      </el-form-item>
     </el-form>
   </div>
 </template>
@@ -34,6 +40,11 @@
   const media = computed({
     get: () => notification.media,
     set: v => (notification.media = v)
+  });
+  const popup = computed({
+    // 老用户持久化里可能无该字段(undefined)，默认视为开启
+    get: () => notification.popup !== false,
+    set: v => (notification.popup = v)
   });
 
 </script>

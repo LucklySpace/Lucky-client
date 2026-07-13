@@ -70,7 +70,9 @@ body,
   background-repeat: no-repeat;
   background-color: var(--main-bg-color);
 
-  overflow-x: hidden;
+  // 锁死根容器双向滚动 + 禁止滚动链：消息列表未撑满时，滚轮不再把整页带跑
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 // .el-header {

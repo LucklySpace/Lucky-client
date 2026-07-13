@@ -213,13 +213,10 @@ export function useAtMention(options: UseAtMentionOptions) {
 
     span.innerText = `@${user.name}`;
 
-    // 样式设置
+    // 样式设置：仅高亮文字颜色，不加背景块
     span.style.cssText = `
       color: ${isAll ? "#e67e22" : "#1890ff"};
-      padding: 0 2px;
       margin: 0 1px;
-      border-radius: 2px;
-      background: ${isAll ? "rgba(230, 126, 34, 0.08)" : "rgba(24, 144, 255, 0.08)"};
       cursor: default;
       user-select: none;
     `;
@@ -250,7 +247,8 @@ export function useAtMention(options: UseAtMentionOptions) {
 
     // 创建节点
     const prevTextNode = document.createTextNode(preContent + ZERO_WIDTH_SPACE);
-    const nextTextNode = document.createTextNode(ZERO_WIDTH_SPACE + restContent);
+    // 标签后补一个空格，视觉与输入更自然（@昵称 你好）
+    const nextTextNode = document.createTextNode(ZERO_WIDTH_SPACE + " " + restContent);
     const atTagNode = createAtTag(user);
 
     const parent = node.parentNode;
@@ -280,9 +278,9 @@ export function useAtMention(options: UseAtMentionOptions) {
       sel.removeAllRanges();
       const range = document.createRange();
 
-      // 定位到 nextTextNode 的开头（零宽空格之后）
-      if (nextTextNode.nodeValue && nextTextNode.nodeValue.length > 0) {
-        range.setStart(nextTextNode, 1); // 跳过零宽空格
+      // 定位到零宽空格 + 空格之后
+      if (nextTextNode.nodeValue && nextTextNode.nodeValue.length >= 2) {
+        range.setStart(nextTextNode, 2); // 跳过零宽空格 + 空格
       } else {
         range.setStartAfter(atTagNode);
       }
