@@ -1,6 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
 import api from "@/api/index";
 import { Events, MAX_REMARK_LEN, MessageType, StoresEnum } from "@/constants";
-import { useMappers } from "@/database";
 import { toFriendEntities, toGroupEntities } from "@/database/sync/toEntity";
 import type Chats from "@/database/entity/Chats";
 import { globalEventBus } from "@/hooks/useEventBus";
@@ -9,9 +9,6 @@ import { useMessageStore } from "@/store/modules/message";
 import { storage } from "@/utils/Storage";
 import { computed, ref } from "vue";
 import { useUserStore } from "./user";
-
-// mappers（DB 操作）
-const { friendsMapper, groupsMapper } = useMappers();
 
 // 定义联系人接口
 interface Friend {
@@ -112,8 +109,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
 
         // 删除联系人数据
         try {
-          await friendsMapper.deleteById(chat.toId, "friendId");
-          await friendsMapper.deleteFTSById?.(chat.toId as any);
+          await invoke("friend_delete", { ownerId: getOwnerId.value, friendId: chat.toId });
         } catch (error) {
           logger.error("friends", "删除联系人数据失败", error);
         }
@@ -147,8 +143,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
 
         // 本地群列表即时更新
         try {
-          await groupsMapper.deleteById(chat.toId, "groupId");
-          await groupsMapper.deleteFTSById?.(chat.toId as any);
+          await invoke("group_delete", { ownerId: getOwnerId.value, groupId: chat.toId });
           const gIdx = groups.value.findIndex((g: any) => String(g.groupId) === String(chat.toId));
           if (gIdx !== -1) {
             groups.value.splice(gIdx, 1);
@@ -233,18 +228,16 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
 
       const rows = toGroupEntities(newList);
       if (rows.length > 0) {
-        await groupsMapper.batchInsertOrUpdate(rows);
-        await groupsMapper.batchInsertOrUpdateFTS(rows);
+        await invoke("group_upsert_batch", { ownerId, groups: rows });
       }
 
       const serverIds = new Set(rows.map((r: any) => String(r.groupId)));
-      const local = (await groupsMapper.selectList()) ?? [];
+      const local = (await invoke<any[]>("group_list", { ownerId })) ?? [];
       const staleIds = local
         .map((g: any) => String(g.groupId))
         .filter((id: string) => id && !serverIds.has(id));
       for (const id of staleIds) {
-        await groupsMapper.deleteById(id, "groupId");
-        await groupsMapper.deleteFTSById?.(id as any);
+        await invoke("group_delete", { ownerId, groupId: id });
       }
 
       logger.info("friends", "群列表加载完成", { count: rows.length, removed: staleIds.length });
@@ -252,7 +245,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
       logger.error("friends", "群列表加载失败", error);
       throw error;
     } finally {
-      groups.value = (await groupsMapper.selectList()) ?? [];
+      groups.value = (await invoke<any[]>("group_list", { ownerId })) ?? [];
     }
   };
 
@@ -265,8 +258,8 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
     if (!ownerId) return;
 
     try {
-      const last = await friendsMapper.findLast();
-      const sequence = last?.[0]?.sequence ?? 0;
+      const last = await invoke<{ sequence?: number } | null>("friend_last", { ownerId });
+      const sequence = last?.sequence ?? 0;
 
       const newList =
         (await api.GetContacts({
@@ -280,14 +273,13 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
       }
 
       const rows = toFriendEntities(ownerId, newList);
-      await friendsMapper.batchInsertOrUpdate(rows);
-      await friendsMapper.batchInsertOrUpdateFTS(rows);
+      await invoke("friend_upsert_batch", { ownerId, friends: rows });
       logger.prettyInfo("friends", "联系人列表加载完成", { count: rows.length });
     } catch (error) {
       logger.prettyError("friends", "联系人列表加载失败", error);
       throw error;
     } finally {
-      contacts.value = (await friendsMapper.selectList()) ?? [];
+      contacts.value = (await invoke<any[]>("friend_list", { ownerId })) ?? [];
     }
   };
 
@@ -346,7 +338,7 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
     }).catch(() => undefined);
 
     await promiseTry(async () => {
-      await friendsMapper.updateById(friendId, { alias: next } as any);
+      await invoke("friend_update", { ownerId: getOwnerId.value, friendId, patch: { alias: next } });
     }).catch(() => undefined);
   };
 

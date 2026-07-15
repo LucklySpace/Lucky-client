@@ -1,7 +1,8 @@
 import { StoresEnum } from "@/constants";
+import { setNativeNotifyEnabled } from "@/netcore/useNativeWs";
 import { tauriStorage } from "@/store/plugins/TauriStorage";
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 /**
  * 单个快捷键配置接口
@@ -58,6 +59,15 @@ export const useSettingStore = defineStore(StoresEnum.SETTING, () => {
     // 桌面通知弹窗（原生系统通知，后台/最小化时也能提醒）
     popup: true
   });
+
+  // 后台通知由 Rust 独家发出；把全局开关同步给 Rust（含持久化恢复后的值）。
+  watch(
+    () => notification.value.popup,
+    (v) => {
+      setNativeNotifyEnabled(v !== false).catch(() => {});
+    },
+    { immediate: true }
+  );
 
   /** 水印设置 */
   const watermark = ref<Watermark>({

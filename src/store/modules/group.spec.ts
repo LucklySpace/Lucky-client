@@ -4,22 +4,15 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GroupMemberRole, GroupMuteStatus, MessageContentType, MessageType } from "@/constants";
 
-const { api, chatsMapper, groupMembersMapper, groupsMapper, emit } = vi.hoisted(() => ({
+// 数据层已迁 Rust 数据核：invoke 桩替代 mapper（读命令返回 [] 兜底）。
+const { api, invoke, emit } = vi.hoisted(() => ({
   api: { GetGroupMembers: vi.fn(async () => []) },
-  chatsMapper: { updateById: vi.fn(async () => undefined) },
-  groupMembersMapper: {
-    removeMember: vi.fn(async () => undefined),
-    removeByGroupId: vi.fn(async () => undefined),
-    insertOrUpdate: vi.fn(async () => undefined),
-    batchInsertOrUpdate: vi.fn(async () => undefined),
-    selectList: vi.fn(async () => []),
-  },
-  groupsMapper: { updateById: vi.fn(async () => undefined), selectList: vi.fn(async () => []) },
+  invoke: vi.fn(async () => []),
   emit: vi.fn(),
 }));
 
 vi.mock("@/api/index", () => ({ default: api }));
-vi.mock("@/database", () => ({ useMappers: () => ({ chatsMapper, groupsMapper, groupMembersMapper }) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/database/sync/toEntity", () => ({
   toGroupMemberEntities: (list: unknown[]) => list,
   toGroupMemberEntity: (m: unknown) => m,
@@ -77,7 +70,7 @@ describe("group store · applyGroupOperation（1005 群操作实时状态机）"
     store.applyGroupOperation(OP_CODE, makeOp(MessageContentType.KICK_FROM_GROUP.code));
 
     expect(store.state.members[TARGET]).toBeUndefined();
-    expect(groupMembersMapper.removeMember).toHaveBeenCalledWith(GROUP, TARGET);
+    expect(invoke).toHaveBeenCalledWith("member_remove", expect.objectContaining({ groupId: GROUP, userId: TARGET }));
   });
 
   it("兼容后端实时群操作信封：从 messageBody 读取 operationType", () => {
@@ -90,14 +83,14 @@ describe("group store · applyGroupOperation（1005 群操作实时状态机）"
     } as any);
 
     expect(store.state.members[TARGET]).toBeUndefined();
-    expect(groupMembersMapper.removeMember).toHaveBeenCalledWith(GROUP, TARGET);
+    expect(invoke).toHaveBeenCalledWith("member_remove", expect.objectContaining({ groupId: GROUP, userId: TARGET }));
   });
 
   it("LEAVE_GROUP：退群者从成员表移除", () => {
     store.applyGroupOperation(OP_CODE, makeOp(MessageContentType.LEAVE_GROUP.code));
 
     expect(store.state.members[TARGET]).toBeUndefined();
-    expect(groupMembersMapper.removeMember).toHaveBeenCalledWith(GROUP, TARGET);
+    expect(invoke).toHaveBeenCalledWith("member_remove", expect.objectContaining({ groupId: GROUP, userId: TARGET }));
   });
 
   it("PROMOTE_TO_ADMIN / DEMOTE_FROM_ADMIN：就地改角色", () => {
@@ -170,7 +163,7 @@ describe("group store · applyGroupOperation（1005 群操作实时状态机）"
     );
 
     expect(store.state.info!.notification).toBe("新公告");
-    expect(chatsMapper.updateById).toHaveBeenCalledWith(GROUP, expect.objectContaining({ notification: "新公告" }));
+    expect(invoke).toHaveBeenCalledWith("chat_update", expect.objectContaining({ chatId: GROUP, patch: expect.objectContaining({ notification: "新公告" }) }));
     expect(emit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ groupId: GROUP, content: "新公告" }));
 
     // 清空公告也必须走同一条路径
@@ -192,14 +185,14 @@ describe("group store · applyGroupOperation（1005 群操作实时状态机）"
 
     expect(store.state.members).toEqual({});
     expect(store.state.info).toBeNull();
-    expect(groupMembersMapper.removeByGroupId).toHaveBeenCalledWith(GROUP);
+    expect(invoke).toHaveBeenCalledWith("member_remove_by_group", expect.objectContaining({ groupId: GROUP }));
   });
 
   it("无 groupId 时直接忽略，不产生任何副作用", () => {
     store.applyGroupOperation(OP_CODE, makeOp(MessageContentType.KICK_FROM_GROUP.code, { groupId: undefined }));
 
     expect(store.state.members[TARGET]).toBeDefined();
-    expect(groupMembersMapper.removeMember).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("member_remove", expect.anything());
   });
 
   it("未知 operationType 不抛异常、不改状态", () => {

@@ -149,6 +149,7 @@ const StickerBubble = defineAsyncComponent(() => import("@/components/Bubble/sti
 const TipBubble = defineAsyncComponent(() => import("@/components/Bubble/tip.vue"));
 const ForwardCardBubble = defineAsyncComponent(() => import("@/components/Bubble/ForwardCard.vue"));
 const GroupInviteBubble = defineAsyncComponent(() => import("@/components/Bubble/groupInvite.vue"));
+const CallRecordBubble = defineAsyncComponent(() => import("@/components/Bubble/callRecord.vue"));
 const UserPopover = defineAsyncComponent(() => import("@/components/UserPopover/index.vue"));
 
 const { useFriendlyTime } = useTimeFormat();
@@ -220,6 +221,7 @@ const componentMap: any = {
   [MessageContentType.TIP.code]: TipBubble,
   [MessageContentType.RECALL_MESSAGE.code]: TipBubble,
   [MessageContentType.GROUP_OPERATION.code]: TipBubble,
+  [MessageContentType.CALL_RECORD.code]: CallRecordBubble,
 };
 
 const currentComponent = computed(() => componentMap[props.message?.messageContentType]);

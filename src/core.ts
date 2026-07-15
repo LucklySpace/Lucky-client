@@ -9,7 +9,7 @@ import type { IMGroupMessage, IMSingleMessage } from "./models";
 import { IMessage, IMessageAction } from "./models";
 
 // 数据库
-import { initDatabase, useMappers } from "@/database";
+import { initDatabase } from "@/database";
 import { DatabaseManager } from "@/database/orm/core/DatabaseManager";
 
 // 同步协调器
@@ -20,11 +20,10 @@ import { globalEventBus } from "@/hooks/useEventBus";
 import { initAllCache } from "@/hooks/useImageCache";
 import { mediaCache } from "@/utils/mediaCache";
 import { clearStickerRegistry } from "@/utils/stickerRegistry";
-import { showDesktopNotification } from "@/utils/notify";
 import { listen } from "@tauri-apps/api/event";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { useTray } from "@/hooks/useTray";
-import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
+import { useWsClient } from "@/netcore/useWsClient";
 import { wsRequestRegistry } from "@/hooks/useWsRequest";
 import type { IMessageEnvelope } from "@/types/ws";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
@@ -67,7 +66,7 @@ const scheduleIdleTask = (fn: () => void, delay = 50) => {
   }
 };
 
-const { connect, disconnect, destroy: wsDestroy, onMessage, onReconnect, send, state: wsState } = useWebSocketWorker();
+const { connect, disconnect, destroy: wsDestroy, onMessage, onReconnect, send, state: wsState } = useWsClient();
 
 // ==================== 初始化状态机 ====================
 
@@ -253,13 +252,9 @@ class MainManager {
     group: useGroupStore(),
   };
 
-  // Mapper 实例
-  private readonly mappers = useMappers();
-
   /** 数据同步协调器（会话 / 好友群组 / 历史 / 离线补发），同步细节内聚于此，core 只负责编排 */
   private readonly dataSync = new DataSyncCoordinator({
     stores: this.stores,
-    mappers: this.mappers,
     isFresh: (token) => this.isSessionFresh(token),
   });
 
@@ -539,7 +534,7 @@ class MainManager {
     return withBootTiming(
       "db",
       "数据库初始化",
-      () => initDatabase(this.stores.user.userId, { deferFTS: true }),
+      () => initDatabase(this.stores.user.userId),
       this.log
     );
   }
@@ -926,18 +921,9 @@ class MainManager {
     if (targetId == null) return;
 
     const fromSelf = String(message.fromId ?? "") === String(this.stores.user.userId ?? "");
-    if (!fromSelf && (await appIsMinimizedOrHidden())) {
-      if (setting.notification.message) {
-        this.tray.flash(true);
-      }
-      // 桌面通知弹窗（原生系统通知，后台/最小化时可见+响系统提示音）。老用户无该字段时默认开启
-      if (setting.notification.popup !== false) {
-        const row = chat.getChatByToId(targetId);
-        const title = row?.name || (message as { senderNickname?: string }).senderNickname || "新消息";
-        const preview = chat.buildPreviewFromMessage?.(message);
-        const body = (preview?.plainText || preview?.originalText || "").slice(0, 120) || "你有一条新消息";
-        void showDesktopNotification(title, body, String(targetId));
-      }
+    // 后台桌面通知（系统弹窗）由 Rust netcore 独家发出（覆盖 WebView 休眠）；此处仅做前端托盘闪烁。
+    if (!fromSelf && setting.notification.message && (await appIsMinimizedOrHidden())) {
+      this.tray.flash(true);
     }
 
     // 会话更新与消息入库各自 try/catch，避免任一 async 拒绝被静默吞掉

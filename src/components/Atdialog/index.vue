@@ -9,7 +9,7 @@ v-if="visible" ref="wrapperRef" :aria-activedescendant="activeDescId" :style="wr
         <div
 v-if="showMentionAll" :id="`at-item-${MENTION_ALL_ID}`" :ref="el => setItemRef(el, 0)"
           :aria-selected="highlightIndex === 0" :class="{ active: highlightIndex === 0 }" class="item item--all"
-          role="option" @click="handleSelectAll" @mouseenter="hoverAt(0)">
+          role="option" @mousedown.prevent @click="handleSelectAll" @mouseenter="hoverAt(0)">
           <div class="avatar-wrap">
             <span class="avatar avatar--all">
               <i class="iconfont icon-renqun" />
@@ -34,7 +34,7 @@ v-if="showMentionAll" :id="`at-item-${MENTION_ALL_ID}`" :ref="el => setItemRef(e
 v-for="(item, i) in displayUsers" :id="`at-item-${item.userId}`" :key="item.userId"
           :ref="el => setItemRef(el, actualIndex(i))" :aria-selected="highlightIndex === actualIndex(i)"
           :class="{ active: highlightIndex === actualIndex(i) }" class="item" role="option"
-          @click="handleSelectUser(item)" @mouseenter="hoverAt(actualIndex(i))">
+          @mousedown.prevent @click="handleSelectUser(item)" @mouseenter="hoverAt(actualIndex(i))">
           <div class="avatar-wrap">
             <Avatar :avatar="item.avatar || ''" :name="item.name" :width="30" :borderRadius="4" />
           </div>

@@ -3,6 +3,7 @@ export * from "./MessageCode";
 export * from "./MessageContentType";
 export * from "./MessageType";
 export * from "./CallType";
+export * from "./CallResult";
 
 
 // 事件常量定义，供全局事件总线使用

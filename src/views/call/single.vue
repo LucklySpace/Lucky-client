@@ -61,10 +61,11 @@ id="camera" :class="{ active: !cameraEnabled, 'with-slash': !cameraEnabled }" cl
 import api from "@/api/index";
 import Avatar from "@/components/Avatar/index.vue";
 import System from "@/components/System/index.vue";
-import { CallType, ConnectionStatus, StoresEnum } from "@/constants";
+import { CallLeaveReason, CallType, ConnectionStatus, StoresEnum, type CallLeaveReasonValue } from "@/constants";
 import { useSystemClose } from "@/hooks/useSystem";
 import { useCallStore } from "@/store/modules/call";
 import { useUserStore } from "@/store/modules/user";
+import { buildSignalingUrl } from "@/views/call/services/signaling";
 import { buildP2PRoomId, createRtcProvider, type MediaSession, type RtcProvider } from "@/views/call/services/rtc";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -219,68 +220,84 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
       }
     };
 
-    try {
-      meetSocket = new WebSocket(String(import.meta.env.VITE_API_MEET_SERVER_WS));
-      meetSocket.onopen = () => {
-        const userInfo = userStore.userInfo ?? {};
-        meetSocket?.send(JSON.stringify({
-          type: "join",
-          roomId,
-          userId: self,
-          user: {
-            userId: self,
-            name: userInfo.name,
-            avatar: userInfo.avatar,
-            muted: !microphoneEnabled.value,
-            cameraOn: cameraEnabled.value,
-            role: "participant"
-          }
-        }));
-      };
-      meetSocket.onmessage = async event => {
-        let msg: any;
-        try {
-          msg = JSON.parse(event.data);
-        } catch {
-          return;
-        }
-        // 对端加入 → 刷新花名册（SRS 据此订阅其流）
-        if (msg?.type === "join" || msg?.type === "update") {
-          syncRoster();
-          return;
-        }
-        if (msg?.type === "leave") {
-          callStore.state = ConnectionStatus.CONNECTION_LOST.code;
-          return;
-        }
-        if (msg?.type !== "mediaSession" || !msg.mediaSession || rtcProvider) {
-          return;
-        }
-        try {
-          const provider = createRtcProvider(msg.mediaSession as MediaSession);
-          rtcProvider = provider;
-          provider.on("remoteTrack", (_identity, stream) => attachRemote(stream));
-          provider.on("participantLeft", () => {
-            callStore.state = ConnectionStatus.CONNECTION_LOST.code;
-          });
-          await provider.connect(msg.mediaSession as MediaSession, { localVideo, video: cameraEnabled.value });
-          provider.attachLocalVideo(localVideo);
-          syncRoster();
-          settle(true);
-        } catch (err) {
-          log.error("call", "连接媒体后端失败", err);
-          settle(false);
-        }
-      };
-      meetSocket.onerror = err => {
-        log.warn("call", "meet socket 错误", err);
+    window.setTimeout(() => settle(false), 8000);
+
+    // 信令地址要带 token（im-live 握手鉴权），取 token 是异步的，故整段放进 IIFE
+    void (async () => {
+      const wsUrl = await buildSignalingUrl(() => userStore.getAccess()).catch(err => {
+        log.warn("call", "获取信令地址失败", err);
+        return null;
+      });
+      if (!wsUrl) {
+        log.warn("call", "缺少登录令牌，无法连接信令服务");
         settle(false);
-      };
-      window.setTimeout(() => settle(false), 8000);
-    } catch (err) {
-      log.warn("call", "创建 meet socket 失败", err);
-      settle(false);
-    }
+        return;
+      }
+
+      try {
+        meetSocket = new WebSocket(wsUrl);
+        meetSocket.onopen = () => {
+          const userInfo = userStore.userInfo ?? {};
+          meetSocket?.send(JSON.stringify({
+            type: "join",
+            roomId,
+            userId: self,
+            // 决定通话记录气泡显示摄像机还是听筒（目前 1:1 只有视频通话）
+            mediaType: "video",
+            user: {
+              userId: self,
+              name: userInfo.name,
+              avatar: userInfo.avatar,
+              muted: !microphoneEnabled.value,
+              cameraOn: cameraEnabled.value,
+              role: "participant"
+            }
+          }));
+        };
+        meetSocket.onmessage = async event => {
+          let msg: any;
+          try {
+            msg = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          // 对端加入 → 刷新花名册（SRS 据此订阅其流）
+          if (msg?.type === "join" || msg?.type === "update") {
+            syncRoster();
+            return;
+          }
+          if (msg?.type === "leave") {
+            callStore.state = ConnectionStatus.CONNECTION_LOST.code;
+            return;
+          }
+          if (msg?.type !== "mediaSession" || !msg.mediaSession || rtcProvider) {
+            return;
+          }
+          try {
+            const provider = createRtcProvider(msg.mediaSession as MediaSession);
+            rtcProvider = provider;
+            provider.on("remoteTrack", (_identity, stream) => attachRemote(stream));
+            provider.on("participantLeft", () => {
+              callStore.state = ConnectionStatus.CONNECTION_LOST.code;
+            });
+            await provider.connect(msg.mediaSession as MediaSession, { localVideo, video: cameraEnabled.value });
+            provider.attachLocalVideo(localVideo);
+            syncRoster();
+            settle(true);
+          } catch (err) {
+            log.error("call", "连接媒体后端失败", err);
+            settle(false);
+          }
+        };
+        meetSocket.onerror = err => {
+          log.warn("call", "meet socket 错误", err);
+          settle(false);
+        };
+      } catch (err) {
+        log.warn("call", "创建 meet socket 失败", err);
+        settle(false);
+      }
+    })();
   }).finally(() => {
     mediaConnecting = null;
   });
@@ -309,16 +326,6 @@ async function accept() {
   await sendCallMessage(payload);
 }
 
-/** 拒绝 / 失败 / 挂断 等 */
-async function replyReject() {
-  const payload = {
-    fromId: userStore.userId,
-    toId: callStore.friendInfo.id,
-    type: CallType.RTC_REJECT.code
-  };
-  await sendCallMessage(payload);
-}
-
 async function replyFailed() {
   const payload = {
     fromId: userStore.userId,
@@ -338,8 +345,13 @@ async function replyCancelOrHangUp(isHangup = false) {
   await sendCallMessage(payload);
 }
 
-/** 关闭本地资源并退出窗口 */
-async function closeCallWindow() {
+/**
+ * 关闭本地资源并退出窗口。
+ *
+ * reason 会随 leave 报文带给 im-live：通话记录气泡靠它区分"已取消"（主叫放弃）和"已拒绝"
+ * （被叫拒接）——服务端只看得到"没人接就散了"，分不出是谁放弃的。
+ */
+async function closeCallWindow(reason: CallLeaveReasonValue = CallLeaveReason.HANGUP) {
   callStore.state = ConnectionStatus.CANCELLED.code;
   try {
     rtcProvider?.disconnect();
@@ -350,7 +362,9 @@ async function closeCallWindow() {
   }
   stopTimer();
   try {
-    meetSocket?.send(JSON.stringify({ type: "leave", roomId: currentRoomId(), userId: String(userStore.userId) }));
+    meetSocket?.send(
+      JSON.stringify({ type: "leave", roomId: currentRoomId(), userId: String(userStore.userId), reason })
+    );
     meetSocket?.close();
     meetSocket = null;
   } catch {
@@ -364,23 +378,18 @@ async function closeCallWindow() {
   }
 }
 
-/** 挂断按钮 */
+/** 挂断按钮：已接通=挂断，未接通=取消（两者在会话里留下的记录文案不同） */
 async function handUp() {
+  const connected = callStore.state === ConnectionStatus.CONNECTED.code;
   try {
-    if (callStore.state === ConnectionStatus.CONNECTED.code) {
+    if (connected) {
       await replyCancelOrHangUp(true); // HANDUP
     } else if (callStore.state === ConnectionStatus.CONNECTING.code) {
       await replyCancelOrHangUp(false); // CANCEL
     }
   } finally {
-    await closeCallWindow();
+    await closeCallWindow(connected ? CallLeaveReason.HANGUP : CallLeaveReason.CANCEL);
   }
-}
-
-/** 拒绝按钮 */
-async function rejectCall() {
-  await replyReject();
-  await closeCallWindow();
 }
 
 /** 失败处理 */
@@ -416,16 +425,18 @@ async function handleMessage(videoMessage: any) {
       startTimer();
     },
     [CallType.RTC_REJECT.code]: async () => {
+      // 我是主叫，对方拒接：带 reject 离开，会话里留下"对方已拒绝"
       callStore.state = ConnectionStatus.CONNECTION_REFUSED.code;
-      await rejectCall();
+      await closeCallWindow(CallLeaveReason.REJECT);
     },
     [CallType.RTC_FAILED.code]: async () => {
       callStore.state = ConnectionStatus.ERROR.code;
       await failed();
     },
     [CallType.RTC_CANCEL.code]: async () => {
+      // 我是被叫，对方在我接听前取消了
       callStore.state = ConnectionStatus.CANCELLED.code;
-      await closeCallWindow();
+      await closeCallWindow(CallLeaveReason.CANCEL);
     },
     [CallType.RTC_HANGUP.code]: async () => {
       callStore.state = ConnectionStatus.CONNECTION_LOST.code;

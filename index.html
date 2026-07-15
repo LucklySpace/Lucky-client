@@ -5,10 +5,41 @@
   <link href="/vite.svg" rel="icon" type="image/svg+xml" />
   <meta content="width=device-width, initial-scale=1.0" name="viewport" />
   <title>Tauri + Vue + Typescript App</title>
+  <style>
+    /* 启动占位：webview 解析 HTML 即刻显示（不等 JS/bundle）。Vue app.mount('#app') 会替换 #app 内容 → 自动移除。
+       目的：消除「空 #app → 下载 bundle + 异步初始化(store/i18n 读盘) → 挂载」这段纯白屏。 */
+    .app-splash {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #ffffff;
+    }
+    .app-splash__spinner {
+      width: 30px;
+      height: 30px;
+      border: 3px solid rgba(64, 158, 255, 0.2);
+      border-top-color: #409eff;
+      border-radius: 50%;
+      animation: app-splash-spin 0.8s linear infinite;
+    }
+    @keyframes app-splash-spin {
+      to { transform: rotate(360deg); }
+    }
+    @media (prefers-color-scheme: dark) {
+      .app-splash { background: #141414; }
+      .app-splash__spinner { border-color: rgba(255, 255, 255, 0.18); border-top-color: #409eff; }
+    }
+  </style>
 </head>
 
 <body>
-<div id="app"></div>
+<div id="app">
+  <div class="app-splash">
+    <div class="app-splash__spinner"></div>
+  </div>
+</div>
 <script src="/src/main.ts" type="module"></script>
 </body>
 </html>

@@ -45,7 +45,6 @@ import type Chats from "@/database/entity/Chats";
 import { useChatStore } from "@/store/modules/chat";
 import { useFriendsStore } from "@/store/modules/friends";
 import { useMessageStore } from "@/store/modules/message";
-import { useDebounceFn } from "@vueuse/core";
 import { ElMessage } from "element-plus";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -71,7 +70,8 @@ interface ScrollerInstance {
 
 const props = defineProps<{
   data: MessageItem[];
-  count: number;
+  /** 是否还有更早历史可上翻（游标分页布尔） */
+  more: boolean;
   chat: Chats;
 }>();
 
@@ -104,6 +104,13 @@ const scrollState = ref({
 });
 const newMessageTipVisible = ref(false);
 
+/**
+ * 每会话滚动位置记忆：chatId → scrollTop。
+ * 「在底部」不记（删除条目）→ 下次进入回到底部；「滚动过(离底)」记下 → 切走再回时复位。
+ * 注：切会话会重载首页(最新一页)，故仅能精确复位首页内的滚动；上翻加载过更早历史后为就近复位(clamp)。
+ */
+const scrollMemory = new Map<string, number>();
+
 // 过滤有效消息（确保每条消息都有有效的 messageId）
 const validMessages = computed<ValidMessageItem[]>(() => {
   if (!Array.isArray(props.data)) return [];
@@ -135,7 +142,7 @@ const detailComponent = computed(() =>
 );
 
 // 是否有更多消息
-const hasMoreMessages = computed(() => props.count > 0);
+const hasMoreMessages = computed(() => props.more);
 const currentChatId = computed(() => String(props.chat?.chatId ?? ""));
 const messageSignature = computed(() => {
   const messages = validMessages.value;
@@ -239,6 +246,7 @@ const handleDelete = async () => {
 // 清空会话消息
 const handleClearMessage = async () => {
   if (chatStore.currentChat) {
+    scrollMemory.delete(currentChatId.value); // 清空后无内容，丢弃陈旧滚动记忆 → 下次进入落底部
     await messageStore.handleClearMessage(chatStore.currentChat);
   }
 };
@@ -287,8 +295,31 @@ const scheduleAutoScrollToBottom = (behavior: ScrollBehavior = "smooth") => {
   });
 };
 
-// 检查滚动位置
-const checkScrollPosition = () => {
+/**
+ * 进入会话时的滚动落点：该会话有记忆的滚动位置(即曾滚动离底)则复位，否则落到底部。
+ * 满足「首次进入 / 在底部 → 底部」「滚动过后切走再回 → 原位置」。
+ */
+const restoreOrScrollBottom = (behavior: ScrollBehavior = "auto") => {
+  const id = currentChatId.value;
+  const saved = id ? scrollMemory.get(id) : undefined;
+  if (saved == null) {
+    scheduleAutoScrollToBottom(behavior);
+    return;
+  }
+  void nextTick().then(() => {
+    requestAnimationFrame(() => {
+      const el = getScrollerEl();
+      if (!el) return;
+      updateScroller();
+      el.scrollTop = Math.min(saved, Math.max(0, el.scrollHeight - el.offsetHeight));
+      scrollState.value.isAtBottom = false;
+    });
+  });
+};
+
+// 处理滚动事件：同步记录「是否在底部」+「当前会话滚动位置」。
+// 同步（非防抖）确保切会话前最后的位置已写入记忆，不依赖防抖是否已 flush。
+const handleScroll = () => {
   const el = getScrollerEl();
   if (!el) return;
 
@@ -298,10 +329,13 @@ const checkScrollPosition = () => {
 
   scrollState.value.isAtBottom = isAtBottom;
   if (isAtBottom) newMessageTipVisible.value = false;
-};
 
-// 处理滚动事件
-const handleScroll = useDebounceFn(checkScrollPosition, 100);
+  const id = currentChatId.value;
+  if (id) {
+    if (isAtBottom) scrollMemory.delete(id);
+    else scrollMemory.set(id, scrollTop);
+  }
+};
 
 // 加载更多消息完成
 const handleLoadMoreComplete = (el: HTMLElement) => {
@@ -393,7 +427,7 @@ watch(
 
 onMounted(() => {
   messageSnapshot.value = createSnapshot(validMessages.value);
-  scheduleAutoScrollToBottom("auto");
+  restoreOrScrollBottom("auto");
 });
 
 watch(
@@ -406,7 +440,7 @@ watch(
     if (props.chat?.unread) {
       await chatStore.handleUpdateReadStatus(props.chat);
     }
-    scheduleAutoScrollToBottom("auto");
+    restoreOrScrollBottom("auto");
   }
 );
 
@@ -433,7 +467,7 @@ watch(
     }
 
     if (initialFilled) {
-      scheduleAutoScrollToBottom("auto");
+      restoreOrScrollBottom("auto");
     } else if (tailAppended) {
       await handleNewMessages(nextSnapshot.length, prevSnapshot.length);
     }

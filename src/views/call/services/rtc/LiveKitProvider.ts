@@ -1,5 +1,4 @@
 import { LiveKitRoomClient } from "@/views/call/services/LiveKitRoom";
-import { logger } from "@/hooks/useLogger";
 import {
   RtcEmitter,
   type MediaSession,
@@ -29,6 +28,8 @@ export class LiveKitProvider implements RtcProvider {
       localVideo: opts?.localVideo ?? null,
       onRemoteStream: (identity, stream, kind) => this.emitter.emit("remoteTrack", identity, stream, kind),
       onParticipantLeft: identity => this.emitter.emit("participantLeft", identity),
+      onScreenStream: (identity, stream) => this.emitter.emit("screenTrack", identity, stream),
+      onScreenShareEnded: () => this.emitter.emit("screenShareEnded"),
     });
     // 语音通话：连接默认开了摄像头，这里按需关闭
     if (opts?.video === false) {
@@ -50,13 +51,16 @@ export class LiveKitProvider implements RtcProvider {
     await this.client.setCameraEnabled(enabled);
   }
 
+  /**
+   * 屏幕共享开关。**异常必须抛出**：用户在系统选择器里点"取消"时 getDisplayMedia 会 reject，
+   * 以前这里把异常吞掉，调用方就以为共享成功了——UI 显示"正在共享"，还把 screenShareOn 广播了出去。
+   */
   async setScreenEnabled(enabled: boolean): Promise<void> {
     const participant = (this.client as unknown as { room?: any }).room?.localParticipant;
-    try {
-      await participant?.setScreenShareEnabled?.(enabled);
-    } catch (err) {
-      logger.warn("call-rtc", "LiveKit 屏幕共享切换失败", err);
+    if (!participant?.setScreenShareEnabled) {
+      throw new Error("LiveKit 未连接，无法切换屏幕共享");
     }
+    await participant.setScreenShareEnabled(enabled);
   }
 
   attachLocalVideo(video?: HTMLVideoElement | null): void {
@@ -69,6 +73,10 @@ export class LiveKitProvider implements RtcProvider {
 
   getRemoteStream(identity: string): MediaStream | null {
     return this.client.getRemoteStream(identity);
+  }
+
+  getScreenStream(identity: string): MediaStream | null {
+    return this.client.getScreenStream(identity);
   }
 
   on<K extends keyof RtcProviderEvents>(event: K, cb: RtcProviderEvents[K]): void {

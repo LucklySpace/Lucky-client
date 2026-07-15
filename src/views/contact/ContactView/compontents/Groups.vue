@@ -127,7 +127,6 @@ const handleEnterGroup = async () => {
 
   await chatStore.handleChangeCurrentChatByTarget(group, MessageType.GROUP_MESSAGE.code);
   messageStore.handleResetMessage();
-  await messageStore.handleGetMessageCount();
   await messageStore.handleGetMessageList(chatStore.currentChat);
   router.push("/message");
 };

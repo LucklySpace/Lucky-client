@@ -185,6 +185,7 @@
           "file": "[File]",
           "location": "[Location]",
           "groupInvite": "[Group invite]",
+          "callRecord": "[Call]",
           "unknown": "[Unknown message type]"
         }
       },

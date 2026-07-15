@@ -53,7 +53,7 @@
 <script lang="ts" setup>
 import Avatar from "@/components/Avatar/index.vue";
 import { useSystemClose } from "@/hooks/useSystem";
-import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
+import { useWsClient } from "@/netcore/useWsClient";
 import { useChatStore } from "@/store/modules/chat";
 import { useFriendsStore } from "@/store/modules/friends";
 import { useUserStore } from "@/store/modules/user";
@@ -71,7 +71,7 @@ const route = useRoute();
 const chatStore = useChatStore();
 const friendStore = useFriendsStore();
 const userStore = useUserStore();
-const { state } = useWebSocketWorker();
+const { state } = useWsClient();
 
 const avatarRef = ref<HTMLElement | null>(null);
 const avatarPopoverRef = ref<any>(null);

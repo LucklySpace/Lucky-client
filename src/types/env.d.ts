@@ -102,8 +102,13 @@ export interface Participant {
    * - disconnected:   已断开连接
    */
   connectionState: "connected" | "reconnecting" | "disconnected";
-  /** 媒体流对象（本地或远端），可能为空 */
+  /** 摄像头/麦克风流（本地或远端），可能为空 */
   stream?: MediaStream | null;
+  /**
+   * 屏幕共享流，与摄像头流严格分开——两者混在一个 MediaStream 里的话，<video> 只播第一条视频轨道，
+   * 共享后画面还是摄像头。SRS 后端没有独立屏幕流（换轨实现），此处为空。
+   */
+  screenStream?: MediaStream | null;
 }
 
 /**

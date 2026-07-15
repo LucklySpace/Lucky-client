@@ -152,10 +152,46 @@ export function serializeMessageBody(body: CanonicalMessageBody | undefined | nu
 }
 
 /**
- * 统一规范化：把「实时 IMessage」或「本地 DB 行」归一为 {@link ChatMessage}。
+ * 派生发送者展示身份（name / avatar）。**仅实时下行/乐观占位路径用**：实时消息带 denorm
+ * senderNickname/senderAvatar（兼容退群/注销）、且不经 Rust `page`，故仍在前端派生。
+ * 本人取 self，他人优先 denorm，回退本地成员查询 → 会话 → 空。
  *
- * 两种来源字段一致（fromId/toId/groupId/messageBody/...），差异仅在 messageBody 形态
- * （对象 vs JSON 字符串），已由 {@link parseMessageBody} 吸收；不做任何字段名兼容。
+ * DB 读路径已由 Rust `page` 的 `fill_identity` 填充 name/avatar，不再走此函数。
+ */
+export function deriveSenderIdentity(
+  raw: Record<string, unknown>,
+  chat: NormalizeChat | null | undefined,
+  ctx: NormalizeContext,
+  isOwner: boolean
+): { name: string; avatar: string } {
+  const fromId = String(raw.fromId ?? "");
+  const senderNickname = raw.senderNickname != null ? String(raw.senderNickname) : "";
+  const senderAvatar = raw.senderAvatar != null ? String(raw.senderAvatar) : "";
+  const member = !isOwner && fromId ? ctx.getMember?.(fromId) : undefined;
+  const name = isOwner
+    ? ctx.self.name ?? chat?.name ?? ""
+    : senderNickname || member?.name || chat?.name || "";
+  const avatar = isOwner
+    ? ctx.self.avatar ?? chat?.avatar ?? ""
+    : senderAvatar || member?.avatar || chat?.avatar || "";
+  return { name, avatar };
+}
+
+/**
+ * 本地 DB 行 → {@link ChatMessage}（纯直取）。
+ *
+ * Rust 数据核（`message_page`）已产出**完全渲染就绪**的 canonical：`messageBody`/`extra` 为对象、
+ * `isOwner`/`mentionAll`/`mentionedUserIds`/`sendStatus` 已派生、`name`/`avatar` 展示身份已填充。
+ * 前端零派生，仅归一 `extra` 的 null→undefined。是「Rust 为消息形状唯一真理源」的读侧落点。
+ */
+export function hydrateStoredMessage(row: Record<string, unknown>): ChatMessage {
+  const msg = row as unknown as ChatMessage;
+  return { ...msg, extra: (row.extra as Record<string, unknown> | null) ?? undefined };
+}
+
+/**
+ * 统一规范化：把「实时 IMessage」归一为 {@link ChatMessage}（实时下行/本端乐观占位路径）。
+ * DB 读路径走 {@link hydrateStoredMessage}（Rust 已 canonical，无需再解析）。
  */
 export function normalizeMessage(
   raw: Record<string, unknown>,
@@ -166,17 +202,7 @@ export function normalizeMessage(
   const fromId = String(raw.fromId ?? "");
   const isOwner = String(ctx.ownerId) === fromId;
 
-  // 优先用消息自带的 denorm 发送者信息（后端 senderNickname/senderAvatar，对标主流 IM，兼容退群/注销成员）；
-  // 缺失时回退本地成员查询 → 会话 → 空。
-  const senderNickname = raw.senderNickname != null ? String(raw.senderNickname) : "";
-  const senderAvatar = raw.senderAvatar != null ? String(raw.senderAvatar) : "";
-  const member = !isOwner && fromId ? ctx.getMember?.(fromId) : undefined;
-  const name = isOwner
-    ? ctx.self.name ?? chat?.name ?? ""
-    : senderNickname || member?.name || chat?.name || "";
-  const avatar = isOwner
-    ? ctx.self.avatar ?? chat?.avatar ?? ""
-    : senderAvatar || member?.avatar || chat?.avatar || "";
+  const { name, avatar } = deriveSenderIdentity(raw, chat, ctx, isOwner);
 
   const mentionAll = Boolean(body.mentionAll);
   const mentionedUserIds = Array.isArray(body.mentionedUserIds)

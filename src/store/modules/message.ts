@@ -1,24 +1,19 @@
+import { invoke } from "@tauri-apps/api/core";
 import api from "@/api/index";
-import { Events, isTextType, MessageContentType, MessageType, StoresEnum } from "@/constants";
+import { Events, MessageContentType, MessageType, StoresEnum } from "@/constants";
 import type { PageResult } from "@/database";
-import { useMappers } from "@/database";
 import type Chats from "@/database/entity/Chats";
-import {
-  groupEntityFromCanonical,
-  messageBodyTextForFts,
-  singleEntityFromCanonical,
-} from "@/database/sync/toEntity";
 import { useChatInput } from "@/hooks/useChatInput";
 import useCrypto from "@/hooks/useCrypto";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useFile } from "@/hooks/useFile";
 import { useIdleTaskExecutor } from "@/hooks/useIdleTaskExecutor";
 import { logger } from "@/hooks/useLogger";
-import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
+import { useWsClient } from "@/netcore/useWsClient";
 import { useWsRequest } from "@/hooks/useWsRequest";
 import type { IMessage, IMessageAction, IMessagePart, IMGroupMessage, IMSingleMessage, RecallMessageBody } from "@/models";
 import type { CanonicalMessageBody, ChatMessage, ForwardRecord, MessageSendStatus, NormalizeChat } from "@/models/chatMessage";
-import { normalizeMessage, serializeMessageBody } from "@/models/chatMessage";
+import { hydrateStoredMessage, normalizeMessage, serializeMessageBody } from "@/models/chatMessage";
 import type { IMessageEnvelope } from "@/types/ws";
 import { toApiIdString } from "@/utils/apiIds";
 import { buildChatSessionPayload } from "@/utils/chatCommand";
@@ -50,7 +45,7 @@ interface MessageState {
 
 export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
   // ==================== 依赖 ====================
-  const { singleMessageMapper, groupMessageMapper, chatsMapper } = useMappers();
+  // 消息与会话读写全走 Rust 数据核，前端不再持有 mapper。
   const userStore = useUserStore();
   const chatStore = useChatStore();
   const groupStore = useGroupStore();
@@ -59,7 +54,7 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
   const { addTask } = useIdleTaskExecutor({ maxWorkTimePerIdle: 12 });
   const { md5 } = useCrypto();
   const { downloadFile, previewFile, openLocalPath, autoDownloadFile } = useFile();
-  const { send: wsSend } = useWebSocketWorker();
+  const { send: wsSend } = useWsClient();
   const wsRequest = useWsRequest();
 
   // ==================== 状态 ====================
@@ -71,7 +66,10 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     error: null
   });
 
-  const page = reactive({ num: 1, size: 20, total: 0 });
+  /** 每页拉取条数 */
+  const PAGE_SIZE = 20;
+  /** 是否还有更早的历史可上翻（游标分页：最后一页拉满即可能还有，故不需总数） */
+  const hasMore = ref(false);
 
   /**
    * 定位信号：由搜索等场景发起「跳转并高亮某条命中消息」的请求。
@@ -88,7 +86,6 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
   // ==================== 核心工具 ====================
   const ownerId = computed(() => userStore.userId || storage.get("userId"));
   const isSingle = (chat?: Chats | null) => chat?.chatType === MessageType.SINGLE_MESSAGE.code;
-  const mapper = (type: number) => type === MessageType.SINGLE_MESSAGE.code ? singleMessageMapper : groupMessageMapper;
 
   // ==================== 内部工具 ====================
   const exec = <T>(fn: () => Promise<T>, opts?: { op?: string; fallback?: T }) =>
@@ -110,12 +107,9 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
   const normalize = (raw: Record<string, unknown> | IMessage, chat?: Chats | null): ChatMessage =>
     normalizeMessage(raw as Record<string, unknown>, chat as NormalizeChat | null | undefined, buildNormalizeCtx());
 
-  /** 批量规范化：ctx 只构建一次（含 getMember 闭包），避免每行都新建上下文对象 */
-  const normalizeMany = (rows: Record<string, unknown>[], chat?: Chats | null): ChatMessage[] => {
-    const ctx = buildNormalizeCtx();
-    const target = chat as NormalizeChat | null | undefined;
-    return rows.map(row => normalizeMessage(row, target, ctx));
-  };
+  /** DB 行直取：Rust 已产出完全渲染就绪的 canonical（含 name/avatar），前端零派生 */
+  const normalizeMany = (rows: Record<string, unknown>[]): ChatMessage[] =>
+    rows.map(hydrateStoredMessage);
 
   /**
    * 构建消息发送参数
@@ -140,23 +134,12 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     };
   };
 
-  /**
-   * 规范消息 → DB 记录
-   * 群消息与群操作(GROUP_OPERATION 信封 1005，但语义属群，带 groupId)都落群消息表。
-   */
-  const toRecord = (msg: ChatMessage) =>
-    Number(msg.messageType) === MessageType.GROUP_MESSAGE.code
-      || Number(msg.messageType) === MessageType.GROUP_OPERATION.code
-      || msg.groupId != null
-      ? groupEntityFromCanonical(msg)
-      : singleEntityFromCanonical(msg);
-
   // ==================== 消息操作 ====================
   const resetMessages = () => {
     state.messageList = [];
     state.historyList = [];
     state.currentUrls = [];
-    Object.assign(page, { num: 1, total: 0 });
+    hasMore.value = false;
   };
 
   const FILE_CONTENT_TYPE: Record<string, number> = {
@@ -467,121 +450,71 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     return uploadRes;
   };
 
+  /**
+   * 游标分页拉一页：`cursor` 为「当前最早一条」，取严格早于它的最新 PAGE_SIZE 条（null=最新一页）。
+   * 由 Rust `message_page` 以 (messageTime, messageId) 严格全序游标查询——不受新消息插入影响，不跳不漏。
+   */
+  const fetchPage = async (chat: Chats, cursor: ChatMessage | null): Promise<ChatMessage[]> => {
+    const rows = await exec(() => invoke<Record<string, unknown>[]>("message_page", {
+      ownerId: ownerId.value,
+      peer: String(chat.toId),
+      chatType: chat.chatType,
+      beforeTime: cursor?.messageTime ?? null,
+      beforeId: cursor?.messageId ?? null,
+      size: PAGE_SIZE,
+      // 本人展示名/头像：本人态存 storage 非 SQLite，透传给 Rust 补 name/avatar（本人消息）
+      selfName: userStore.userInfo?.name ?? "",
+      selfAvatar: userStore.userInfo?.avatar ?? "",
+    }), { fallback: [] }) || [];
+    return normalizeMany(rows);
+  };
+
+  /** 首屏加载（会话打开）：拉最新一页。 */
+  const getMessages = async (chat?: Chats | null) => {
+    if (!chat) return;
+    const rows = await fetchPage(chat, null);
+    // reset 后列表为空；前插保住加载期间可能已到达的实时消息
+    if (rows.length) state.messageList.unshift(...rows);
+    hasMore.value = rows.length === PAGE_SIZE;
+  };
+
   let loadingMore = false;
+  /** 上翻加载更早历史：游标=当前最早一条，取更早一页前插。返回本次是否有新增。 */
   const loadMore = async (): Promise<boolean> => {
-    if (loadingMore) return false;
+    if (loadingMore || !hasMore.value) return false;
     const chat = chatStore.currentChat;
     if (!chat) return false;
+    const cursor = state.messageList[0] ?? null;
     loadingMore = true;
     try {
-      if (!page.total) await getMessageCount();
-      if (page.num * page.size >= page.total) return false;
-      const beforeLength = state.messageList.length;
-      page.num++;
-      await getMessages(chat);
-      return state.messageList.length > beforeLength;
+      const older = await fetchPage(chat, cursor);
+      // 游标严格早于当前最早一条 → 与内存无重叠，直接前插（避免整表重建的 GC 抖动）
+      if (older.length) state.messageList.unshift(...older);
+      hasMore.value = older.length === PAGE_SIZE;
+      return older.length > 0;
     } finally {
       loadingMore = false;
     }
-  };
-
-  const getMessages = async (chat?: Chats | null) => {
-    if (!chat) return;
-    if (!page.total) await getMessageCount();
-    const offset = (page.num - 1) * page.size;
-    const msgs = await exec(() => mapper(chat.chatType).findMessage(ownerId.value, chat.toId, offset, page.size), { fallback: [] }) || [];
-    const normalized = normalizeMany(msgs as Record<string, unknown>[], chat);
-    // 就地前插，避免每次翻页整体重建数组带来的 GC 抖动
-    if (normalized.length) state.messageList.unshift(...normalized);
-  };
-
-  const getMessageCount = async () => {
-    const chat = chatStore.currentChat;
-    if (!chat) return;
-    page.total = await exec(() => mapper(chat.chatType).findMessageCount(chat.ownerId || chat.toId, chat.toId), { fallback: 0 }) || 0;
   };
 
   /** 活跃会话内存中保留的最大消息条数（超出裁剪最旧，可从 DB 再拉；对齐主流 IM 滑动窗口） */
   const MAX_IN_MEMORY_MESSAGES = 600;
 
   /**
-   * 写入一条收到的消息：更新当前会话列表并落库。
-   * 列表更新走去重 + 按 sequence 有序插入 + 内存窗口化，保证乱序/重发不产生重复或错序。
+   * 收到一条消息：更新当前会话内存列表（去重 + 按 sequence 有序插入 + 内存窗口化）。
+   * 落库由 Rust 数据核在 netcore 收帧时直落 canonical，前端不再落库。
    */
-  const createMessage = (targetId: string | number, message: IMessage, messageType: number) => {
-    // 只规范化一次，列表展示与落库共用同一份 ChatMessage
+  const createMessage = (targetId: string | number, message: IMessage, _messageType: number) => {
     const normalized = normalize(message, chatStore.currentChat);
     const isCurrent = String(targetId) === String(chatStore.currentChat?.toId);
-    logger.info("message", "[接收] createMessage", {
-      targetId,
-      currentToId: chatStore.currentChat?.toId,
-      isCurrent,
-      messageId: normalized.messageId,
-      contentType: normalized.messageContentType,
-      text: normalized.messageBody?.text,
-    });
     if (isCurrent) {
       insertIntoMessageList(normalized);
-      logger.info("message", "[列表] 已插入内存消息列表", {
-        messageId: normalized.messageId,
-        listLen: state.messageList.length,
-      });
     }
-    persistMessage(normalized, messageType);
   };
 
   /** 幂等有序插入 + 内存窗口裁剪（纯逻辑见 utils/messageList，便于单测） */
   const insertIntoMessageList = (msg: ChatMessage) => {
     upsertOrderedWindowed(state.messageList, msg, MAX_IN_MEMORY_MESSAGES);
-  };
-
-  /**
-   * 将规范消息持久化到 DB 并更新 FTS（仅文本）
-   */
-  const persistMessage = (message: ChatMessage, messageType: number) => {
-    const record = toRecord(message);
-    const m = mapper(messageType);
-    logger.info("message", "[入库] 准备写入消息", {
-      messageId: record.messageId,
-      messageType,
-      contentType: record.messageContentType,
-      fromId: record.fromId,
-      toId: (record as { toId?: string }).toId,
-      groupId: (record as { groupId?: string }).groupId,
-      messageBody: record.messageBody,
-    });
-    addTask(async () => {
-      // 普通表入库：用 insertOrUpdate（幂等 upsert），与 FTS 一致——实时消息可能因
-      // 断线重连/离线补发被重复投递，plain INSERT 会因 messageId 主键冲突整条失败。
-      try {
-        await m.insertOrUpdate(record);
-        logger.info("message", "[入库] 普通表写入完成", { messageId: record.messageId });
-      } catch (err) {
-        logger.error("message", "[入库] 普通表写入失败", {
-          messageId: record.messageId,
-          messageType,
-          errMessage: (err as Error)?.message ?? String(err),
-          errStack: (err as Error)?.stack,
-          record,
-        });
-      }
-      // FTS 入库：独立 try/catch
-      try {
-        const contentType = Number(message.messageContentType);
-        const ftsText =
-          message.messageBody?.text ??
-          messageBodyTextForFts(record.messageBody as string);
-        if (isTextType(contentType) && ftsText) {
-          await m.insertOrUpdateFTS({ ...record, messageBody: ftsText });
-          logger.info("message", "[入库] FTS 写入完成", { messageId: record.messageId });
-        }
-      } catch (err) {
-        logger.error("message", "[入库] FTS 写入失败", {
-          messageId: record.messageId,
-          errMessage: (err as Error)?.message ?? String(err),
-        });
-      }
-    });
   };
 
   const recallMessage = async (message: IMSingleMessage | IMGroupMessage, opts: { reason?: string; recallTime?: number } = {}) => {
@@ -608,7 +541,6 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     const messageId = String(messageBody?.messageId ?? "");
     if (!messageId) return;
     const chatType = Number(messageBody.chatType ?? MessageType.SINGLE_MESSAGE.code);
-    const m = mapper(chatType);
 
     // 撤回态用内容类型标识（见 isRecalledMessage）；展示名由消息自身的 isOwner/name 派生。
     const recallBody: CanonicalMessageBody = {
@@ -634,17 +566,30 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
       };
     }
 
+    // 落库+FTS 由 Rust 数据核处理：撤回把内容类型置为非文本，message_update 会同步删 FTS 索引
     addTask(async () => {
-      await m.updateById(messageId, {
-        messageBody: serializeMessageBody(recallBody),
-        messageContentType: MessageContentType.RECALL_MESSAGE.code,
+      await invoke("message_update", {
+        ownerId: ownerId.value,
+        chatType,
+        messageId,
+        patch: {
+          messageBody: serializeMessageBody(recallBody),
+          messageContentType: MessageContentType.RECALL_MESSAGE.code,
+        },
       });
-      await m.deleteFTSById(messageId);
     });
   };
 
   const searchUrls = async (msg: { messageType: number; fromId?: string; groupId?: string; toId?: string }) => {
-    state.currentUrls = await exec(() => mapper(msg.messageType).findMessageUrl(msg.fromId || msg.groupId, msg.toId), { fallback: [] }) || [];
+    const isSingleMsg = msg.messageType === MessageType.SINGLE_MESSAGE.code;
+    const peer = isSingleMsg
+      ? (String(msg.fromId) === ownerId.value ? msg.toId : msg.fromId)
+      : msg.groupId;
+    state.currentUrls = await exec(() => invoke<any[]>("message_media_urls", {
+      ownerId: ownerId.value,
+      chatType: msg.messageType,
+      peer: String(peer ?? ""),
+    }), { fallback: [] }) || [];
   };
 
   /**
@@ -675,7 +620,12 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     // DB 需要 messageBody 为 JSON 字符串；内存保持对象形态。
     const dbUpdate: Record<string, unknown> = { ...update };
     if (update.messageBody !== undefined) dbUpdate.messageBody = serializeMessageBody(update.messageBody);
-    mapper(message.messageType).updateById(message.messageId, dbUpdate);
+    invoke("message_update", {
+      ownerId: ownerId.value,
+      chatType: message.messageType,
+      messageId: message.messageId,
+      patch: dbUpdate,
+    }).catch(e => logger.error("message", "更新消息失败", e));
     const idx = state.messageList.findIndex(m => m.messageId === message.messageId);
     if (idx !== -1) state.messageList[idx] = { ...state.messageList[idx], ...update };
   };
@@ -769,12 +719,11 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     );
     if (synced === null) return;
 
-    if (!isSingle(chat)) {
-      await groupMessageMapper.clearChatHistory(String(chat.toId), String(ownerId.value));
-    } else {
-      await singleMessageMapper.deleteByFormIdAndToId(String(ownerId.value), String(chat.toId));
-      await singleMessageMapper.deleteByFormIdAndToIdVirtual(String(ownerId.value), String(chat.toId));
-    }
+    await invoke("message_clear_session", {
+      ownerId: ownerId.value,
+      chatType: chat.chatType,
+      peer: String(chat.toId),
+    });
 
     const idx = chatStore.chatList.findIndex(c => c.chatId === chat.chatId);
     if (idx !== -1) {
@@ -799,12 +748,11 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
   const clearAllMessages = async (): Promise<boolean> => {
     const ok = await exec(
       async () => {
-        // 1. 清空消息实体表与 FTS5 索引表（truncateTable 已重写为同时清理索引）
-        await singleMessageMapper.truncateTable();
-        await groupMessageMapper.truncateTable();
+        // 1. 清空消息实体表与 FTS5 索引（Rust 数据核，单聊+群聊）
+        await invoke("message_clear_all", { ownerId: ownerId.value });
 
         // 2. 清空会话列表的消息预览与未读数（保留会话本身）
-        await chatsMapper.clearAllPreviews();
+        await invoke("chat_clear_all_previews", { ownerId: ownerId.value });
 
         // 3. 同步内存中的会话状态
         chatStore.chatList.forEach(chat => {
@@ -829,17 +777,19 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     const idx = state.messageList.findIndex(m => m.messageId === message.messageId);
     if (idx !== -1) state.messageList.splice(idx, 1);
 
-    const m = mapper(message.messageType);
     addTask(async () => {
-      await m.deleteById(message.messageId);
-      await m.deleteFTSById(message.messageId);
+      await invoke("message_delete", {
+        ownerId: ownerId.value,
+        chatType: message.messageType,
+        messageId: message.messageId,
+      });
     });
   };
 
   // ==================== 导出 ====================
   return {
     // 状态
-    state, page,
+    state,
     messageList: computed({ get: () => state.messageList, set: v => { state.messageList = v; } }),
     historyMessageList: computed({ get: () => state.historyList, set: v => { state.historyList = v; } }),
     currentUrls: computed({ get: () => state.currentUrls, set: v => { state.currentUrls = v; } }),
@@ -847,7 +797,8 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     error: computed({ get: () => state.error, set: v => { state.error = v; } }),
 
     // 计算属性
-    remainingQuantity: computed(() => Math.max(0, page.total - page.num * page.size)),
+    /** 是否还有更早历史可上翻（游标分页布尔，替代旧 remainingQuantity 计数） */
+    hasMore: computed(() => hasMore.value),
     getOwnerId: ownerId,
 
     // 状态管理
@@ -866,9 +817,7 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     locateTarget,
     handleRequestLocate: requestLocate,
     handleGetMessageList: getMessages,
-    handleGetMessageCount: getMessageCount,
     handleCreateMessage: createMessage,
-    handleInsertToDatabase: persistMessage,
     handleSendRecallMessage: recallMessage,
     handleReCallMessage: handleRecall,
     handleForwardMessages: forwardMessages,
@@ -881,12 +830,8 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
 
     // 工具
     isSingleChat: isSingle,
-    getMapperByType: mapper,
     buildFormPayload: buildPayload,
-    toDbRecord: toRecord,
-    normalizeMessageForUI: normalize,
     findMessageIndex: (id: string | number) => state.messageList.findIndex(m => String(m.messageId) === String(id)),
-    chooseByIMessageType: (type: number) => ({ mapper: mapper(type), isSingle: type === MessageType.SINGLE_MESSAGE.code }),
     buildPreviewFromMessage: buildMessagePreview,
   };
 }, {

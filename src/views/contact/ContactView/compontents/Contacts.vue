@@ -168,7 +168,6 @@ const navigateToChat = async (friend: Friend, messageType: number) => {
 
   await chatStore.handleChangeCurrentChatByTarget(friend, messageType);
   messageStore.handleResetMessage();
-  await messageStore.handleGetMessageCount();
   await messageStore.handleGetMessageList(chatStore.currentChat);
   router.push("/message");
 };

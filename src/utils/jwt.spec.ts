@@ -36,6 +36,12 @@ describe("parseJwtSub", () => {
     expect(parseJwtSub(makeJwt({ uid: "30003" }))).toBe("30003");
   });
 
+  it("兼容 username claim（lucky-cloud 的 JwtUtil 只签 username，不签 sub）", () => {
+    expect(parseJwtSub(makeJwt({ ver: 0, jti: "x", username: "10001" }))).toBe("10001");
+    // sub 仍然优先
+    expect(parseJwtSub(makeJwt({ sub: "10001", username: "99999" }))).toBe("10001");
+  });
+
   it("无主体声明或非法 token 返回 null", () => {
     expect(parseJwtSub(makeJwt({ exp: 123 }))).toBeNull();
     expect(parseJwtSub(undefined)).toBeNull();

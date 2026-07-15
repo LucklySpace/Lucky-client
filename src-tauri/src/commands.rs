@@ -233,6 +233,7 @@ pub fn show_notification(app: tauri::AppHandle, title: String, body: String, tar
             let resp = Notification::new()
                 .title(&title)
                 .message(&body)
+                .sound("Ping") // 系统提示音（/System/Library/Sounds/Ping.aiff）
                 .wait_for_click(true) // 等待 body 点击，返回 Click
                 .send();
             if let Ok(NotificationResponse::Click) = resp {

@@ -169,6 +169,27 @@ class SystemMessageBody extends MessageBody {
   }
 }
 
+/**
+ * 通话记录（CALL_RECORD=600）。字段与后端 IMessage.CallRecordMessageBody 对齐，
+ * 通话结束后由 im-live 下发；渲染见 Bubble/callRecord.vue。
+ */
+class CallRecordMessageBody extends MessageBody {
+  roomId?: string;
+  callMediaType?: number;
+  callResult?: number;
+  durationSec?: number;
+  initiatorId?: string;
+
+  constructor(init: Partial<CallRecordMessageBody> = {}) {
+    super();
+    this.roomId = init.roomId;
+    this.callMediaType = init.callMediaType;
+    this.callResult = init.callResult;
+    this.durationSec = init.durationSec;
+    this.initiatorId = init.initiatorId;
+  }
+}
+
 /** 群邀请 */
 class GroupInviteMessageBody extends MessageBody {
   requestId: string;
@@ -707,6 +728,8 @@ function createMessageBody(raw: any, messageContentType: number): MessageBody {
       return new LocationMessageBody(parsedRaw);
     case MessageContentType.COMPLEX.code:
       return new ComplexMessageBody(parsedRaw);
+    case MessageContentType.CALL_RECORD.code:
+      return new CallRecordMessageBody(parsedRaw);
     default:
       throw new Error(`Unknown messageContentType: ${messageContentType}`);
   }
@@ -736,7 +759,7 @@ function createMessageInitFromPlain<T extends MessageBody>(obj: any): IMessageIn
 }
 
 export {
-  AudioMessageBody, ComplexMessageBody, createMessageBody, EditMessageBody, FileMessageBody, GroupInviteMessageBody, GroupOperationMessageBody, ImageMessageBody, IMessage, IMessageAction, IMGroupMessage, IMSingleMessage, LocationMessageBody, MergeMessageBody, MessageBody, RecallMessageBody, StickerMessageBody, SystemMessageBody, TextMessageBody, VideoMessageBody
+  AudioMessageBody, CallRecordMessageBody, ComplexMessageBody, createMessageBody, EditMessageBody, FileMessageBody, GroupInviteMessageBody, GroupOperationMessageBody, ImageMessageBody, IMessage, IMessageAction, IMGroupMessage, IMSingleMessage, LocationMessageBody, MergeMessageBody, MessageBody, RecallMessageBody, StickerMessageBody, SystemMessageBody, TextMessageBody, VideoMessageBody
 };
 
 export type { IMessagePart };

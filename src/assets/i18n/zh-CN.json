@@ -185,6 +185,7 @@
           "file": "[文件]",
           "location": "[位置]",
           "groupInvite": "[群聊邀请]",
+          "callRecord": "[通话记录]",
           "unknown": "[未知消息类型]"
         }
       },

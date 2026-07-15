@@ -1,23 +1,16 @@
 // 数据同步协调器：从 MainManager 抽出的会话/好友群组/历史/离线补发同步逻辑。
 // 让 core.ts 回归「编排」本职，同步细节内聚于此。全程绑定会话世代（isFresh），切号后迟到结果一律丢弃。
 
+import { invoke } from "@tauri-apps/api/core";
 import api from "@/api/index";
 import { MessageType } from "@/constants";
-import type { MapperContext } from "@/database";
 import type Chats from "@/database/entity/Chats";
-import {
-  groupEntitiesFromHistory,
-  type MessagePersistContext,
-  messageBodyTextForFts,
-  singleEntitiesFromHistory,
-  toChatEntities,
-} from "@/database/sync/toEntity";
+import { toChatEntities } from "@/database/sync/toEntity";
 import { logger } from "@/hooks/useLogger";
 import type { useChatStore } from "@/store/modules/chat";
 import type { useFriendsStore } from "@/store/modules/friends";
 import type { useGroupStore } from "@/store/modules/group";
 import type { useUserStore } from "@/store/modules/user";
-import type { MessageRecordVo } from "@/types/apiVo";
 import { hydrateSessionIdCache, ingestChatSessionList, resolveSessionId } from "@/utils/chatCommand";
 import { nextHistoryCursor } from "@/utils/historySync";
 import { boot } from "@/utils/logMessage";
@@ -34,7 +27,6 @@ export interface DataSyncDeps {
     friend: ReturnType<typeof useFriendsStore>;
     group: ReturnType<typeof useGroupStore>;
   };
-  mappers: MapperContext;
   /** 会话是否仍是当初抓取的那一个（世代号 + userId 未变） */
   isFresh: (token: SessionToken) => boolean;
 }
@@ -65,12 +57,12 @@ export class DataSyncCoordinator {
   /** 会话列表增量同步（服务端 → 本地库 → chat store）。 */
   async syncChatSessions(token: SessionToken): Promise<void> {
     if (!this.deps.isFresh(token)) return;
-    const { chatsMapper } = this.deps.mappers;
     const { chat, user } = this.deps.stores;
+    const ownerId = String(user.userId ?? "");
 
     try {
-      const lastChat = await chatsMapper.findLastChat();
-      const sequence = lastChat?.[0]?.sequence ?? 0;
+      const lastChat = await invoke<{ sequence?: number } | null>("chat_last", { ownerId });
+      const sequence = lastChat?.sequence ?? 0;
       const res: any = await api.GetChatList({ ownerId: user.userId, sequence });
 
       if (Array.isArray(res) && res.length > 0) {
@@ -83,8 +75,7 @@ export class DataSyncCoordinator {
           return getMessagePreviewText(item.messageContentType as number, parsedMessage);
         });
 
-        await chatsMapper.batchInsertOrUpdate(rows);
-        chatsMapper.batchInsertOrUpdateFTS(rows);
+        await invoke("chat_upsert_batch", { ownerId, chats: rows });
         hydrateSessionIdCache(rows);
       }
       this.log.prettySuccess("chat", boot.done("会话列表同步"));
@@ -93,7 +84,7 @@ export class DataSyncCoordinator {
     } finally {
       // 写 chat store 前再校验一次：切号后旧账号的会话列表不得覆盖新账号内存态
       if (this.deps.isFresh(token)) {
-        chat.chatList = (await chatsMapper.selectList()) ?? [];
+        chat.chatList = (await invoke<any[]>("chat_list", { ownerId })) ?? [];
         hydrateSessionIdCache(chat.chatList);
         chat.handleSortChatList();
       }
@@ -152,11 +143,10 @@ export class DataSyncCoordinator {
    */
   async syncHistory(token: SessionToken): Promise<void> {
     if (!this.deps.isFresh(token)) return;
-    const { singleMessageMapper, groupMessageMapper, chatsMapper } = this.deps.mappers;
     const ownerId = this.deps.stores.user.userId;
     if (!ownerId) return;
 
-    const chats: Chats[] = (await chatsMapper.selectList()) ?? [];
+    const chats: Chats[] = (await invoke<Chats[]>("chat_list", { ownerId: String(ownerId) })) ?? [];
     if (!chats.length) {
       this.log.prettyDebug("message", boot.skip("无本地会话，历史消息"));
       return;
@@ -165,18 +155,16 @@ export class DataSyncCoordinator {
     const chatIterator = chats[Symbol.iterator]();
     const workerCount = Math.min(MAX_CONCURRENT_SYNC, chats.length);
     await Promise.all(Array.from({ length: workerCount }, () =>
-      this.syncChatHistoryWorker(chatIterator, ownerId, singleMessageMapper, groupMessageMapper)
+      this.syncChatHistoryWorker(chatIterator, ownerId)
     ));
 
     this.log.prettySuccess("message", boot.done("消息历史同步"));
   }
 
-  /** 单个历史同步 Worker：从共享迭代器不断取 chat 处理，直到耗尽。 */
+  /** 单个历史同步 Worker：从共享迭代器不断取 chat 处理，直到耗尽。落库全部转交 Rust 数据核。 */
   private async syncChatHistoryWorker(
     chatIterator: IterableIterator<Chats>,
     ownerId: string,
-    singleMessageMapper: any,
-    groupMessageMapper: any,
   ): Promise<void> {
     for (const chat of chatIterator) {
       try {
@@ -187,15 +175,15 @@ export class DataSyncCoordinator {
         }
 
         const isSingle = chat.chatType === MessageType.SINGLE_MESSAGE.code;
-        const mapper = isSingle ? singleMessageMapper : groupMessageMapper;
-        const persistCtx = { ownerId, messageTypeCode: chat.chatType, toId: chat.toId, groupId: chat.toId };
+        // 起点：本地最大 seq（空会话为 0 → 从 0 全量恢复）；Rust 落库幂等，重叠安全。
+        const start = await invoke<number>("message_max_sequence", {
+          ownerId,
+          peer: String(chat.toId),
+          chatType: chat.chatType,
+        });
+        debugger
+        const pulled = await this.pullHistory(chat, ownerId, sessionId, isSingle, start);
 
-        // 起点：本地无消息（空表 getMaxSequence 返回 0）→ 从 0 全量恢复；有消息 → 从本地最大 seq 增量追平。
-        // batchInsertOrUpdate 幂等，重叠安全。
-        const start = await mapper.getMaxSequence(String(ownerId), String(chat.toId));
-        const pulled = await this.pullHistory(mapper, chat, ownerId, sessionId, isSingle, persistCtx, start);
-
-        // 观测：拉到多少条 + 起点 seq + 实际 sessionId（定位「拉到 0 条」是起点问题还是 sessionId 指错会话）
         this.log.prettyInfo("message", `会话 ${chat.chatId} 历史同步: 拉取 ${pulled} 条（起点 seq=${start}, session=${sessionId}）`);
       } catch (err) {
         this.log.prettyWarn("message", `会话 ${chat.chatId} 历史同步失败`, err);
@@ -204,16 +192,14 @@ export class DataSyncCoordinator {
   }
 
   /**
-   * 从 startCursor 向上分页拉取历史（服务端 `sequence > minSequence ORDER BY sequence ASC`），
-   * 幂等 upsert 落库，直到历史末尾。返回实际落库条数。
+   * 从 startCursor 向上分页拉取历史（服务端 `sequence > minSequence ORDER BY sequence ASC`）。
+   * JS 只负责带鉴权取数，映射 + 幂等落库转交 Rust 数据核。返回落库条数。
    */
   private async pullHistory(
-    mapper: any,
     chat: Chats,
     ownerId: string,
     sessionId: string,
     isSingle: boolean,
-    persistCtx: MessagePersistContext,
     startCursor: number,
   ): Promise<number> {
     let cursor = startCursor;
@@ -228,21 +214,15 @@ export class DataSyncCoordinator {
         limit: HISTORY_PAGE_LIMIT,
       };
       const res = isSingle ? await api.GetSingleMessageList(query) : await api.GetGroupMessageList(query);
+        console.log("拉取历史消息", chat.chatId, "条数", res.length, "起点", cursor, "会话", sessionId,"结果",res);
       if (!res?.length) break;
 
-      const rows = isSingle
-        ? singleEntitiesFromHistory(res as MessageRecordVo[], persistCtx)
-        : groupEntitiesFromHistory(res as MessageRecordVo[], persistCtx);
-      await mapper.batchInsertOrUpdate(rows);
-      pulled += rows.length;
-
-      const ftsRows = rows
-        .map(row => {
-          const text = messageBodyTextForFts(row.messageBody as string);
-          return text ? { ...row, messageBody: text } : null;
-        })
-        .filter((r): r is NonNullable<typeof r> => r != null);
-      if (ftsRows.length) await mapper.batchInsertOrUpdateFTS(ftsRows, undefined, 200);
+      pulled += await invoke<number>("message_persist_history", {
+        ownerId,
+        chatType: chat.chatType,
+        peer: String(chat.toId),
+        records: res,
+      });
 
       const pageMax = res.reduce((max, m) => Math.max(max, Number((m as { sequence?: number }).sequence) || 0), cursor);
       const decision = nextHistoryCursor({ cursor, pageMax, pageSize: res.length, pageLimit: HISTORY_PAGE_LIMIT });

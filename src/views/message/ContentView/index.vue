@@ -14,7 +14,7 @@
         <GroupNoticeBanner />
       </span>
       <MessageView
-v-show="chatStore.currentChat" :chat="chatStore.currentChat" :count="messageStore.remainingQuantity"
+v-show="chatStore.currentChat" :chat="chatStore.currentChat" :more="messageStore.hasMore"
         :data="messageStore.messageList" :rowHeight="64" />
 
       <!-- EffectsManager 填满 .message-content（absolute inset:0） -->

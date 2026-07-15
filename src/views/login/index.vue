@@ -238,7 +238,7 @@ const initPublicKey = async (): Promise<boolean> => {
 
 // Login form state.
 const loginForm = ref({
-  principal: "100001",
+  principal: "10001",
   credentials: "123456"
 });
 

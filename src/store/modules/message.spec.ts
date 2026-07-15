@@ -4,25 +4,14 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageContentType, MessageType } from "@/constants";
 
-const { singleMessageMapper, groupMessageMapper, chatsMapper, currentChat, wsSend, wsTrack } = vi.hoisted(() => ({
-  singleMessageMapper: {
-    insertOrUpdate: vi.fn(async (_record: any) => undefined),
-    insertOrUpdateFTS: vi.fn(async (_record: any) => undefined),
-    batchInsertOrUpdateFTS: vi.fn(async (_rows: any) => undefined),
-  },
-  groupMessageMapper: {
-    insertOrUpdate: vi.fn(async (_record: any) => undefined),
-    insertOrUpdateFTS: vi.fn(async (_record: any) => undefined),
-    batchInsertOrUpdateFTS: vi.fn(async (_rows: any) => undefined),
-  },
-  chatsMapper: { updateById: vi.fn(async () => undefined) },
+const { currentChat, wsSend, wsTrack } = vi.hoisted(() => ({
   currentChat: { value: null as any },
   wsSend: vi.fn(),
   wsTrack: vi.fn((_requestId: string) => Promise.resolve({ requestId: _requestId }) as Promise<any>),
 }));
 
 vi.mock("@/api/index", () => ({ default: {} }));
-vi.mock("@/database", () => ({ useMappers: () => ({ singleMessageMapper, groupMessageMapper, chatsMapper }) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock("@/hooks/useChatInput", () => ({ useChatInput: () => ({ buildMessagePreview: () => ({ html: "", plainText: "", originalText: "" }) }) }));
 vi.mock("@/hooks/useCrypto", () => ({ default: () => ({ md5: vi.fn() }) }));
 vi.mock("@/hooks/useFile", () => ({
@@ -39,7 +28,7 @@ vi.mock("@/hooks/useLogger", () => {
   };
   return { logger, useLogger: () => logger };
 });
-vi.mock("@/hooks/useWebSocketWorker", () => ({ useWebSocketWorker: () => ({ send: wsSend, state: { status: "open" } }) }));
+vi.mock("@/netcore/useWsClient", () => ({ useWsClient: () => ({ send: wsSend, state: { status: "open" } }) }));
 vi.mock("@/hooks/useWsRequest", () => ({ useWsRequest: () => ({ track: wsTrack, resolve: vi.fn(), reject: vi.fn() }) }));
 vi.mock("@/utils/Storage", () => ({ storage: { get: () => "10001", set: vi.fn() } }));
 vi.mock("./chat", () => ({
@@ -59,17 +48,6 @@ const GROUP = "20001";
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
-const singleMessage = () => ({
-  messageId: "m-single-1",
-  fromId: PEER,
-  toId: OWNER,
-  messageType: MessageType.SINGLE_MESSAGE.code,
-  messageContentType: MessageContentType.TEXT.code,
-  messageBody: { text: "hi" },
-  messageTime: 1710000000000,
-  sequence: 1,
-}) as any;
-
 const groupMessage = () => ({
   messageId: "m-group-1",
   fromId: PEER,
@@ -81,85 +59,8 @@ const groupMessage = () => ({
   sequence: 2,
 }) as any;
 
-/**
- * 群操作消息：信封码是 1005，但 body 里的 messageType 是 1001（GROUP_MESSAGE），
- * 语义上属于群消息，必须落<b>群</b>消息表。
- */
-const groupOperationMessage = () => ({
-  messageId: "m-group-op-1",
-  fromId: PEER,
-  groupId: GROUP,
-  messageType: MessageType.GROUP_MESSAGE.code,
-  messageContentType: MessageContentType.GROUP_OPERATION.code,
-  messageBody: {
-    operationType: MessageContentType.DEMOTE_FROM_ADMIN.code,
-    groupId: GROUP,
-    operatorId: PEER,
-    operationTime: 1710000000000,
-    description: "\"张三\" 将 \"李四\" 取消管理员",
-  },
-  messageTime: 1710000000000,
-  sequence: 3,
-}) as any;
-
-describe("message store · handleCreateMessage 落表路由", () => {
-  beforeEach(() => {
-    setActivePinia(createPinia());
-    vi.clearAllMocks();
-    currentChat.value = null;
-  });
-
-  it("单聊消息落单聊表", async () => {
-    const store = useMessageStore();
-
-    store.handleCreateMessage(PEER, singleMessage(), MessageType.SINGLE_MESSAGE.code);
-    await flush();
-
-    expect(singleMessageMapper.insertOrUpdate).toHaveBeenCalledOnce();
-    expect(groupMessageMapper.insertOrUpdate).not.toHaveBeenCalled();
-  });
-
-  it("群聊消息落群消息表", async () => {
-    const store = useMessageStore();
-
-    store.handleCreateMessage(GROUP, groupMessage(), MessageType.GROUP_MESSAGE.code);
-    await flush();
-
-    expect(groupMessageMapper.insertOrUpdate).toHaveBeenCalledOnce();
-    expect(singleMessageMapper.insertOrUpdate).not.toHaveBeenCalled();
-  });
-
-  // 回归：群操作以信封码 1005 分发，若按该码选表会误写单聊表。
-  // 路由须依据消息自身语义（messageType=GROUP_MESSAGE / 带 groupId）。
-  it("群操作消息（信封码 1005）必须落群消息表，不得误写单聊表", async () => {
-    const store = useMessageStore();
-
-    store.handleCreateMessage(GROUP, groupOperationMessage(), MessageType.GROUP_OPERATION.code);
-    await flush();
-
-    expect(groupMessageMapper.insertOrUpdate).toHaveBeenCalledOnce();
-    expect(singleMessageMapper.insertOrUpdate).not.toHaveBeenCalled();
-
-    const record = groupMessageMapper.insertOrUpdate.mock.calls[0][0] as any;
-    expect(record.groupId).toBe(GROUP);
-    expect(record.messageContentType).toBe(MessageContentType.GROUP_OPERATION.code);
-  });
-
-  // 强化：上一条 fixture 的 body.messageType 恰好是 1001，即便没有路由修复也会落群表。
-  // 这里让 messageType 就是信封码 1005（旧逻辑只认 ===1001，会把它误判成单聊），
-  // 真正压住「按消息语义(groupId / GROUP_OPERATION)选表」这条修复。
-  it("messageType 为信封码 1005 时仍按 groupId 落群消息表（旧逻辑会误写单聊表）", async () => {
-    const store = useMessageStore();
-    const msg = { ...groupOperationMessage(), messageType: MessageType.GROUP_OPERATION.code };
-
-    store.handleCreateMessage(GROUP, msg, MessageType.GROUP_OPERATION.code);
-    await flush();
-
-    expect(groupMessageMapper.insertOrUpdate).toHaveBeenCalledOnce();
-    expect(singleMessageMapper.insertOrUpdate).not.toHaveBeenCalled();
-    expect((groupMessageMapper.insertOrUpdate.mock.calls[0][0] as any).groupId).toBe(GROUP);
-  });
-});
+// 落库路由（单聊/群聊/群操作选表、messageId 幂等）已迁至 Rust 数据核，
+// 由 src-tauri/src/data/message.rs 的单测覆盖；前端不再落库，故此处不再断言 mapper 写入。
 
 describe("message store · 内存列表插入", () => {
   beforeEach(() => {
@@ -178,7 +79,7 @@ describe("message store · 内存列表插入", () => {
     expect(store.messageList[0].messageId).toBe("m-group-1");
   });
 
-  it("消息不属于当前会话时只落库、不进内存列表", async () => {
+  it("消息不属于当前会话时不进内存列表（落库由 Rust 数据核负责）", async () => {
     currentChat.value = { toId: "other", chatType: MessageType.GROUP_MESSAGE.code };
     const store = useMessageStore();
 
@@ -186,7 +87,6 @@ describe("message store · 内存列表插入", () => {
     await flush();
 
     expect(store.messageList).toHaveLength(0);
-    expect(groupMessageMapper.insertOrUpdate).toHaveBeenCalledOnce();
   });
 
   it("同一 messageId 重复投递不产生重复项（幂等）", async () => {
@@ -247,7 +147,6 @@ describe("message store · 乐观插入", () => {
 
     await pending;
     await flush();
-    expect(singleMessageMapper.insertOrUpdate).not.toHaveBeenCalled();
   });
 
   it("收到 ACK_RESP 后占位转为 sent", async () => {
@@ -269,7 +168,7 @@ describe("message store · 乐观插入", () => {
     expect(store.messageList[0].sendStatus).toBe("failed");
   });
 
-  it("下行回包按 messageTempId 认领占位：仍是一条，回填真实 messageId/sequence 并落库一次", async () => {
+  it("下行回包按 messageTempId 认领占位：仍是一条，回填真实 messageId/sequence", async () => {
     const store = useMessageStore();
     const payload = store.buildFormPayload({ text: "hi" }, chat(), MessageContentType.TEXT.code);
     await store.sendSingle(payload, chat());
@@ -281,7 +180,6 @@ describe("message store · 乐观插入", () => {
     expect(store.messageList[0].messageId).toBe("90001");
     expect(store.messageList[0].sequence).toBe(7);
     expect(store.messageList[0].sendStatus).toBe("sent");
-    expect(singleMessageMapper.insertOrUpdate).toHaveBeenCalledOnce();
   });
 
   // 回执可能晚于下行回包：消息此时确已送达，迟到的超时/失败不得把它改回 failed

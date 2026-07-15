@@ -1,5 +1,0 @@
-<SQLStore className="Friends">
-    <SQL name="findLast">
-        SELECT * from friends ORDER BY sequence desc limit 1
-    </SQL>
-</SQLStore>

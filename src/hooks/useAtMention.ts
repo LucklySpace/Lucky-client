@@ -235,7 +235,8 @@ export function useAtMention(options: UseAtMentionOptions) {
     const editor = getEditor();
 
     if (!node || !editor) {
-      return { success: false, isAll: false, userId: "", name: "" };
+      // 状态节点丢失（如编辑器 blur 触发 DOM normalize）→ 按当前光标兜底插入
+      return insertAtTagAtCursor(user);
     }
 
     const endIndex = state.endIndex || 0;
@@ -253,7 +254,8 @@ export function useAtMention(options: UseAtMentionOptions) {
 
     const parent = node.parentNode;
     if (!parent) {
-      return { success: false, isAll: false, userId: "", name: "" };
+      // 保存的文本节点已脱离 DOM（blur normalize 合并节点）→ 按当前光标兜底插入
+      return insertAtTagAtCursor(user);
     }
 
     // 插入节点：替换原文本节点

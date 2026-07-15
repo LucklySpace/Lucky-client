@@ -1,17 +1,13 @@
 import type Chats from "@/database/entity/Chats";
 import type Friends from "@/database/entity/Friends";
 import type GroupMembers from "@/database/entity/GroupMembers";
-import type GroupMessage from "@/database/entity/GroupMessage";
 import type Groups from "@/database/entity/Groups";
-import type SingleMessage from "@/database/entity/SingleMessage";
 import type { ChatSessionResponse } from "@/types/chat";
 import type {
   FriendProfileVo,
   GroupSummaryVo,
-  MessageRecordVo,
 } from "@/types/apiVo";
 import type { GroupMember } from "@/types/group";
-import { parseMessageBody, serializeMessageBody, type ChatMessage } from "@/models/chatMessage";
 
 const str = (v: unknown): string => (v == null || v === "" ? "" : String(v));
 const num = (v: unknown, fallback = 0): number => {
@@ -207,113 +203,4 @@ export function toChatEntities(
   return list
     .map(item => toChatEntity(item, formatPreview?.(item as Record<string, unknown>)))
     .filter(r => r.chatId);
-}
-
-export type MessagePersistContext = {
-  ownerId: string | number;
-  /** 会话类型：MessageType.SINGLE_MESSAGE / GROUP_MESSAGE */
-  messageTypeCode: number;
-  toId?: string | number;
-  groupId?: string | number;
-};
-
-// ==================== 历史 HTTP（MessageRecordVo）→ DB 实体 ====================
-// 历史接口消息体字段为 message；单/群方向的对端由 ctx 提供（历史按会话查询）。
-
-/** MessageRecordVo → single_message */
-export function singleEntityFromHistory(vo: MessageRecordVo, ctx: MessagePersistContext): Partial<SingleMessage> {
-  if (vo.messageId == null) return {};
-  // 历史接口只回 fromId、不回 toId（会话式存储对端隐含）。私聊消息是双向的，对端须按方向推导：
-  // 自己发的 → toId=对端(ctx.toId)；对方发的 → toId=自己(ctx.ownerId)。若恒写成 ctx.toId，
-  // 对方发来的历史会存成 (from=对端, to=对端)，被 findMessage/getMaxSequence 的双向匹配全部漏掉 → 读不出来。
-  const fromId = str(vo.fromId);
-  const ownerId = str(ctx.ownerId);
-  const toId = fromId === ownerId ? str(ctx.toId) : ownerId;
-  return {
-    messageId: str(vo.messageId),
-    fromId,
-    toId,
-    ownerId,
-    messageBody: serializeMessageBody(parseMessageBody(vo.message)),
-    messageContentType: num(vo.messageContentType),
-    messageTime: toMessageTimeMillis(vo.messageTime),
-    messageType: num(ctx.messageTypeCode),
-    readStatus: 0,
-    sequence: num(vo.sequence, 0),
-    extra: vo.extra != null ? serializeMessageBody(parseMessageBody(vo.extra)) : undefined,
-  };
-}
-
-/** MessageRecordVo → group_message */
-export function groupEntityFromHistory(vo: MessageRecordVo, ctx: MessagePersistContext): Partial<GroupMessage> {
-  if (vo.messageId == null) return {};
-  return {
-    messageId: str(vo.messageId),
-    fromId: str(vo.fromId),
-    groupId: str(ctx.groupId),
-    ownerId: str(ctx.ownerId),
-    messageBody: serializeMessageBody(parseMessageBody(vo.message)),
-    messageContentType: num(vo.messageContentType),
-    messageTime: toMessageTimeMillis(vo.messageTime),
-    messageType: num(ctx.messageTypeCode),
-    readStatus: 0,
-    sequence: num(vo.sequence, 0),
-    extra: vo.extra != null ? serializeMessageBody(parseMessageBody(vo.extra)) : undefined,
-  };
-}
-
-export function singleEntitiesFromHistory(list: MessageRecordVo[], ctx: MessagePersistContext): Partial<SingleMessage>[] {
-  return list.map(vo => singleEntityFromHistory(vo, ctx)).filter(r => r.messageId);
-}
-
-export function groupEntitiesFromHistory(list: MessageRecordVo[], ctx: MessagePersistContext): Partial<GroupMessage>[] {
-  return list.map(vo => groupEntityFromHistory(vo, ctx)).filter(r => r.messageId);
-}
-
-// ==================== 规范模型（ChatMessage）→ DB 实体 ====================
-// 实时消息经 normalizeMessage 归一为 ChatMessage 后落库；messageBody 已是对象，序列化一次。
-
-/** ChatMessage → single_message */
-export function singleEntityFromCanonical(msg: ChatMessage): Partial<SingleMessage> {
-  return {
-    messageId: str(msg.messageId),
-    fromId: str(msg.fromId),
-    toId: str(msg.toId),
-    ownerId: str(msg.ownerId),
-    messageBody: serializeMessageBody(msg.messageBody),
-    messageContentType: num(msg.messageContentType),
-    messageTime: toMessageTimeMillis(msg.messageTime),
-    messageType: num(msg.messageType),
-    readStatus: num(msg.readStatus, 0),
-    sequence: num(msg.sequence, 0),
-    extra: msg.extra != null ? serializeMessageBody(msg.extra) : undefined,
-  };
-}
-
-/** ChatMessage → group_message */
-export function groupEntityFromCanonical(msg: ChatMessage): Partial<GroupMessage> {
-  return {
-    messageId: str(msg.messageId),
-    fromId: str(msg.fromId),
-    groupId: str(msg.groupId),
-    ownerId: str(msg.ownerId),
-    messageBody: serializeMessageBody(msg.messageBody),
-    messageContentType: num(msg.messageContentType),
-    messageTime: toMessageTimeMillis(msg.messageTime),
-    messageType: num(msg.messageType),
-    readStatus: num(msg.readStatus, 0),
-    sequence: num(msg.sequence, 0),
-    extra: msg.extra != null ? serializeMessageBody(msg.extra) : undefined,
-  };
-}
-
-/** FTS 索引用：从已落库的 messageBody JSON 提取纯文本 */
-export function messageBodyTextForFts(messageBody: string | undefined): string | undefined {
-  if (!messageBody) return undefined;
-  try {
-    const parsed = JSON.parse(messageBody) as { text?: string };
-    return typeof parsed?.text === "string" ? parsed.text : undefined;
-  } catch {
-    return undefined;
-  }
 }

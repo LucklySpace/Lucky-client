@@ -1,69 +1,71 @@
 <template>
-  <div class="meeting-root" role="application">
-      <div
-:style="{ backgroundColor: showControls ? '#eee' : 'transparent' }" class="video-call-header"
-        data-tauri-drag-region role="region">
-        <System v-if="!isMacPlatform" @handleClose="handUp" />
-      </div>
+  <div class="meeting" role="application" @mousemove="onUserActivity" @mouseleave="onUserLeave">
+    <MeetingHeader :elapsedLabel="elapsedLabel" :count="orderedParticipants.length" :layout="layout"
+      :connectionState="connectionState" :isMac="isMacPlatform" @toggleLayout="toggleLayout"
+      @openPeople="openPanel('people')" @hangUp="handUp" />
 
-    <el-container class="meeting-page" @mouseenter="onUserEnter" @mouseleave="onUserLeave" @mousemove="onUserActivity">
-      <!-- 视频区 -->
-      <el-main class="video-section">
-        <VideoGrid :id="userStore.userId" :participants="participantsMap" :setRef="setRef" />
-      </el-main>
+    <main class="meeting__body">
+      <section class="meeting__stage" @mouseenter="onUserEnter">
+        <VideoStage :participants="orderedParticipants" :currUserId="currUserId" :layout="layout"
+          :pinnedId="pinnedId" :spotlightId="spotlightId" :levels="levels" :speaking="speaking" :setRef="setRef"
+          @togglePin="togglePin" />
 
-      <!-- 小屏遮罩（仅在移动/窄屏且侧栏展开时显示） -->
-      <div
-v-if="isMobile" :class="['chat-backdrop', { 'is-open': !isChatCollapsed }]" aria-hidden="true"
-        @click="toggleChat && toggleChat()"></div>
+        <transition name="controls-fade">
+          <ControlsBar v-show="showControls" :isMuted="isMuted" :isVideoOff="isVideoOff"
+            :isScreenSharing="isScreenSharing" :isFullscreen="isFullscreen" :activePanel="activePanel"
+            :unreadCount="unreadCount" @toggleMute="toggleMute" @toggleVideo="toggleVideo" @toggleScreen="toggleScreen"
+            @toggleFullscreen="toggleFullscreen" @openPanel="openPanel" @hangUp="handUp"
+            @mouseenter="onControlsEnter" @mouseleave="onControlsLeave" />
+        </transition>
+      </section>
 
-      <!-- 聊天侧栏（响应式：大屏是常规 aside；小屏是抽屉） -->
-      <el-aside
-:class="['chat-section', { 'chat-drawer': isMobile, open: !isChatCollapsed }]"
-        :style="{ display: isChatCollapsed && !isMobile ? 'none' : '' }">
-        <ChatPanel
-v-model:newMessage="newMessage" :messages="messages" :participants="participantsMap"
-          :userId="userStore.userId" @sendMessage="sendMessage" />
-      </el-aside>
-
-      <!-- 底部控制栏 -->
-      <transition name="fade-up">
-        <ControlsBar
-v-show="showControls" :isChatCollapsed="isChatCollapsed" :isMuted="isMuted"
-          :isVideoOff="isVideoOff" @toggleMute="toggleMute" @toggleVideo="toggleVideo" @hangUp="handUp"
-          @toggleChat="toggleChat" @mouseenter="onControlsEnter" @mouseleave="onControlsLeave" />
+      <transition name="panel-slide">
+        <SidePanel v-if="activePanel" :active="activePanel" :messages="messages" :participants="orderedParticipants"
+          :participantsMap="participantsMap" :speaking="speaking" :userId="currUserId" :newMessage="newMessage"
+          :unreadCount="unreadCount" @switch="openPanelDirect" @close="activePanel = null" @sendMessage="sendMessage"
+          @update:newMessage="newMessage = $event" />
       </transition>
-    </el-container>
+    </main>
   </div>
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed } from "vue";
 import { useCallStore } from "@/store/modules/call";
 import { useUserStore } from "@/store/modules/user";
 import { useSystemClose } from "@/hooks/useSystem";
-import VideoGrid from "./components/VideoGrid.vue";
-import ChatPanel from "./components/ChatPanel.vue";
+import useMeeting, { type MeetingPanel } from "./services/useMeeting";
+import MeetingHeader from "./components/MeetingHeader.vue";
+import VideoStage from "./components/VideoStage.vue";
 import ControlsBar from "./components/ControlsBar.vue";
-import System from "@/components/System/index.vue";
-import useMeeting from "./services/useMeeting";
+import SidePanel from "./components/SidePanel.vue";
 
 const callStore = useCallStore();
 const userStore = useUserStore();
 const { currPlatform } = useSystemClose();
 const isMacPlatform = computed(() => currPlatform === "macos" || currPlatform === "ios");
 
-const meeting = useMeeting({ callStore, userStore });
-
 const {
-  setRef,
+  currUserId,
+  participantsMap,
+  orderedParticipants,
   messages,
   newMessage,
-  participantsMap,
-  isChatCollapsed,
+  unreadCount,
+  activePanel,
+  layout,
+  pinnedId,
+  spotlightId,
+  levels,
+  speaking,
+  connectionState,
+  elapsedLabel,
+  isFullscreen,
   showControls,
   isMuted,
   isVideoOff,
+  isScreenSharing,
+  setRef,
   onUserActivity,
   onUserEnter,
   onUserLeave,
@@ -71,156 +73,67 @@ const {
   onControlsLeave,
   toggleMute,
   toggleVideo,
-  toggleChat,
+  toggleScreen,
+  toggleLayout,
+  togglePin,
+  toggleFullscreen,
+  openPanel,
   sendMessage,
   handUp
-} = meeting;
+} = useMeeting({ callStore, userStore });
 
-/**
- * 响应式判断是否为移动/窄屏（阈值可调）
- * - isMobile: true 时侧栏变成抽屉覆盖模式
- */
-const mobileBreakpoint = 900; // px，按需调整
-const isMobile = ref(window.innerWidth <= mobileBreakpoint);
-
-const onResize = () => {
-  isMobile.value = window.innerWidth <= mobileBreakpoint;
-};
-
-onMounted(() => {
-  window.addEventListener("resize", onResize, { passive: true });
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener("resize", onResize);
-});
+/** 面板内的 Tab 切换：直接切到目标 Tab，而不是 openPanel 的"再点一次收起"语义。 */
+function openPanelDirect(panel: Exclude<MeetingPanel, null>) {
+  if (activePanel.value !== panel) openPanel(panel);
+}
 </script>
 
 <style lang="scss" scoped>
-/* 保留你原有的变量与样式，上面略去未改动的部分 */
-$header-height: 36px;
-$video-bg: #111217;
-$video-card-bg: #22242a;
-$chat-bg: #2a2a2c;
-$primary-color: #1677ff;
-$danger-color: #e05b5b;
-$btn-size: 56px;
-$btn-bg: rgba(255, 255, 255, 0.06);
-$btn-shadow: 0 6px 18px rgba(3, 8, 15, 0.45);
-$control-z: 1200;
-
-/* 根容器，确保全屏高度 */
-.meeting-root {
+.meeting {
   width: 100%;
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background: $video-bg;
-  color: #fff;
+  background: #101114;
+  color: #e8eaed;
+  overflow: hidden;
   box-sizing: border-box;
 }
 
-.video-call-header {
-  position: relative;
-  height: $header-height;
-  flex: 0 0 $header-height;
-}
-
-.meeting-page {
-  height: calc(100vh - #{$header-height});
+.meeting__body {
+  flex: 1 1 auto;
   min-height: 0;
-}
-
-/* 侧栏：响应式宽度与抽屉样式 */
-.chat-section {
-  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  padding: 12px;
-  gap: 12px;
+}
 
-  /* 动态宽度：最小 260px，首选 28vw，最大 420px */
-  width: clamp(260px, 28vw, 420px);
-  min-width: 260px;
-  max-width: 420px;
-
-  background: $chat-bg;
-  border-left: 1px solid rgba(0, 0, 0, 0.06);
+.meeting__stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
-  /* 允许内部滚动 */
-
-  /* 内部滚动容器（ChatPanel 内部也应使用 overflow-y:auto） */
-  &>* {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-  }
 }
 
-/* 小屏时改为抽屉（覆盖在右侧） */
-.chat-drawer {
-  position: fixed;
-  top: $header-height;
-  right: 0;
-  height: calc(100vh - #{$header-height});
-  width: min(86vw, 420px);
-  /* 小屏抽屉占屏宽比 */
-  max-width: 420px;
-  min-width: 260px;
-
-  transform: translateX(100%);
-  transition: transform 240ms ease, box-shadow 200ms ease;
-  z-index: 1300;
-  box-shadow: -8px 0 24px rgba(2, 6, 23, 0.6);
-  border-left: none;
-  background: $chat-bg;
-  padding: 12px;
-
-  /* 当 open 时滑入 */
-  &.open {
-    transform: translateX(0);
-  }
-
-  /* 确保内部可滚动 */
-  &>* {
-    height: 100%;
-    overflow-y: auto;
-  }
+/* 控制栏淡入淡出（自动隐藏） */
+.controls-fade-enter-active,
+.controls-fade-leave-active {
+  transition: opacity 200ms ease, transform 200ms ease;
 }
 
-/* 半透明遮罩（仅在移动/窄屏且侧栏打开时显示） */
-.chat-backdrop {
-  position: fixed;
-  inset: $header-height 0 0 0;
-  /* 从 header 下方开始覆盖 */
-  background: rgba(0, 0, 0, 0);
-  z-index: 1200;
-  pointer-events: none;
-  transition: background 240ms ease;
-
-  &.is-open {
-    background: rgba(0, 0, 0, 0.36);
-    pointer-events: auto;
-  }
+.controls-fade-enter-from,
+.controls-fade-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 12px);
 }
 
-/* 在中等屏上强制最小宽度，避免内容挤压 */
-@media (max-width: 1200px) {
-  .chat-section {
-    width: clamp(260px, 34vw, 380px);
-  }
+/* 侧栏滑入 */
+.panel-slide-enter-active,
+.panel-slide-leave-active {
+  transition: transform 220ms ease, opacity 220ms ease;
 }
 
-/* 更窄屏幕时隐藏为抽屉（已通过 isMobile 控制类，不全依赖 CSS） */
-@media (max-width: 900px) {
-  .chat-section {
-    /* 在窄屏时，默认用抽屉样式（class .chat-drawer 将生效） */
-    display: block;
-  }
-}
-
-/* 一些小优化：确保 video-section 在有侧栏时不会被压扁太小 */
-.video-section {
-  min-width: 300px;
+.panel-slide-enter-from,
+.panel-slide-leave-to {
+  transform: translateX(16px);
+  opacity: 0;
 }
 </style>

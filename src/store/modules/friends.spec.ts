@@ -3,29 +3,18 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { api, friendsMapper, groupsMapper } = vi.hoisted(() => ({
-  api: {
-    GetNewFriends: vi.fn(),
-    GetGroups: vi.fn(),
-    GetContacts: vi.fn(),
-  },
-  friendsMapper: {
-    findLast: vi.fn(async (): Promise<any[]> => [{ sequence: 0 }]),
-    batchInsertOrUpdate: vi.fn(async () => undefined),
-    batchInsertOrUpdateFTS: vi.fn(async () => undefined),
-    selectList: vi.fn(async (): Promise<any[]> => []),
-  },
-  groupsMapper: {
-    batchInsertOrUpdate: vi.fn(async () => undefined),
-    batchInsertOrUpdateFTS: vi.fn(async () => undefined),
-    selectList: vi.fn(async (): Promise<any[]> => []),
-    deleteById: vi.fn(async () => undefined),
-    deleteFTSById: vi.fn(async () => undefined),
-  },
-}));
+// 数据层已迁 Rust 数据核：以按命令名分发的 invoke 桩替代 mapper（invokeReturns 配置各读命令返回）
+const { api, invoke, invokeReturns } = vi.hoisted(() => {
+  const invokeReturns: Record<string, any> = {};
+  return {
+    api: { GetNewFriends: vi.fn(), GetGroups: vi.fn(), GetContacts: vi.fn() },
+    invoke: vi.fn(async (cmd: string) => invokeReturns[cmd]),
+    invokeReturns,
+  };
+});
 
 vi.mock("@/api/index", () => ({ default: api }));
-vi.mock("@/database", () => ({ useMappers: () => ({ friendsMapper, groupsMapper }) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/database/sync/toEntity", () => ({
   toFriendEntities: (_owner: string, list: unknown[]) => list,
   toGroupEntities: (list: unknown[]) => list,
@@ -50,8 +39,9 @@ describe("friends store 列表加载", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
-    friendsMapper.findLast.mockResolvedValue([{ sequence: 0 }]);
-    groupsMapper.selectList.mockResolvedValue([]);
+    invokeReturns.friend_last = { sequence: 0 };
+    invokeReturns.friend_list = [];
+    invokeReturns.group_list = [];
   });
 
   describe("loadNewFriends（好友申请，全量快照）", () => {
@@ -97,36 +87,36 @@ describe("friends store 列表加载", () => {
     it("以服务端快照 upsert，并删除本地多余的群（退群/解散/被踢的被动方）", async () => {
       api.GetGroups.mockResolvedValue([{ groupId: "g1" }]);
       // 本地还残留 g2（服务端已无）
-      groupsMapper.selectList.mockResolvedValue([{ groupId: "g1" }, { groupId: "g2" }]);
+      invokeReturns.group_list = [{ groupId: "g1" }, { groupId: "g2" }];
       const store = useFriendsStore();
 
       await store.loadGroups();
 
-      expect(groupsMapper.batchInsertOrUpdate).toHaveBeenCalledOnce();
-      expect(groupsMapper.deleteById).toHaveBeenCalledExactlyOnceWith("g2", "groupId");
-      expect(groupsMapper.deleteFTSById).toHaveBeenCalledWith("g2");
+      expect(invoke).toHaveBeenCalledWith("group_upsert_batch", expect.objectContaining({ groups: expect.any(Array) }));
+      expect(invoke).toHaveBeenCalledWith("group_delete", expect.objectContaining({ groupId: "g2" }));
+      expect(invoke).not.toHaveBeenCalledWith("group_delete", expect.objectContaining({ groupId: "g1" }));
     });
 
     // 回归：空数组是权威的「一个群都没有」，旧代码 early-return 导致退出最后一个群后列表不清空。
     it("返回空数组时删除所有本地群，且不再 upsert", async () => {
       api.GetGroups.mockResolvedValue([]);
-      groupsMapper.selectList.mockResolvedValue([{ groupId: "g1" }]);
+      invokeReturns.group_list = [{ groupId: "g1" }];
       const store = useFriendsStore();
 
       await store.loadGroups();
 
-      expect(groupsMapper.batchInsertOrUpdate).not.toHaveBeenCalled();
-      expect(groupsMapper.deleteById).toHaveBeenCalledExactlyOnceWith("g1", "groupId");
+      expect(invoke).not.toHaveBeenCalledWith("group_upsert_batch", expect.anything());
+      expect(invoke).toHaveBeenCalledWith("group_delete", expect.objectContaining({ groupId: "g1" }));
     });
 
     it("响应非数组时跳过，不做任何删除", async () => {
       api.GetGroups.mockResolvedValue(null);
-      groupsMapper.selectList.mockResolvedValue([{ groupId: "g1" }]);
+      invokeReturns.group_list = [{ groupId: "g1" }];
       const store = useFriendsStore();
 
       await store.loadGroups();
 
-      expect(groupsMapper.deleteById).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalledWith("group_delete", expect.anything());
     });
   });
 

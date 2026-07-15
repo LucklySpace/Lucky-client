@@ -474,7 +474,10 @@ const handleSend = async () => {
     }
   }
 
-  await messageStore.handleSendMessage(parts);
+  // 乐观清空：消息已乐观进列表（sending 态），输入框立即清空，不阻塞等待 ACK 回执。
+  // 发送成败由列表条目状态反映（失败可重发），避免「等 ACK/超时」期间输入框迟迟不清。
+  const chatId = chatStore.currentChat?.chatId;
+  void messageStore.handleSendMessage(parts);
   log.prettyInfo("input", "发送消息", parts);
 
   // 清理编辑器和文件队列
@@ -485,7 +488,6 @@ const handleSend = async () => {
   cancelReply(); // 清除引用消息
 
   // 清除草稿
-  const chatId = chatStore.currentChat?.chatId;
   if (chatId) editor.clearDraft(chatId);
 };
 

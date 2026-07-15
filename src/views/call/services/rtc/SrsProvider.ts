@@ -1,4 +1,6 @@
 import { logger } from "@/hooks/useLogger";
+import { VoiceProcessor } from "@/views/call/services/audio/VoiceProcessor";
+import { buildAudioConstraints, buildVideoConstraints } from "@/views/call/services/audio/voiceCapture";
 import {
   RtcEmitter,
   type MediaSession,
@@ -60,6 +62,9 @@ export class SrsProvider implements RtcProvider {
   private localVideo: HTMLVideoElement | null = null;
   private screenTrack: MediaStreamTrack | null = null;
   private cameraTrack: MediaStreamTrack | null = null;
+  /** 人声处理链，以及被它替换出 localStream 的原始麦克风轨道（仍在采集，需单独管生命周期）。 */
+  private voiceProcessor: VoiceProcessor | null = null;
+  private rawAudioTrack: MediaStreamTrack | null = null;
   /** 期望订阅的对端集合（花名册意图），与实际 {@link subscriptions} 分离，供重试判定"是否还该重试"。 */
   private readonly wanted = new Set<string>();
   /** identity -> 活跃订阅连接 */
@@ -76,10 +81,12 @@ export class SrsProvider implements RtcProvider {
     this.srs = session.srs;
     this.selfId = session.identity;
 
+    // 采集侧原生 3A（AEC/NS/AGC）+ 单声道人声约束，而不是裸 `audio: true`
     this.localStream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: opts?.video ?? true,
+      audio: buildAudioConstraints(),
+      video: opts?.video === false ? false : buildVideoConstraints(),
     });
+    this.applyVoiceProcessing();
     this.cameraTrack = this.localStream.getVideoTracks()[0] ?? null;
     this.attachLocalVideo(opts?.localVideo ?? null);
 
@@ -249,6 +256,11 @@ export class SrsProvider implements RtcProvider {
     for (const track of this.localStream?.getAudioTracks() ?? []) {
       track.enabled = enabled;
     }
+    // 原始麦克风轨道已被处理后的轨道替换出 localStream，但它还在采集——静音时也要停下来，
+    // 否则系统的麦克风指示灯一直亮着（用户会以为在偷录）
+    if (this.rawAudioTrack) {
+      this.rawAudioTrack.enabled = enabled;
+    }
   }
 
   async setCameraEnabled(enabled: boolean): Promise<void> {
@@ -267,8 +279,11 @@ export class SrsProvider implements RtcProvider {
       this.screenTrack = display.getVideoTracks()[0] ?? null;
       if (this.screenTrack) {
         await sender.replaceTrack(this.screenTrack);
-        // 屏幕共享被系统结束时自动切回摄像头
-        this.screenTrack.onended = () => void this.setScreenEnabled(false);
+        // 屏幕共享被系统结束时自动切回摄像头，并通知上层同步 UI 状态
+        this.screenTrack.onended = () => {
+          void this.setScreenEnabled(false);
+          this.emitter.emit("screenShareEnded");
+        };
       }
     } else {
       this.screenTrack?.stop();
@@ -279,11 +294,20 @@ export class SrsProvider implements RtcProvider {
 
   attachLocalVideo(video?: HTMLVideoElement | null): void {
     this.localVideo = video ?? this.localVideo;
-    if (this.localVideo && this.localStream) {
-      this.localVideo.muted = true;
-      this.localVideo.srcObject = this.localStream;
-      void this.localVideo.play().catch(() => {});
-    }
+    if (!this.localVideo || !this.localStream) return;
+    // 同一个流不重复挂：重设 srcObject 会让 <video> 重新加载，画面闪烁
+    if (this.localVideo.srcObject === this.localStream) return;
+    this.localVideo.muted = true;
+    this.localVideo.srcObject = this.localStream;
+    void this.localVideo.play().catch(() => {});
+  }
+
+  /**
+   * SRS 的屏幕共享是把发布中的视频轨道 replaceTrack 掉，没有独立的一路屏幕流——
+   * 所以这里返回 null，UI 会回退到"共享内容直接出现在该成员的画面里"（SRS 下本就如此）。
+   */
+  getScreenStream(): MediaStream | null {
+    return null;
   }
 
   getLocalStream(): MediaStream | null {
@@ -311,10 +335,38 @@ export class SrsProvider implements RtcProvider {
     this.publishPc = null;
     this.screenTrack?.stop();
     this.screenTrack = null;
+    this.voiceProcessor?.dispose();
+    this.voiceProcessor = null;
+    // 原始麦克风轨道不在 localStream 里（被处理后的轨道替换掉了），得单独停
+    this.rawAudioTrack?.stop();
+    this.rawAudioTrack = null;
     for (const track of this.localStream?.getTracks() ?? []) {
       track.stop();
     }
     this.localStream = null;
     this.emitter.emit("connectionState", "disconnected");
+  }
+
+  /**
+   * 用人声处理链替换掉 localStream 里的原始麦克风轨道（发布出去的就是处理后的）。
+   * 失败就保留原始轨道——采集侧原生 3A 仍在，通话不受影响。
+   */
+  private applyVoiceProcessing(): void {
+    const stream = this.localStream;
+    const raw = stream?.getAudioTracks()[0];
+    if (!stream || !raw) {
+      return;
+    }
+    try {
+      const processor = new VoiceProcessor();
+      const processed = processor.process(raw);
+      stream.removeTrack(raw);
+      stream.addTrack(processed);
+      this.voiceProcessor = processor;
+      this.rawAudioTrack = raw;
+      logger.info("call-rtc", "人声处理链已启用（高通 + 噪声门 + 压缩 + 限幅）");
+    } catch (e) {
+      logger.warn("call-rtc", "人声处理链启用失败，回退到采集侧原生降噪", e);
+    }
   }
 }

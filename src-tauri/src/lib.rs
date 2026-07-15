@@ -1,5 +1,7 @@
 mod commands;
+mod data;
 mod disk;
+mod netcore;
 mod plugin;
 mod upload;
 use jieba_rs::Jieba;
@@ -38,6 +40,10 @@ pub fn run() {
         })
         .plugin(tauri_plugin_positioner::init())
         .manage(state)
+        // netcore：隔离的原生 WS 连接内核状态（移除模块时删此行）
+        .manage(netcore::NetcoreState::default())
+        // data：Rust 本地数据核连接池（移除模块时删此行）
+        .manage(data::DataState::default())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -85,6 +91,44 @@ pub fn run() {
             plugin::commands::plugin_install_plugin,
             plugin::commands::plugin_uninstall_plugin,
             plugin::commands::plugin_get_plugin_dir_path,
+            // netcore：隔离的原生 WS 连接内核命令（移除模块时删此三行）
+            netcore::conn::netcore_start,
+            netcore::conn::netcore_stop,
+            netcore::conn::netcore_send,
+            netcore::conn::netcore_set_notify_enabled,
+            // data：消息域读命令
+            data::message::message_page,
+            data::message::message_max_sequence,
+            data::message::message_persist_history,
+            data::message::message_update,
+            data::message::message_delete,
+            data::message::message_clear_session,
+            data::message::message_clear_all,
+            data::message::message_media_urls,
+            data::message::message_search,
+            data::message::message_search_in_chat,
+            data::chat::chat_list,
+            data::chat::chat_get,
+            data::chat::chat_last,
+            data::chat::chat_upsert,
+            data::chat::chat_upsert_batch,
+            data::chat::chat_update,
+            data::chat::chat_delete,
+            data::chat::chat_clear_all_previews,
+            data::friend::friend_list,
+            data::friend::friend_last,
+            data::friend::friend_upsert_batch,
+            data::friend::friend_update,
+            data::friend::friend_delete,
+            data::group::group_list,
+            data::group::group_upsert,
+            data::group::group_upsert_batch,
+            data::group::group_delete,
+            data::group::member_by_group,
+            data::group::member_upsert,
+            data::group::member_upsert_batch,
+            data::group::member_remove,
+            data::group::member_remove_by_group,
             // upload::file_download,
         ])
         .run(tauri::generate_context!())

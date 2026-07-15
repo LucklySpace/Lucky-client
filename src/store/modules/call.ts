@@ -9,17 +9,31 @@ import {
   waitForWindowReady
 } from "@/windows/call";
 import { useChatStore } from "@/store/modules/chat";
+import { useUserStore } from "@/store/modules/user";
 import api from "@/api";
 import type { Participant } from "@/types/env";
 import { logger } from "@/hooks/useLogger";
 
 const chatStore = useChatStore();
 
+/** 带进通话窗口的本人资料快照（见 State.selfInfo）。 */
+export interface CallSelfInfo {
+  userId: string;
+  name: string;
+  avatar?: string;
+}
+
 interface State {
   friendInfo: any;
   state: number;
   calldata: any;
   roomId: string | undefined;
+  /**
+   * 本人资料快照。通话是独立 Tauri 窗口，它的 userStore 不会自动 hydrate；
+   * 主窗口在开窗前把资料放进这里（随 persist 落 localStorage 一起过去），
+   * 通话窗口据此自报真实昵称/头像，无需再调 auth 拉一次。
+   */
+  selfInfo: CallSelfInfo | null;
   layoutMode: "grid" | "speaker" | "right-list";
   participants: Participant[];
   isScreenShared: boolean;
@@ -35,6 +49,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
     state: 0,
     calldata: {},
     roomId: "",
+    selfInfo: null,
     layoutMode: "grid",
     participants: [],
     isScreenShared: false,
@@ -55,7 +70,9 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
 
       // 单聊
       if (current.chatType === MessageType.SINGLE_MESSAGE.code) {
-        this.friendInfo = current;
+        // 对端 userId 在会话对象里是 toId；friendInfo.id 是通话链路自己的口径（single/accept 都读它），
+        // 这里显式补齐，别指望会话对象上恰好挂着一个 id 字段（Chats 里根本没有）。
+        this.friendInfo = { ...current, id: String(current.toId ?? "") };
         try {
           const online = await api.GetOnline({ userId: this.friendInfo.id });
           if (!online) {
@@ -80,7 +97,17 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
 
       // 群聊
       if (current.chatType === MessageType.GROUP_MESSAGE.code) {
-        this.roomId = current.chatId;
+        // 房间号必须是**群 ID**（会话对象里是 toId），不能用 chatId：
+        // 1. chatId 是"会话"的主键，每个成员各有一行、值都不同——用它当房间号，同一个群的两个人
+        //    会进到两个不同的房间，谁也见不到谁；
+        // 2. 通话结束后 im-live 按房间号往群里发通话记录，群 ID 不对会撞 im_session 的外键
+        //    （fk_im_session_group：group_id 在 im_group_base 里不存在）。
+        const groupId = String(current.toId ?? "");
+        if (!groupId) {
+          ElMessage.error("群信息缺失，无法发起群通话");
+          return;
+        }
+        this.roomId = groupId;
         // group call: 隐藏/传参按需要
         const ok = await this._createAndReadyWindow(
           "正在通话中",
@@ -114,7 +141,8 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
 
       handlers.set(CallType.RTC_START_VIDEO_CALL.code, async () => {
         // 收到通话请求：准备 main call window（隐藏） + 弹出 accept 窗口
-        this.friendInfo = chatStore.handleGetChat(data.fromId) || {};
+        // 主叫的 userId 以来电报文为准（会话可能还没建），friendInfo.id 是通话链路统一的对端口径
+        this.friendInfo = { ...(chatStore.handleGetChat(data.fromId) ?? {}), id: String(data.fromId ?? "") };
         // const mainOk = await this._createAndReadyWindow("正在通话中", "/singlecall", { show: false });
         // if (!mainOk) {
         //   logger.warn("主通话窗口创建失败，但仍尝试显示接听窗口");
@@ -192,6 +220,23 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_REJECT.code, data: this.calldata });
     },
 
+    /**
+     * 把本人资料快照进 store，随 persist 一起带进通话窗口。
+     * 通话窗口自己的 userStore 是空的，不带过去就只能显示「用户-10001」。
+     */
+    _snapshotSelf() {
+      const userStore = useUserStore();
+      const userId = String(userStore.userId ?? "");
+      if (!userId) {
+        logger.warn("call", "开窗时拿不到本人 userId，通话窗口将回退到令牌解析");
+      }
+      this.selfInfo = {
+        userId,
+        name: userStore.userInfo?.name ?? "",
+        avatar: userStore.userInfo?.avatar
+      };
+    },
+
     /* ---------- helper: 创建并等待通话窗口准备就绪 ---------- */
     async _createAndReadyWindow(
       title: string,
@@ -199,11 +244,14 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       opts?: { show?: boolean; waitTimeoutMs?: number },
       isFullScreen: boolean = false
     ): Promise<boolean> {
+      this._snapshotSelf();
       try {
-        await CreateCallWindow(title, route, opts?.show ?? true, isFullScreen);
-        // 等待子窗口 ready，最多等待 opts.waitTimeoutMs（默认 3000）
+        // 先挂监听再建窗口：反过来的话，子窗口挂载即发的 call-ready 可能赶在监听注册之前，
+        // 事件没有回放，这一等就只能等到超时（"创建群聊通话窗口失败"）。
         const timeout = opts?.waitTimeoutMs ?? 3000;
-        await waitForWindowReady(StoresEnum.CALL, timeout);
+        const ready = waitForWindowReady(StoresEnum.CALL, timeout);
+        await CreateCallWindow(title, route, opts?.show ?? true, isFullScreen);
+        await ready;
         return true;
       } catch (err) {
         logger.error("call", "创建通话窗口失败", err);
@@ -223,7 +271,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
   persist: [
     {
       key: `${StoresEnum.CALL}_local`,
-      paths: ["friendInfo", "calldata", "roomId"],
+      paths: ["friendInfo", "calldata", "roomId", "selfInfo"],
       storage: localStorage
     },
     {

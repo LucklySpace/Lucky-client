@@ -47,13 +47,16 @@ export function parseJwtExpMs(token?: string): number | null {
 }
 
 /**
- * 解析 JWT 的 subject（用户标识）。优先 `sub`，兼容后端可能使用的 `userId`/`uid` claim。
+ * 解析 JWT 的 subject（用户标识）。优先 `sub`，兼容后端可能使用的 `userId`/`uid`/`username` claim。
  * 用作 userId 的最后兜底来源，防止 storage.userId 与令牌主体漂移（切号/刷新时尤为关键）。
+ *
+ * 注意 `username`：lucky-cloud 的 JwtUtil.createToken 把用户标识写在 `username` 里且**不签发 sub**
+ * （服务端一律用 JwtUtil.getUsername 取身份），漏掉它这个兜底就是形同虚设。
  */
 export function parseJwtSub(token?: string): string | null {
   const payload = parseJwtPayload(token);
   if (!payload) return null;
-  const raw = payload.sub ?? payload.userId ?? payload.uid;
+  const raw = payload.sub ?? payload.userId ?? payload.uid ?? payload.username;
   if (raw === null || raw === undefined) return null;
   const sub = String(raw).trim();
   return sub ? sub : null;

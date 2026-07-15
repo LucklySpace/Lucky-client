@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  hydrateStoredMessage,
   isRecalledMessage,
   normalizeMessage,
   parseMessageBody,
@@ -59,6 +60,38 @@ describe("normalizeMessage", () => {
     const m = normalizeMessage(msg, null, ctx);
     expect(m.mentionAll).toBe(true);
     expect(m.mentionedUserIds).toEqual(["10001"]);
+  });
+});
+
+describe("hydrateStoredMessage", () => {
+  it("纯信任 Rust canonical：零派生，仅归一 extra 的 null→undefined", () => {
+    // Rust 数据核已产出的完全渲染就绪 canonical（body 对象、isOwner/mention/sendStatus/name/avatar 全备）
+    const canonical = {
+      messageId: "9",
+      fromId: "10003",
+      toId: "10001",
+      ownerId: "10001",
+      messageContentType: 1,
+      messageBody: { text: "来自 Rust" },
+      messageTime: 1,
+      sequence: 7,
+      readStatus: 0,
+      messageType: 1000,
+      isOwner: false,
+      mentionAll: false,
+      mentionedUserIds: [],
+      sendStatus: "sent",
+      name: "对方", // Rust 已填充
+      avatar: "peer.png",
+      extra: null,
+    };
+    const m = hydrateStoredMessage(canonical);
+    expect(m.messageBody.text).toBe("来自 Rust"); // 原样，无二次 parse
+    expect(m.isOwner).toBe(false); // 采信 Rust
+    expect(m.sendStatus).toBe("sent");
+    expect(m.name).toBe("对方"); // 采信 Rust，前端不再派生
+    expect(m.avatar).toBe("peer.png");
+    expect(m.extra).toBeUndefined(); // null → undefined
   });
 });
 

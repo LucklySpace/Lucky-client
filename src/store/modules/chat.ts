@@ -1,7 +1,7 @@
+import { invoke } from "@tauri-apps/api/core";
 import { pickPreviewText } from "@/utils/messagePreview";
 import api from "@/api/index";
 import { Events, MessageType, StoresEnum } from "@/constants";
-import { useMappers } from "@/database";
 import { DatabaseManager } from "@/database/orm/core/DatabaseManager";
 import type Chats from "@/database/entity/Chats";
 import { toEpochMillisOrUndefined } from "@/database/sync/toEntity";
@@ -41,7 +41,7 @@ interface ChatState {
 
 export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   // ==================== 依赖 ====================
-  const { chatsMapper } = useMappers();
+  // 会话读写全走 Rust 数据核（chat_* 命令）。
   const userStore = useUserStore();
   const settingStore = useSettingStore();
   const {
@@ -165,10 +165,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
 
   const persist = (chat: Partial<Chats>) => {
     if (!chat?.chatId) return;
-    addTask(() => {
-      chatsMapper.insertOrUpdate(chat);
-      chatsMapper.insertOrUpdateFTS(chat);
-    });
+    addTask(() => invoke("chat_upsert", { ownerId: ownerId.value, chat }));
   };
 
   const emitChange = () => {
@@ -204,10 +201,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
       Object.assign(state.currentChat, patch);
     }
 
-    await chatsMapper.updateById(chatId, patch as Chats);
-    if (patch.name) {
-      await chatsMapper.insertOrUpdateFTS({ chatId, name: patch.name } as any);
-    }
+    await invoke("chat_update", { ownerId: ownerId.value, chatId, patch });
     emitChange();
     return true;
   };
@@ -233,7 +227,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     // "Database connection denied: require login and userId" 的用户可见报错。
     if (!DatabaseManager.isReady()) return;
     state.loading = true;
-    const data = await exec(() => chatsMapper.selectList(), { op: "initChat" });
+    const data = await exec(() => invoke<Chats[]>("chat_list", { ownerId: ownerId.value }), { op: "initChat" });
     if (Array.isArray(data) && data.length) {
       state.chatList = data;
       hydrateSessionIdCache(data);
@@ -278,7 +272,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     } else {
       chat = state.chatList[idx];
       // 预览统一以纯文本(originalText)存储，直接采用 DB 值，无需再反解高亮
-      const dbChat = await exec(() => chatsMapper.selectById(chat!.chatId));
+      const dbChat = await exec(() => invoke<Chats | null>("chat_get", { ownerId: ownerId.value, chatId: chat!.chatId }));
       if (dbChat) chat.message = dbChat.message ?? "";
       sortList();
     }
@@ -329,7 +323,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     state.chatList[idx].unread = unread;
     state.chatList[idx].readSeq = readSeq;
     addTask(() => {
-      chatsMapper.updateById(chat.chatId, { unread, readSeq } as Chats);
+      invoke("chat_update", { ownerId: ownerId.value, chatId: chat.chatId, patch: { unread, readSeq } });
       api.ReadChat({
         ownerId: ownerId.value,
         toId: chat.toId,
@@ -360,7 +354,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     const unread = Math.max(0, Number(payload.unread) || 0);
     chat.readSeq = nextReadSeq;
     chat.unread = unread;
-    addTask(() => chatsMapper.updateById(chat.chatId, { unread, readSeq: nextReadSeq } as Chats));
+    addTask(() => invoke("chat_update", { ownerId: ownerId.value, chatId: chat.chatId, patch: { unread, readSeq: nextReadSeq } }));
   };
 
   /** 从消息中解析会话 toId（私聊取对方 ID，群聊取群 ID） */
@@ -455,10 +449,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   const deleteChat = async (chat: Chats) => {
     const idx = findIdx(chat?.chatId);
     if (idx !== -1) {
-      addTask(async () => {
-        await chatsMapper.deleteById(chat.chatId);
-        await chatsMapper.deleteFTSById(chat.chatId);
-      });
+      addTask(() => invoke("chat_delete", { ownerId: ownerId.value, chatId: chat.chatId }));
       state.chatList.splice(idx, 1);
     }
 
@@ -488,7 +479,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
       state.chatList[idx].isTop = Number((ok as ChatSessionResponse).isTop ?? isTop);
       ingestChatSession(ok as ChatSessionResponse);
     }
-    await chatsMapper.updateById(chat.chatId, { isTop: state.chatList[idx].isTop } as Chats);
+    await invoke("chat_update", { ownerId: ownerId.value, chatId: chat.chatId, patch: { isTop: state.chatList[idx].isTop } });
     sortList();
   };
 
@@ -510,7 +501,7 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
       state.chatList[idx].isMute = Number((ok as ChatSessionResponse).isMute ?? isMute);
       ingestChatSession(ok as ChatSessionResponse);
     }
-    await chatsMapper.updateById(chat.chatId, { isMute: state.chatList[idx].isMute } as Chats);
+    await invoke("chat_update", { ownerId: ownerId.value, chatId: chat.chatId, patch: { isMute: state.chatList[idx].isMute } });
     sortList();
   };
 

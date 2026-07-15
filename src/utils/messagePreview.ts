@@ -21,6 +21,7 @@ const PREVIEW_KEY = {
   file: "pages.chat.preview.file",
   location: "pages.chat.preview.location",
   groupInvite: "pages.chat.preview.groupInvite",
+  callRecord: "pages.chat.preview.callRecord",
   unknown: "pages.chat.preview.unknown",
 } as const;
 
@@ -35,6 +36,7 @@ const CODE_TO_KIND: Readonly<Record<number, PreviewKind>> = {
   [MessageContentType.FILE.code]: "file",
   [MessageContentType.LOCATION.code]: "location",
   [MessageContentType.INVITE_TO_GROUP.code]: "groupInvite",
+  [MessageContentType.CALL_RECORD.code]: "callRecord",
 };
 
 /** 复杂消息 part 类型串 → 预览种类。 */

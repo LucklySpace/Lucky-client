@@ -86,6 +86,11 @@ export const MessageContentType = {
   // ========== 其它 / 保留 ==========
   COMPLEX: { code: 500, desc: "混合消息（多类型组合）" },
 
+  // ========== 音视频通话（600-699） ==========
+  // 通话结束后留在会话里的记录气泡，由 im-live 在房间关闭时下发（对标微信）。
+  // 通话过程中的呼叫/接听/拒绝属于实时信令（见 CallType 701-708），不落会话历史。
+  CALL_RECORD: { code: 600, desc: "通话记录" },
+
   UNKNOWN: { code: 999, desc: "未知类型（保底）" },
 } as const;
 

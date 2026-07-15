@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import api from "@/api/index";
 import {
     Events,
@@ -6,8 +7,6 @@ import {
     MessageContentType,
     StoresEnum
 } from "@/constants";
-import { useMappers } from "@/database";
-import type Chats from "@/database/entity/Chats";
 import { toGroupMemberEntities, toGroupMemberEntity, toGroupMemberMap } from "@/database/sync/toEntity";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { logger } from "@/hooks/useLogger";
@@ -44,7 +43,6 @@ export type {
 
 export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
     // ==================== 依赖 ====================
-    const { chatsMapper, groupsMapper, groupMembersMapper } = useMappers();
     const userStore = useUserStore();
 
     // ==================== 状态 ====================
@@ -83,7 +81,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
     };
 
     const loadCachedMembers = async (groupId: string): Promise<boolean> => {
-        const rows = await groupMembersMapper.findByGroupId(groupId);
+        const rows = await invoke<any[]>("member_by_group", { ownerId: ownerId.value, groupId });
         if (!rows.length) return false;
         setMemberMap(toGroupMemberMap(rows));
         return true;
@@ -92,7 +90,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
     const persistMember = (groupId: string | number, member: GroupMember | Record<string, unknown>) => {
         const row = toGroupMemberEntity(groupId, member);
         if (!row.id) return;
-        void groupMembersMapper.insertOrUpdate(row as any).catch(err => {
+        void invoke("member_upsert", { ownerId: ownerId.value, member: row }).catch(err => {
             logger.warn("group", "群成员本地缓存写入失败", err);
         });
     };
@@ -217,9 +215,9 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
 
         const members = normalizeMemberMap(unwrapGroupMembers(res));
         const rows = toGroupMemberEntities(groupId, Object.values(members));
-        await groupMembersMapper.removeByGroupId(groupId);
+        await invoke("member_remove_by_group", { ownerId: ownerId.value, groupId });
         if (rows.length) {
-            await groupMembersMapper.batchInsertOrUpdate(rows as any, undefined, 300);
+            await invoke("member_upsert_batch", { ownerId: ownerId.value, members: rows });
         }
         if (opts.activate) {
             setMemberMap(members);
@@ -327,7 +325,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             if (state.members[params.targetUserId]) {
                 delete state.members[params.targetUserId];
             }
-            await groupMembersMapper.removeMember(params.groupId, params.targetUserId);
+            await invoke("member_remove", { ownerId: ownerId.value, groupId: params.groupId, userId: params.targetUserId });
             return true;
         }
         return false;
@@ -502,11 +500,10 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
         // 更新 chats 数据库
         const chatKey = chatId ?? params.groupId;
         if (params.groupName) {
-            await chatsMapper.updateById(chatKey, { name: params.groupName } as Chats);
-            await chatsMapper.insertOrUpdateFTS({ chatId: chatKey, name: params.groupName } as any);
+            await invoke("chat_update", { ownerId: ownerId.value, chatId: chatKey, patch: { name: params.groupName } });
         }
         if (params.notification !== undefined) {
-            await chatsMapper.updateById(chatKey, { notification: params.notification } as any);
+            await invoke("chat_update", { ownerId: ownerId.value, chatId: chatKey, patch: { notification: params.notification } });
         }
 
         const groupPatch: Record<string, unknown> = { groupId: String(params.groupId) };
@@ -515,13 +512,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
         if (params.introduction) groupPatch.introduction = params.introduction;
         if (params.notification !== undefined) groupPatch.notification = params.notification;
         if (Object.keys(groupPatch).length > 1) {
-            await groupsMapper.insertOrUpdate(groupPatch as any);
-            if (params.groupName) {
-                await groupsMapper.insertOrUpdateFTS({
-                    groupId: params.groupId,
-                    groupName: params.groupName,
-                } as any);
-            }
+            await invoke("group_upsert", { ownerId: ownerId.value, group: groupPatch });
         }
 
         // 发送事件通知
@@ -624,7 +615,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
 
             // 更新数据库
             const chatKey = chatId ?? groupId;
-            await chatsMapper.updateById(chatKey, { notification } as any);
+            await invoke("chat_update", { ownerId: ownerId.value, chatId: chatKey, patch: { notification } });
 
             // 发送事件通知
             globalEventBus.emit(Events.GROUP_NOTICE_CHANGED as any, {
@@ -663,7 +654,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 if (o.targetUserId && state.members[o.targetUserId]) {
                     delete state.members[o.targetUserId];
                 }
-                if (o.targetUserId) void groupMembersMapper.removeMember(o.groupId, o.targetUserId);
+                if (o.targetUserId) void invoke("member_remove", { ownerId: ownerId.value, groupId: o.groupId, userId: o.targetUserId });
             },
             [MessageContentType.PROMOTE_TO_ADMIN.code]: (o) => {
                 if (o.targetUserId && state.members[o.targetUserId]) {
@@ -735,7 +726,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 if (state.info && state.info.groupId === o.groupId) {
                     state.info.notification = content;
                 }
-                void chatsMapper.updateById(o.groupId, { notification: content } as any);
+                void invoke("chat_update", { ownerId: ownerId.value, chatId: o.groupId, patch: { notification: content } });
                 globalEventBus.emit(Events.GROUP_NOTICE_CHANGED as any, {
                     groupId: o.groupId,
                     chatId: o.groupId,
@@ -754,7 +745,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                     state.info = null;
                     currentGroupId.value = null;
                 }
-                void groupMembersMapper.removeByGroupId(o.groupId);
+                void invoke("member_remove_by_group", { ownerId: ownerId.value, groupId: o.groupId });
             },
             [MessageContentType.JOIN_GROUP.code]: (o) => {
                 void loadMembers(o.groupId);
@@ -763,7 +754,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 if (o.targetUserId && state.members[o.targetUserId]) {
                     delete state.members[o.targetUserId];
                 }
-                if (o.targetUserId) void groupMembersMapper.removeMember(o.groupId, o.targetUserId);
+                if (o.targetUserId) void invoke("member_remove", { ownerId: ownerId.value, groupId: o.groupId, userId: o.targetUserId });
             },
         };
 
@@ -799,7 +790,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             state.members = {};
             state.info = null;
             currentGroupId.value = null;
-            await groupMembersMapper.removeByGroupId(groupId);
+            await invoke("member_remove_by_group", { ownerId: ownerId.value, groupId });
             return true;
         }
         return false;
@@ -825,7 +816,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             state.members = {};
             state.info = null;
             currentGroupId.value = null;
-            await groupMembersMapper.removeByGroupId(groupId);
+            await invoke("member_remove_by_group", { ownerId: ownerId.value, groupId });
             return true;
         }
         return false;
@@ -852,8 +843,8 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
         setMemberMap(members);
         if (currentGroupId.value) {
             const rows = toGroupMemberEntities(currentGroupId.value, Object.values(state.members));
-            void groupMembersMapper.removeByGroupId(currentGroupId.value)
-                .then(() => rows.length ? groupMembersMapper.batchInsertOrUpdate(rows as any, undefined, 300) : undefined)
+            void invoke("member_remove_by_group", { ownerId: ownerId.value, groupId: currentGroupId.value })
+                .then(() => rows.length ? invoke("member_upsert_batch", { ownerId: ownerId.value, members: rows }) : undefined)
                 .catch(err => logger.warn("group", "群成员本地缓存批量写入失败", err));
         }
     };

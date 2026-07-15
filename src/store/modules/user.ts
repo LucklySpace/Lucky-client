@@ -4,7 +4,7 @@ import defaultImg from "@/assets/avatar/default.jpg";
 import { Events, StoresEnum } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import useCrypto from "@/hooks/useCrypto";
-import { useWebSocketWorker } from "@/hooks/useWebSocketWorker";
+import { useWsClient } from "@/netcore/useWsClient";
 import router from "@/router";
 import { safeExecute, ValidationError } from "@/utils/ExceptionHandler";
 import { storage } from "@/utils/Storage";
@@ -55,7 +55,7 @@ const saveCachedProfile = (uid: string, info: UserInfo): void => {
 export const useUserStore = defineStore(StoresEnum.USER, () => {
   // 1. 核心依赖
   const { md5 } = useCrypto();
-  const { disconnect: wsDisconnect, destroy: wsDestroy, updateToken: wsUpdateToken } = useWebSocketWorker();
+  const { disconnect: wsDisconnect, destroy: wsDestroy, updateToken: wsUpdateToken } = useWsClient();
 
   // 2. 响应式状态 (State)
   // Token 仅在内存保留 AccessToken，刷新需走 TokenManager
@@ -133,7 +133,7 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
       status.value = LoginStatus.LOGGED_IN;
 
       // 3. 初始化本地数据库（需 userId 已可用）
-      await initDatabase(resolvedUserId, { deferFTS: true });
+      await initDatabase(resolvedUserId);
 
       // 4. 界面流转 (非阻塞)
       // 先加载数据，同时切换窗口，提升感知速度

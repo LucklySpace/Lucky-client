@@ -14,6 +14,9 @@ crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.2.0", features = [] }
+# netcore：纯 Rust 编译 im_connect.proto（protox 无需系统 protoc），生成 prost 绑定
+prost-build = "0.13"
+protox = "0.7"
 
 [dependencies]
 tauri = { version = "2.5.1", features = [
@@ -60,6 +63,14 @@ futures-lite = "2"
 tokio-util = { version = "0.7", features = ["compat"] }
 log = "0.4"
 notify-rust = "4.11"
+
+# --- netcore：隔离的原生 WebSocket 连接内核（可整体移除）---
+# 删除本模块时，连同 src/netcore/、build.rs 的 prost 代码生成、lib.rs 的注册一并删除即可。
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+prost = "0.13"
+prost-types = "0.13"
+# 复用与 tauri-plugin-sql 相同的 libsqlite3-sys 0.30（feature 合并为单份 sqlite，无符号冲突）
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 
 [target."cfg(not(any(target_os = \"android\", target_os = \"ios\")))".dependencies]

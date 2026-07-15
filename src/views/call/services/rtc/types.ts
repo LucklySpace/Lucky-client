@@ -36,10 +36,22 @@ export type RtcConnectionState = "connected" | "reconnecting" | "disconnected";
 export interface RtcProviderEvents {
   /** 收到某参与者的远端轨道（音/视频），stream 可直接挂到该参与者的 <video>。 */
   remoteTrack: (identity: string, stream: MediaStream, kind: string) => void;
+  /**
+   * 某参与者（含自己）的屏幕共享流变化，stream 为 null 表示共享结束。
+   *
+   * 屏幕必须是**独立的一路流**：摄像头和屏幕如果混在同一个 MediaStream 里，`<video>` 只会播
+   * 其中第一条视频轨道——共享后画面还是摄像头，得把摄像头关掉屏幕才轮得上（真实踩过的坑）。
+   */
+  screenTrack: (identity: string, stream: MediaStream | null) => void;
   /** 某参与者离开/断开，应释放其远端资源。 */
   participantLeft: (identity: string) => void;
   /** 本端连接态变化。 */
   connectionState: (state: RtcConnectionState) => void;
+  /**
+   * 本端屏幕共享结束（用户点了系统的"停止共享"，而不是点我们的按钮）。
+   * 不监听它，UI 会一直停留在"正在共享"。
+   */
+  screenShareEnded: () => void;
 }
 
 export interface RtcConnectOptions {
@@ -68,6 +80,12 @@ export interface RtcProvider {
   attachLocalVideo(video?: HTMLVideoElement | null): void;
   getLocalStream(): MediaStream | null;
   getRemoteStream(identity: string): MediaStream | null;
+
+  /**
+   * 某人的屏幕共享流（identity 传自己即取本端共享流）。与摄像头流严格分开，见
+   * {@link RtcProviderEvents.screenTrack}。SRS 用 replaceTrack 换轨、没有独立的屏幕流，返回 null。
+   */
+  getScreenStream(identity: string): MediaStream | null;
 
   on<K extends keyof RtcProviderEvents>(event: K, cb: RtcProviderEvents[K]): void;
 

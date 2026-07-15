@@ -1,8 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import { MessageType, StoresEnum } from "@/constants";
 import type { PageResult} from "@/database";
-import { FTSQueryBuilder, QueryBuilder, Segmenter, useMappers } from "@/database";
+import { Segmenter } from "@/database";
 import { logger } from "@/hooks/useLogger";
-import { extractMessageText, highlightTextByTokens } from "@/utils/Strings";
+import { useUserStore } from "@/store/modules/user";
+import { highlightTextByTokens } from "@/utils/Strings";
 import { defineStore } from "pinia";
 import { ref } from "vue";
 
@@ -43,25 +45,6 @@ interface HistorySearchResult {
   total: number;
 }
 
-/** 原始消息匹配记录 */
-type RawMatch = {
-  messageId: string;
-  toId: string;
-  chatType: number;
-  messageTime?: number;
-  messageBody?: string;
-};
-
-/** 聚合信息 */
-type AggInfo = {
-  chatType: number;
-  matchedMessageIds: string[];
-  matchCount: number;
-  lastMessageTime: number;
-  lastMessage: string;
-  /** 最近一条命中消息的 id，用于点击后定位高亮 */
-  lastMessageId: string;
-};
 
 
 // 使用 setup 语法重构 Pinia store
@@ -70,9 +53,8 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
   const searchResults = ref<any[]>([]);
   const recentItems = ref<any[]>([]);
 
-  // mappers（DB 操作）
-  const { singleMessageMapper, groupMessageMapper, friendsMapper, groupsMapper, chatsMapper } =
-    useMappers();
+  // 好友/群/会话/消息 数据全走 Rust 数据核，前端不再持有 mapper。
+  const currentOwner = () => String(useUserStore().userId ?? "");
 
   /**
    * 清空搜索结果
@@ -82,23 +64,22 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
     recentItems.value = [];
   }
 
-  /** 联系人搜索：name / alias / location */
+  /** 联系人搜索：name / alias / location（内存 LIKE） */
   async function searchFriends(query: string) {
-    const qb = new QueryBuilder<any>();
-    qb.select("*")
-      .like("name", query)
-      .or(q => q.like("alias", query))
-      .or(q => q.like("location", query));
-    return await friendsMapper.selectList(qb);
+    const q = (query ?? "").trim().toLowerCase();
+    const owner = currentOwner();
+    if (!q || !owner) return [];
+    const all = (await invoke<any[]>("friend_list", { ownerId: owner })) || [];
+    return all.filter(f => [f.name, f.alias, f.location].some(v => String(v ?? "").toLowerCase().includes(q)));
   }
 
-  /** 群组搜索：groupName / introduction */
+  /** 群组搜索：groupName / introduction（内存 LIKE） */
   async function searchGroups(query: string) {
-    const qb = new QueryBuilder<any>();
-    qb.select("*")
-      .like("groupName", query)
-      .or(q => q.like("introduction", query));
-    return await groupsMapper.selectList(qb);
+    const q = (query ?? "").trim().toLowerCase();
+    const owner = currentOwner();
+    if (!q || !owner) return [];
+    const all = (await invoke<any[]>("group_list", { ownerId: owner })) || [];
+    return all.filter(g => [g.groupName, g.introduction].some(v => String(v ?? "").toLowerCase().includes(q)));
   }
 
   /**
@@ -112,86 +93,29 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
     const MAX_RESULT_GROUPS = 200;
 
     try {
-      // 1) FTS 并行查询
-      const qbSingle = new FTSQueryBuilder<any>().select("messageId").like("messageBody", q);
-      const qbGroup = new FTSQueryBuilder<any>().select("messageId").like("messageBody", q);
+      const ownerId = String(useUserStore().userId ?? "");
+      if (!ownerId) return [];
 
-      const [ftsSingleRes, ftsGroupRes] = await Promise.all([
-        singleMessageMapper.searchFTSByBuilder(qbSingle),
-        groupMessageMapper.searchFTSByBuilder(qbGroup)
-      ]);
+      // 1) Rust 数据核：跨单聊/群聊 FTS + 按会话聚合
+      const aggs = await invoke<Array<{
+        toId: string; chatType: number; count: number;
+        lastMessageTime: number; lastMessage: string; lastMessageId: string;
+      }>>("message_search", { ownerId, query: q });
+      if (!aggs.length) return [];
 
-      const singleIds = (ftsSingleRes?.records ?? []).map((r: any) => r.messageId).filter(Boolean);
-      const groupIds = (ftsGroupRes?.records ?? []).map((r: any) => r.messageId).filter(Boolean);
+      // 2) 查询 chats 元数据（Rust 数据核）并按 toId 合并
+      const toIdList = aggs.map(a => a.toId).slice(0, MAX_RESULT_GROUPS);
+      const wanted = new Set(toIdList.map(String));
+      const allChats = (await invoke<any[]>("chat_list", { ownerId })) || [];
+      const chatMap = new Map(
+        allChats.filter(r => r?.toId != null && wanted.has(String(r.toId))).map(r => [String(r.toId), r])
+      );
 
-      if (!singleIds.length && !groupIds.length) return [];
-
-      // 2) 批量加载消息记录
-      const [singleMessages, groupMessages] = await Promise.all([
-        singleIds.length ? singleMessageMapper.selectByIds(singleIds) : [],
-        groupIds.length ? groupMessageMapper.selectByIds(groupIds) : []
-      ]);
-
-      // 3) 构建原始匹配数组
-      const rawMatches: RawMatch[] = [];
-
-      const getOtherId = (m: any) =>
-        m.ownerId && m.fromId && String(m.ownerId) === String(m.fromId)
-          ? m.toId ?? m.fromId
-          : m.fromId ?? m.toId ?? "unknown";
-
-      for (const m of singleMessages || []) {
-        rawMatches.push({
-          messageId: m.messageId,
-          toId: String(getOtherId(m)),
-          chatType: 0,
-          messageTime: m.messageTime,
-          messageBody: m.messageBody
-        });
-      }
-
-      for (const m of groupMessages || []) {
-        rawMatches.push({
-          messageId: m.messageId,
-          toId: String(m.groupId),
-          chatType: 1,
-          messageTime: m.messageTime,
-          messageBody: m.messageBody
-        });
-      }
-
-      // 4) 按 toId 聚合
-      const aggMap = new Map<string, AggInfo>();
-
-      for (const r of rawMatches) {
-        let agg = aggMap.get(r.toId);
-        if (!agg) {
-          agg = { chatType: r.chatType, matchedMessageIds: [], matchCount: 0, lastMessageTime: 0, lastMessage: "", lastMessageId: "" };
-          aggMap.set(r.toId, agg);
-        }
-        agg.matchCount++;
-        if ((r.messageTime ?? 0) > agg.lastMessageTime) {
-          agg.lastMessageTime = r.messageTime ?? 0;
-          agg.lastMessage = extractMessageText(r.messageBody) ?? "";
-          agg.lastMessageId = r.messageId;
-        }
-      }
-
-      // 5) 查询 chats 表元数据
-      const toIdList = Array.from(aggMap.keys()).slice(0, MAX_RESULT_GROUPS);
-      if (!toIdList.length) return [];
-
-      const qb = new QueryBuilder<any>().select("*").in("toId", toIdList);
-      const chatRows = (await chatsMapper.selectList(qb)) || [];
-      const chatMap = new Map(chatRows.filter(r => r?.toId != null).map(r => [String(r.toId), r]));
-
-      // 6) 合并结果
       const merged: ChatSearchResult[] = [];
-      for (const toId of toIdList) {
-        const agg = aggMap.get(toId)!;
-        const chat = chatMap.get(toId);
+      for (const a of aggs) {
+        const chat = chatMap.get(a.toId);
         if (chat) {
-          merged.push({ ...chat, count: agg.matchCount, messageTime: agg.lastMessageTime, message: agg.lastMessage, messageId: agg.lastMessageId });
+          merged.push({ ...chat, count: a.count, messageTime: a.lastMessageTime, message: a.lastMessage, messageId: a.lastMessageId });
         }
         if (merged.length >= MAX_RESULT_GROUPS) break;
       }
@@ -255,43 +179,24 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
     const { toId, chatType, name: chatName, avatar: chatAvatar } = chatContext;
     const { ownerId, userInfo, groupMembers } = userContext;
     const isSingleChat = chatType === MessageType.SINGLE_MESSAGE.code;
-    const mapper = isSingleChat ? singleMessageMapper : groupMessageMapper;
 
     try {
-      // 1) 构建 FTS 查询
-      const qb = new FTSQueryBuilder<any>();
-
-      if (isSingleChat) {
-        qb.raw("((fromId = ? AND toId = ?) OR (fromId = ? AND toId = ?))", ownerId, toId, toId, ownerId);
-      } else {
-        qb.raw("ownerId = ? AND groupId = ?", ownerId, toId);
-      }
-      qb.orderByAsc("sequence");
-
-      // 2) 分词处理
+      // 分词仅用于前端高亮；匹配/分页/取记录全在 Rust 数据核（FTS）
       const tokens = await tokenizeQuery(query);
+      const queryStr = Array.isArray(query) ? query.join(" ") : String(query ?? "");
 
-      if (tokens.length) {
-        qb.setMatchColumn("messageBody")
-          .matchKeyword(tokens.join(" "), "and")
-          .addSnippetSelect("excerpt", "snippet({table}, 0, '<b>', '</b>', '...', 10)")
-          .setRankingExpr("bm25({table})", "DESC");
-      } else {
-        qb.isNotNull("messageBody");
-      }
-
-      // 3) 执行分页查询
-      const ftsPage = await (mapper as any).searchFTS5Page(qb, pageInfo.page, pageInfo.size) ?? { records: [], total: 0 };
-      const messageIds = ftsPage.records?.map((r: any) => r.messageId).filter(Boolean) ?? [];
-
-      if (!messageIds.length) {
-        return { list: [], total: ftsPage.total ?? 0 };
-      }
-
-      // 4) 获取完整消息记录
-      const records = await (mapper as any).selectByIds(messageIds, "messageTime", "desc") ?? [];
+      // 1) Rust 会话内 FTS 搜索（分页），返回完整消息行 + total
+      const res = await invoke<{ list: any[]; total: number }>("message_search_in_chat", {
+        ownerId,
+        chatType,
+        peer: String(toId),
+        query: queryStr,
+        page: pageInfo.page,
+        size: pageInfo.size,
+      });
+      const records = res.list ?? [];
       if (!records.length) {
-        return { list: [], total: ftsPage.total ?? 0 };
+        return { list: [], total: res.total ?? 0 };
       }
 
       // 5) 构建成员映射（群聊场景）
@@ -330,7 +235,7 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
         };
       }).filter(Boolean);
 
-      return { list, total: ftsPage.total ?? 0 };
+      return { list, total: res.total ?? 0 };
     } catch (err) {
       logger.error("search", "搜索聊天记录失败", err);
       return EMPTY_RESULT;

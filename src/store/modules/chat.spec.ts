@@ -4,14 +4,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageContentType } from "@/constants";
 
-const { chatsMapper } = vi.hoisted(() => ({
-  chatsMapper: {
-    insertOrUpdate: vi.fn(),
-    insertOrUpdateFTS: vi.fn(),
-    updateById: vi.fn(async () => undefined),
-    selectById: vi.fn(async () => null),
-    selectList: vi.fn(async () => []),
-  },
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn(async () => undefined),
 }));
 
 // 刻意<b>不</b> mock useChatInput / messagePreview：要让预览链路（buildMessagePreview → pickPreviewText）
@@ -19,7 +13,7 @@ const { chatsMapper } = vi.hoisted(() => ({
 vi.mock("@/i18n", () => ({ globalI18n: { global: { t: (key: string) => key } } }));
 
 vi.mock("@/api/index", () => ({ default: { CreateChat: vi.fn(), ReadChat: vi.fn() } }));
-vi.mock("@/database", () => ({ useMappers: () => ({ chatsMapper }) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/hooks/useAudioPlayer", () => ({
   AudioEnum: { MESSAGE_ALERT: "alert" },
   useAudioPlayer: () => ({ play: vi.fn() }),
@@ -111,8 +105,9 @@ describe("chat store · handleUpdateChatWithMessage 会话预览", () => {
 
     store.handleUpdateChatWithMessage(chat, makeMessage(MessageContentType.IMAGE.code, { path: "/a.png" }));
 
-    expect(chatsMapper.insertOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ chatId: "c1", message: "pages.chat.preview.image" })
+    expect(invoke).toHaveBeenCalledWith(
+      "chat_upsert",
+      expect.objectContaining({ chat: expect.objectContaining({ chatId: "c1", message: "pages.chat.preview.image" }) })
     );
   });
 

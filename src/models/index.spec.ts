@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AudioMessageBody,
+  CallRecordMessageBody,
   FileMessageBody,
   GroupOperationMessageBody,
   IMessage,
@@ -46,6 +47,26 @@ describe("IMessage.fromPlainByType 消息体字段兼容", () => {
     const body = IMessage.fromPlainByType(data).messageBody as TextMessageBody;
 
     expect(body.text).toBe("历史消息");
+  });
+
+  // 回归：CALL_RECORD(600) 曾落在 createMessageBody 的 default 分支抛异常，导致 im-live 下发的
+  // 通话记录被 fromPlainByType 直接 throw、实时不上屏，只有切会话读 DB 才出现。
+  it("实时通话记录（CALL_RECORD）应解析出结构化字段而不是抛异常", () => {
+    const data = {
+      messageType: MessageType.SINGLE_MESSAGE.code,
+      messageContentType: MessageContentType.CALL_RECORD.code,
+      fromId: "10001",
+      toId: "10003",
+      messageId: "675010227430490200",
+      messageBody: { roomId: "p2p-10001-10003", callMediaType: 1, callResult: 0, durationSec: 42, initiatorId: "10001" },
+    };
+
+    const body = IMessage.fromPlainByType(data).messageBody as CallRecordMessageBody;
+
+    expect(body).toBeInstanceOf(CallRecordMessageBody);
+    expect(body.callResult).toBe(0);
+    expect(body.durationSec).toBe(42);
+    expect(body.roomId).toBe("p2p-10001-10003");
   });
 });
 
