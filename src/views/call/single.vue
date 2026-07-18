@@ -72,6 +72,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { storage } from "@/utils/Storage";
 
 const callStore = useCallStore();
 const userStore = useUserStore();
@@ -195,9 +196,9 @@ async function sendCallMessage(payload: any) {
 
 /** 自己的真实 userId。通话窗是独立 Tauri 窗口、其 userStore 未 hydrate（userId 为空），
  *  直接用会把房间号/ fromId 算成 `p2p--<对端>`（两端各算各的、进不到同一房间 → peak=1、没画面）。
- *  真实 id 由主窗口 _snapshotSelf 存进 callStore.selfInfo，这里优先读它。 */
+ *  真实 id 优先取本窗口已水合状态，其次取登录持久化，最后才回退通话快照。 */
 function selfUserId(): string {
-  return String(callStore.selfInfo?.userId || userStore.userId || "");
+  return String(userStore.userId || storage.get<string>("userId", "") || callStore.selfInfo?.userId || "");
 }
 
 /** 1:1 确定性房间号（与后端 p2pRoomId 同口径）。 */
@@ -207,7 +208,7 @@ function currentRoomId() {
 
 /** 房间花名册（1:1 固定为本人 + 对端），驱动 SRS 订阅；LiveKit 空转。 */
 function syncRoster() {
-  rtcProvider?.syncRoster([String(userStore.userId), String(callStore.friendInfo.id)]);
+  rtcProvider?.syncRoster([selfUserId(), String(callStore.friendInfo.id)]);
 }
 
 /**
@@ -222,14 +223,20 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
     return mediaConnecting;
   }
   mediaConnecting = new Promise<boolean>(resolve => {
-    const roomId = currentRoomId();
-    const self = String(userStore.userId);
     let settled = false;
     const settle = (ok: boolean) => {
       if (settled) return;
       settled = true;
       resolve(ok);
     };
+    const self = selfUserId();
+    const peer = String(callStore.friendInfo.id ?? "");
+    if (!self || !peer) {
+      log.warn("call", "通话双方身份不完整，取消连接媒体服务", { self, peer });
+      settle(false);
+      return;
+    }
+    const roomId = currentRoomId();
 
     const attachRemote = (stream: MediaStream) => {
       if (remoteVideo) {
@@ -256,7 +263,7 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
       try {
         meetSocket = new WebSocket(wsUrl);
         meetSocket.onopen = () => {
-          const userInfo = userStore.userInfo ?? {};
+          const userInfo = callStore.selfInfo ?? userStore.userInfo ?? {};
           meetSocket?.send(JSON.stringify({
             type: "join",
             roomId,
@@ -365,7 +372,7 @@ function buildCallPayload(type: number, opts?: { callResult?: number }) {
 
 /** 发起（A -> B） */
 async function call() {
-  callInitiatorId = String(userStore.userId); // 主叫是自己
+  callInitiatorId = selfUserId(); // 主叫是自己
   await sendCallMessage(buildCallPayload(CallType.RTC_START_VIDEO_CALL.code));
 }
 
@@ -522,7 +529,12 @@ async function handleMessage(videoMessage: any) {
 
       if (!mediaStarted) {
         mediaStarted = true;
-        await connectMedia(smallVideoRef.value, mainVideoRef.value);
+        const mediaReady = await connectMedia(smallVideoRef.value, mainVideoRef.value);
+        if (!mediaReady) {
+          callStore.state = ConnectionStatus.ERROR.code;
+          await failed();
+          return;
+        }
       }
       await accept();
 
@@ -590,7 +602,12 @@ onMounted(async () => {
 
       if (!mediaStarted) {
         mediaStarted = true;
-        await connectMedia(smallVideoRef.value, mainVideoRef.value);
+        const mediaReady = await connectMedia(smallVideoRef.value, mainVideoRef.value);
+        if (!mediaReady) {
+          callStore.state = ConnectionStatus.ERROR.code;
+          await closeCallWindow();
+          return;
+        }
       }
       await call();
       // 发起后启动振铃超时：对方 35s 内不接则自动取消收尾

@@ -15,6 +15,8 @@ import { useWsClient } from "@/netcore/useWsClient";
 import api from "@/api";
 import type { Participant } from "@/types/env";
 import { logger } from "@/hooks/useLogger";
+import { storage } from "@/utils/Storage";
+import { resolveCallIdentity } from "@/views/call/services/callIdentity";
 
 const chatStore = useChatStore();
 
@@ -144,13 +146,20 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       handlers.set(CallType.RTC_START_VIDEO_CALL.code, async () => {
         // 后端把通话邀请回显给发送方本人（多端同步用）。主叫本机已经开了通话窗，
         // 若不识别自己的回显就会又弹一个「来电邀请」窗——两个窗同屏。只有真正的被叫（fromId≠自己）才弹。
-        const self = String(useUserStore().userId ?? "");
+        const self = await this._resolveSelfUserId();
         if (self && String(data.fromId ?? "") === self) {
           return;
         }
         // 收到通话请求：准备 main call window（隐藏） + 弹出 accept 窗口
         // 主叫的 userId 以来电报文为准（会话可能还没建），friendInfo.id 是通话链路统一的对端口径
         this.friendInfo = { ...(chatStore.handleGetChat(data.fromId) ?? {}), id: String(data.fromId ?? "") };
+        // 来电提示窗是独立 WebView，不会继承主窗口的 userStore。开窗前先固化本人身份，
+        // 否则在提示窗点击接听时会把 P2P 房间算成 p2p--<caller>，被 im-live 拒绝入会。
+        const selfUserId = await this._snapshotSelf();
+        if (!selfUserId) {
+          ElMessage.error("无法识别当前用户，不能接听通话");
+          return;
+        }
         // const mainOk = await this._createAndReadyWindow("正在通话中", "/singlecall", { show: false });
         // if (!mainOk) {
         //   logger.warn("主通话窗口创建失败，但仍尝试显示接听窗口");
@@ -237,8 +246,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
      * lucky-client single.vue `buildCallPayload` **逐字段对齐**，保证跨端一致）。
      */
     async _sendRejectSignal() {
-      const userStore = useUserStore();
-      const self = String(userStore.userId ?? "");
+      const self = await this._resolveSelfUserId();
       const caller = String(this.calldata?.fromId ?? "");
       if (!self || !caller) {
         logger.warn("call", "拒接缺少 self/caller，跳过网络发送");
@@ -277,17 +285,31 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
      * 把本人资料快照进 store，随 persist 一起带进通话窗口。
      * 通话窗口自己的 userStore 是空的，不带过去就只能显示「用户-10001」。
      */
-    _snapshotSelf() {
+    async _resolveSelfUserId(): Promise<string> {
       const userStore = useUserStore();
-      const userId = String(userStore.userId ?? "");
-      if (!userId) {
-        logger.warn("call", "开窗时拿不到本人 userId，通话窗口将回退到令牌解析");
+      const accessToken = await userStore.getAccess().catch(() => null);
+      return resolveCallIdentity({
+        live: userStore.userInfo,
+        existing: this.selfInfo,
+        persistedUserId: storage.get<string>("userId", ""),
+        accessToken
+      }).userId;
+    },
+
+    async _snapshotSelf() {
+      const userStore = useUserStore();
+      const accessToken = await userStore.getAccess().catch(() => null);
+      const identity = resolveCallIdentity({
+        live: userStore.userInfo,
+        existing: this.selfInfo,
+        persistedUserId: storage.get<string>("userId", ""),
+        accessToken
+      });
+      if (!identity.userId) {
+        logger.warn("call", "无法解析本人 userId，取消创建通话窗口");
       }
-      this.selfInfo = {
-        userId,
-        name: userStore.userInfo?.name ?? "",
-        avatar: userStore.userInfo?.avatar
-      };
+      this.selfInfo = identity;
+      return identity.userId;
     },
 
     /* ---------- helper: 创建并等待通话窗口准备就绪 ---------- */
@@ -297,7 +319,10 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       opts?: { show?: boolean; waitTimeoutMs?: number },
       isFullScreen: boolean = false
     ): Promise<boolean> {
-      this._snapshotSelf();
+      const selfUserId = await this._snapshotSelf();
+      if (!selfUserId) {
+        return false;
+      }
       try {
         // 先挂监听再建窗口：反过来的话，子窗口挂载即发的 call-ready 可能赶在监听注册之前，
         // 事件没有回放，这一等就只能等到超时（"创建群聊通话窗口失败"）。

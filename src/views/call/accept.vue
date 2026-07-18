@@ -108,7 +108,7 @@ const handleAccept = async () => {
   // 停止提示音
   stopLoop(AudioEnum.CALL_ALERT);
   // 处理同意按钮点击事件
-  callStore.handleShowCallWindow();
+  await callStore.handleShowCallWindow();
 };
 
 /**
@@ -119,7 +119,7 @@ const handleReject = async () => {
   // 停止提示音
   stopLoop(AudioEnum.CALL_ALERT);
   // 关闭通话请求窗口
-  callStore.handleCloseCallWindow();
+  await callStore.handleCloseCallWindow();
   // 处理拒绝按钮点击事件
   log.info("call", "用户点击拒绝通话");
 };
