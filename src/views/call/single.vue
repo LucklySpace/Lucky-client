@@ -193,9 +193,16 @@ async function sendCallMessage(payload: any) {
   });
 }
 
+/** 自己的真实 userId。通话窗是独立 Tauri 窗口、其 userStore 未 hydrate（userId 为空），
+ *  直接用会把房间号/ fromId 算成 `p2p--<对端>`（两端各算各的、进不到同一房间 → peak=1、没画面）。
+ *  真实 id 由主窗口 _snapshotSelf 存进 callStore.selfInfo，这里优先读它。 */
+function selfUserId(): string {
+  return String(callStore.selfInfo?.userId || userStore.userId || "");
+}
+
 /** 1:1 确定性房间号（与后端 p2pRoomId 同口径）。 */
 function currentRoomId() {
-  return buildP2PRoomId(userStore.userId, callStore.friendInfo.id);
+  return buildP2PRoomId(selfUserId(), callStore.friendInfo.id);
 }
 
 /** 房间花名册（1:1 固定为本人 + 对端），驱动 SRS 订阅；LiveKit 空转。 */
@@ -338,7 +345,7 @@ let callInitiatorId = "";
  */
 function buildCallPayload(type: number, opts?: { callResult?: number }) {
   const now = Date.now();
-  const fromId = String(userStore.userId);
+  const fromId = selfUserId();
   return {
     fromId,
     toId: String(callStore.friendInfo.id),
@@ -469,7 +476,7 @@ async function closeCallWindow(reason: CallLeaveReasonValue = CallLeaveReason.HA
   stopTimer();
   try {
     meetSocket?.send(
-      JSON.stringify({ type: "leave", roomId: currentRoomId(), userId: String(userStore.userId), reason })
+      JSON.stringify({ type: "leave", roomId: currentRoomId(), userId: selfUserId(), reason })
     );
     meetSocket?.close();
     meetSocket = null;
