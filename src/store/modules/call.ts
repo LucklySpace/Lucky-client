@@ -142,6 +142,12 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       const handlers = new Map<number, () => Promise<void>>();
 
       handlers.set(CallType.RTC_START_VIDEO_CALL.code, async () => {
+        // 后端把通话邀请回显给发送方本人（多端同步用）。主叫本机已经开了通话窗，
+        // 若不识别自己的回显就会又弹一个「来电邀请」窗——两个窗同屏。只有真正的被叫（fromId≠自己）才弹。
+        const self = String(useUserStore().userId ?? "");
+        if (self && String(data.fromId ?? "") === self) {
+          return;
+        }
         // 收到通话请求：准备 main call window（隐藏） + 弹出 accept 窗口
         // 主叫的 userId 以来电报文为准（会话可能还没建），friendInfo.id 是通话链路统一的对端口径
         this.friendInfo = { ...(chatStore.handleGetChat(data.fromId) ?? {}), id: String(data.fromId ?? "") };
