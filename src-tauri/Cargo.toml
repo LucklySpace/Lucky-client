@@ -33,7 +33,9 @@ tauri-plugin-process = "2.3.0"
 tauri-plugin-updater = "2.9.0"
 tauri-plugin-opener = "2.4.0"
 tauri-plugin-shell = "2.2.2"
-tauri-plugin-http = "2.5.5"
+# dangerous-settings: 允许前端 fetch 传 danger.acceptInvalidCerts 放行自签证书（dev 连
+# https://192.168.x.x:8443 自签后端用）。未开此 feature 时传 danger 会直接报 DangerousSettings。
+tauri-plugin-http = { version = "2.5.5", features = ["dangerous-settings"] }
 tauri-plugin-store = "2.2.0"
 tauri-plugin-fs = "2.4.5"
 tauri-plugin-log = "2.5.0"
@@ -67,6 +69,8 @@ notify-rust = "4.11"
 # --- netcore：隔离的原生 WebSocket 连接内核（可整体移除）---
 # 删除本模块时，连同 src/netcore/、build.rs 的 prost 代码生成、lib.rs 的注册一并删除即可。
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+# 与 tokio-tungstenite 同一份 rustls 0.23（provider=ring）；仅 debug 构建用它做自签证书放行连接器（见 netcore/conn.rs）。
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 prost = "0.13"
 prost-types = "0.13"
 # 复用与 tauri-plugin-sql 相同的 libsqlite3-sys 0.30（feature 合并为单份 sqlite，无符号冲突）

@@ -140,6 +140,17 @@ export class HttpClient {
 
     const fetchOptions: RequestInit = { method: reqConfig.method, headers };
 
+    // 2.1 开发环境后端是自签 HTTPS 证书（VITE_API_SERVER=https://192.168.x.x:8443）。
+    // Tauri 底层 reqwest 默认校验 TLS 证书，会拒掉自签证书——表现为 TCP 连上、TLS 握手失败、
+    // 请求被丢弃（日志里 "connected to ...:8443" 后紧跟 "checkout dropped"）。
+    // 仅在 dev 放行；生产构建 import.meta.env.DEV=false，绝不携带此选项。
+    if (import.meta.env.DEV) {
+      (fetchOptions as any).danger = {
+        acceptInvalidCerts: true,
+        acceptInvalidHostnames: true
+      };
+    }
+
     // 3. 处理请求体
     if (reqConfig.data) {
       fetchOptions.body =

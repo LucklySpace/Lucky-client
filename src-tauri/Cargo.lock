@@ -25,6 +25,7 @@ dependencies = [
  "protox",
  "reqwest",
  "rusqlite",
+ "rustls",
  "screenshots",
  "serde",
  "serde_json",

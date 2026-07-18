@@ -48,6 +48,7 @@
   import { ElMessage, ElMessageBox } from "element-plus";
   import { onMounted, ref } from "vue";
   import { useI18n } from "vue-i18n";
+import { logger } from "@/hooks/useLogger";
 
   const { t } = useI18n();
 
@@ -102,7 +103,8 @@
     kicking.value = device.deviceType;
     try {
       await deviceStore.kick(device.deviceType);
-      ElMessage.success(t("pages.settings.devices.logoutOk"));
+      logger.info(`已踢下线设备 ${device.deviceType}`);
+      // ElMessage.success(t("pages.settings.devices.logoutOk"));
     } catch {
       ElMessage.error(t("pages.settings.devices.logoutFailed"));
     } finally {
