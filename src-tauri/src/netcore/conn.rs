@@ -202,6 +202,85 @@ fn deliver_inbound(app: &AppHandle, payload: Json, own_uid: &str, message_codes:
     emit(app, "netcore://message", payload);
 }
 
+// ---- dev 自签证书放行（仅 debug 构建）----
+//
+// netcore 直连 wss://<宿主机>:8443/im 联调时后端是自签证书，默认 rustls 会以
+// UnknownIssuer 拒绝握手。debug 构建下换用「接受任意服务端证书」的 rustls 连接器；
+// release 构建 tls_connector() 返回 None → 走默认严格校验（系统根证书），
+// 且下方危险代码被 cfg 排除、根本不会编译进发布包。
+
+#[cfg(debug_assertions)]
+#[derive(Debug)]
+struct AcceptAnyServerCert {
+    provider: std::sync::Arc<rustls::crypto::CryptoProvider>,
+}
+
+#[cfg(debug_assertions)]
+impl rustls::client::danger::ServerCertVerifier for AcceptAnyServerCert {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        // dev：不校验证书链（放行自签）。握手签名仍照常验证，见下。
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(debug_assertions)]
+fn tls_connector() -> Option<tokio_tungstenite::Connector> {
+    use std::sync::Arc;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .expect("rustls 安全默认协议版本")
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AcceptAnyServerCert { provider }))
+        .with_no_client_auth();
+    Some(tokio_tungstenite::Connector::Rustls(Arc::new(config)))
+}
+
+/// release：不放行任何证书，返回 None 让 tokio-tungstenite 走默认严格校验。
+#[cfg(not(debug_assertions))]
+fn tls_connector() -> Option<tokio_tungstenite::Connector> {
+    None
+}
+
 // ---- 连接主循环 ----
 
 async fn run(
@@ -267,9 +346,11 @@ async fn connect_once(
         .headers_mut()
         .insert("Sec-WebSocket-Protocol", proto_header);
 
-    let (ws, _resp) = tokio_tungstenite::connect_async(request)
-        .await
-        .map_err(|e| format!("握手失败：{e}"))?;
+    // debug 构建放行自签证书（dev 联调 wss://…:8443）；release 走默认严格校验。
+    let (ws, _resp) =
+        tokio_tungstenite::connect_async_tls_with_config(request, None, false, tls_connector())
+            .await
+            .map_err(|e| format!("握手失败：{e}"))?;
 
     let opened = Instant::now();
     emit(app, "netcore://open", json!({}));
