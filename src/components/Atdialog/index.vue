@@ -26,7 +26,7 @@ v-if="showMentionAll" :id="`at-item-${MENTION_ALL_ID}`" :ref="el => setItemRef(e
 
         <!-- 空状态 -->
         <div v-if="displayUsers.length === 0 && !showMentionAll" class="empty">
-          {{ $t('common.empty') || '无结果' }}
+          {{ $t('common.status.empty') || '无结果' }}
         </div>
 
         <!-- 用户列表 -->

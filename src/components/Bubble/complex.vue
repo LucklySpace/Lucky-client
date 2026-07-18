@@ -17,13 +17,13 @@
         <template v-for="(part, idx) in parsed.parts">
           <!-- 文本部分：支持简单 html（已转义）和 @ 提示高亮 -->
           <div
-v-if="part.type === 'text'" :key="`p-text-${idx}`" class="mixed-bubble__part mixed-bubble__part--text"
+v-if="part.type === 'text'" :key="`p-text-${idx}`" class="mixed-bubble__part mixed-bubble__part--text allow-select"
             @contextmenu="handlePartContextMenu($event, { type: 'text', part, idx })" v-html="renderTextPart(part)">
           </div>
 
           <!-- @ 提示单独渲染（如果你把 at 单独作为 part） -->
           <div
-v-else-if="part.type === 'at'" :key="`p-at-${idx}`" class="mixed-bubble__part mixed-bubble__part--at"
+v-else-if="part.type === 'at'" :key="`p-at-${idx}`" class="mixed-bubble__part mixed-bubble__part--at allow-select"
             @contextmenu="handlePartContextMenu($event, { type: 'at', part, idx })">
             <span :data-mention-id="part.id" class="mixed-bubble__mention">@{{ part.name || part.id }}</span>
           </div>
@@ -73,8 +73,8 @@ v-else-if="part.type === 'file'" :key="`p-file-${idx}`"
               </div>
             </div>
             <div class="mixed-bubble__file-actions">
-              <el-button :aria-label="t('mixed.download')" size="small" @click.stop="downloadFile(part)">{{
-                t("mixed.download")
+              <el-button :aria-label="t('components.bubble.mixed.download')" size="small" @click.stop="downloadFile(part)">{{
+                t("components.bubble.mixed.download")
               }}
               </el-button>
             </div>
@@ -86,7 +86,7 @@ v-else-if="part.type === 'location'" :key="`p-loc-${idx}`"
             class="mixed-bubble__part mixed-bubble__part--location" role="button" tabindex="0"
             @click.stop="openLocation(part)"
             @contextmenu="handlePartContextMenu($event, { type: 'location', part, idx })">
-            <div class="mixed-bubble__loc-title">{{ part.content?.title || t("mixed.location") }}</div>
+            <div class="mixed-bubble__loc-title">{{ part.content?.title || t("components.bubble.mixed.location") }}</div>
             <div class="mixed-bubble__loc-addr">{{ part.content?.address || "" }}</div>
           </div>
 
@@ -94,7 +94,7 @@ v-else-if="part.type === 'location'" :key="`p-loc-${idx}`"
           <div
 v-else :key="`p-unknown-${idx}`" class="mixed-bubble__part mixed-bubble__part--unknown"
             @contextmenu="handlePartContextMenu($event, { type: 'unknown', part, idx })">
-            [{{ t("mixed.unknown") }}]
+            [{{ t("components.bubble.mixed.unknown") }}]
           </div>
         </template>
       </div>
@@ -177,7 +177,7 @@ const parsed = computed(() => parseBody(props.message?.messageBody));
 // 简单 ariaLabel
 const ariaLabel = computed(() => {
   const name = props.message?.name || props.message?.chatId || "";
-  return `${t("mixed.ariaPrefix")} ${name}`;
+  return `${t("components.bubble.mixed.ariaPrefix")} ${name}`;
 });
 
 // avatar 控制
@@ -189,28 +189,28 @@ const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 
 function buildMenuOptions(target: MenuTarget) {
   if (!target) {
-    return [{ label: t("mixed.copyAll"), value: "copyAll" }];
+    return [{ label: t("components.bubble.mixed.copyAll"), value: "copyAll" }];
   }
   const type = target.type;
   switch (type) {
     case "text":
-      return [{ label: t("mixed.copyText"), value: "copyText" }];
+      return [{ label: t("components.bubble.mixed.copyText"), value: "copyText" }];
     case "image":
       return [
-        { label: t("mixed.openImage"), value: "openImage" },
-        { label: t("mixed.download"), value: "download" }
+        { label: t("components.bubble.mixed.openImage"), value: "openImage" },
+        { label: t("components.bubble.mixed.download"), value: "download" }
       ];
     case "video":
       return [
-        { label: t("mixed.openVideo"), value: "openVideo" },
-        { label: t("mixed.download"), value: "download" }
+        { label: t("components.bubble.mixed.openVideo"), value: "openVideo" },
+        { label: t("components.bubble.mixed.download"), value: "download" }
       ];
     case "file":
-      return [{ label: t("mixed.download"), value: "download" }];
+      return [{ label: t("components.bubble.mixed.download"), value: "download" }];
     case "location":
-      return [{ label: t("mixed.openLocation"), value: "openLocation" }];
+      return [{ label: t("components.bubble.mixed.openLocation"), value: "openLocation" }];
     default:
-      return [{ label: t("mixed.copyAll"), value: "copyAll" }];
+      return [{ label: t("components.bubble.mixed.copyAll"), value: "copyAll" }];
   }
 }
 
@@ -219,13 +219,13 @@ const actionHandlers: Record<string, (target: MenuTarget) => void | Promise<void
     if (!target?.part?.content?.text) return;
     const text = String(target.part.content.text);
     copyToClipboard(text);
-    ElMessage.success(t("mixed.copied"));
+    ElMessage.success(t("components.bubble.mixed.copied"));
     emits("copy-text", { text });
   },
   copyAll: () => {
     const all = buildPlainTextFromParts(parsed.value.parts);
     copyToClipboard(all);
-    ElMessage.success(t("mixed.copied"));
+    ElMessage.success(t("components.bubble.mixed.copied"));
     emits("copy-text", { text: all });
   },
   openImage: (target) => {
@@ -282,7 +282,7 @@ function openVideo(part: any) {
 
 function downloadFile(part: any) {
   emits("download-file", { part });
-  ElMessage.info(t("mixed.downloading"));
+  ElMessage.info(t("components.bubble.mixed.downloading"));
 }
 
 function openLocation(part: any) {
@@ -369,13 +369,17 @@ function formatSize(size?: number) {
   &__inner {
     display: flex;
     gap: 12px;
-    background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
-    border: 1px solid rgba(20, 33, 64, 0.06);
-    box-shadow: 0 6px 18px rgba(16, 24, 40, 0.04);
+    background: #f0f1f3;
+    border: 1px solid rgba(15, 23, 42, 0.04);
+    box-shadow: none;
     padding: 12px;
     border-radius: 12px;
     transition: box-shadow 0.12s ease, transform 0.12s ease;
     width: 100%;
+  }
+
+  &--owner &__inner {
+    background: #dcf8c6;
   }
 
   &__avatar-wrap {

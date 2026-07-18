@@ -122,9 +122,21 @@ const { menuConfig, setTarget } = useMessageContextMenu<typeof props.message>({
   display: inline-block;
   max-width: 260px;
   padding: 8px 10px;
-  background: var(--content-bubble-bg, #fff);
-  border-radius: 6px;
+  background: #f0f1f3;
+  border-radius: 8px;
   cursor: pointer;
+
+  &:hover {
+    background: #e9ebee;
+  }
+
+  &.owner {
+    background: #dcf8c6;
+
+    &:hover {
+      background: #d3f3ba;
+    }
+  }
 
   &__title {
     font-size: 13px;

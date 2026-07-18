@@ -505,6 +505,8 @@ const handleInteraction = () => {
   syncInputState();
   const chatId = chatStore.currentChat?.chatId;
   if (chatId) editor.saveDraftDebounced(chatId);
+  // 正在输入：有文本时通知对端（内部节流，仅单聊生效）
+  if (hasInputContent.value) chatStore.sendTyping();
 };
 
 // ==================== 工具栏操作 ====================

@@ -17,6 +17,10 @@ export const Events = {
    */
   SESSION_TEARDOWN: "session:teardown",
   FRIEND_REMARK_UPDATED: "friend:remarkUpdated",
+  /** 本人在线设备变化（某端登录/断开），由服务端 903 device.online.changed 触发 */
+  DEVICE_LIST_CHANGED: "device:listChanged",
+  /** 请求打开设置弹窗，payload 为要定位的 tab 名（如 "devices"） */
+  OPEN_SETTINGS: "settings:open",
   GROUP_RENAMED: "group:renamed",
   GROUP_NOTICE_CHANGED: "group:noticeChanged",
   CHAT_CHANGED: "chat:changed",
@@ -121,6 +125,8 @@ export enum StoresEnum {
   CHAT = "chat",
   /** 群组管理 */
   GROUP = "group",
+  /** 已登录设备 */
+  DEVICE = "device",
   /** 预览 */
   PREVIEW_MEDIA = "preview_media",
   PREVIEW_FILE = "preview_file",

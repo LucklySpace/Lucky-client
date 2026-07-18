@@ -1,7 +1,7 @@
 // ==================== 导入 ====================
 
 // 常量和类型
-import { Events, MessageType } from "@/constants";
+import { Events, MessageContentType, MessageType } from "@/constants";
 import type { BusinessNotificationEvent } from "@/types/message";
 import { sendNativeNotification } from "@/utils/nativeNotify";
 import { ElNotification } from "element-plus";
@@ -52,6 +52,7 @@ import { CreateScreenWindow } from "@/windows/screen";
 import api from "@/api/index";
 import { boot, withBootTiming } from "@/utils/logMessage";
 import { resolveBusinessNotificationRoute } from "@/utils/businessNotification";
+import { resolveDeviceType } from "@/utils/deviceType";
 import { downloadDir } from "@tauri-apps/api/path";
 import { exit } from "@tauri-apps/plugin-process";
 
@@ -197,6 +198,11 @@ class MainManager {
       ctx.insertGroupOperationMessage(code, data);
     },
     [MessageType.MESSAGE_OPERATION.code]: (data, __, ctx) => {
+      // 457=正在输入（瞬时，不落库）；其余=远程撤回
+      if (Number(data?.messageContentType) === MessageContentType.TYPING.code) {
+        ctx.stores.chat.handleApplyTyping(data);
+        return;
+      }
       ctx.stores.message.handleReCallMessage(IMessageAction.fromPlain(data));
     },
   };
@@ -581,7 +587,8 @@ class MainManager {
             code: MessageType.REGISTER.code,
             token: accessToken,
             data: "registrar",
-            deviceType: import.meta.env.VITE_DEVICE_TYPE,
+            // 运行时探测，勿退回构建期常量（同一产物跨平台会上报同一个值）
+            deviceType: resolveDeviceType(),
           },
           heartbeat: { code: MessageType.HEART_BEAT_PING.code, token: accessToken, data: "heartbeat" },
           interval: import.meta.env.VITE_API_SERVER_HEARTBEAT,
@@ -858,8 +865,12 @@ class MainManager {
   // ==================== 消息处理 ====================
 
   private handleMessage(res: IMessageEnvelope): void {
-    // READY 前：把「写数据」的实时消息暂存，避免与关键同步互相覆盖/乱序。
+    // READY 前：把「写数据」的实时消息暂存，避免其对 store 的写入被随后到达的关键同步快照覆盖。
     // 控制/通知类（注册、踢下线、ACK、已读游标、业务通知等）不缓冲，立即处理。
+    //
+    // 本缓冲**不保护落库**：netcore 收帧即落库（deliver_inbound 先 persist_incoming 再 emit），
+    // 这里只延迟 TS 侧处理。历史同步与实时消息的「序号竞态」由 message_sync_cursor 游标根治，
+    // 不依赖、也不该依赖本缓冲（见 dataSync.syncChatHistoryWorker）。
     if (res.code != null
       && MainManager.BUFFERED_CODES.has(res.code)
       && this.realtimeBuffer.offer(res)) {
@@ -959,9 +970,22 @@ class MainManager {
   }
 
   /**
+   * 全量重拉会话列表（服务端 → 本地库 → store）。
+   *
+   * 会话标题/头像的权威源是服务端会话列表（已按「我的备注 > 公共名」解析），故必须回服务端。
+   * 且只能全量：改群名/改备注不会 bump 会话 sequence，增量同步按 sequence 过滤，拿不到它们。
+   */
+  private refreshChatsFromServer(): Promise<void> {
+    return this.dataSync.refreshChatSessions({
+      epoch: this.sessionEpoch,
+      userId: this.stores.user.userId || "",
+    });
+  }
+
+  /**
    * 业务实时通知（code=903）：服务端在好友/群等业务状态变更时推送，
    * 客户端据此刷新对应本地列表，实现免手动刷新的实时同步。
-   * eventType 采用点分命名空间：friend.request.* / friend.relation.* / group.*。
+   * eventType 采用点分命名空间：friend.request.* / friend.relation.* / group.* / device.*。
    */
   private async handleBusinessNotification(event: BusinessNotificationEvent | undefined): Promise<void> {
     const eventType = event?.eventType;
@@ -976,6 +1000,14 @@ class MainManager {
       newFriends: () => friend.loadNewFriends(),
       contacts: () => friend.loadContacts(),
       groups: () => friend.loadGroups(),
+      // 多端同步：本人其它端改了会话（置顶/免打扰/新建/清空）。
+      // 不能用 handleInitChat——它 `if (chatList.length) return` 直接短路，且只读本地库。
+      conversations: () => this.refreshChatsFromServer(),
+      // 设备列表只活在设置面板里（没有全局 store，面板多数时候压根没开），
+      // 故只广播事件、由面板自己重拉——没开就没人听，零成本。
+      devices: async () => {
+        globalEventBus.emit(Events.DEVICE_LIST_CHANGED, undefined);
+      },
     };
 
     try {
@@ -986,6 +1018,13 @@ class MainManager {
       }
       if (groupId && route.refreshGroupMembers) {
         await group.loadMembers(groupId);
+      }
+      // 会话标题/头像来自服务端会话列表（服务端已按「我的备注 > 公共名」解析），与群/联系人列表
+      // 是两份数据：只刷那边的话，聊天标题会一直挂着旧名字。
+      // 必须走 refreshChatSessions（全量回服务端）——handleInitChat 在这里是双重无效：
+      // 它 `if (chatList.length) return` 直接短路，且只读本地库，拿不到服务端解析后的新名字。
+      if (route.refreshChats) {
+        await this.refreshChatsFromServer();
       }
       this.log.prettyDebug("ws", `业务通知已应用: ${eventType}`);
     } catch (err) {

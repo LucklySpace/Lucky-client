@@ -1,3 +1,4 @@
+import { resolveDeviceType } from "@/utils/deviceType";
 import { invoke } from "@tauri-apps/api/core";
 import api from "@/api/index";
 import { Events, MessageContentType, MessageType, StoresEnum } from "@/constants";
@@ -99,7 +100,15 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     self: { name: userStore.userInfo?.name, avatar: userStore.userInfo?.avatar },
     getMember: (fromId: string) => {
       const member = groupStore.getMember(fromId);
-      return member ? { name: member.name, avatar: member.avatar } : undefined;
+      // 原样透出三档名字，取舍交给 deriveSenderIdentity（与 Rust 读路径同口径）
+      return member
+        ? {
+            name: member.name,
+            avatar: member.avatar,
+            groupNickname: member.groupNickname,
+            friendRemark: member.friendRemark,
+          }
+        : undefined;
     },
   });
 
@@ -155,7 +164,7 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     return fromType && fromType !== type ? fromType.toLowerCase() : "";
   };
 
-  const normalizeUploadedBody = (raw: Record<string, any>, file: File) => {
+  const normalizeUploadedBody = (raw: Record<string, any>, file: File): CanonicalMessageBody => {
     const name = raw.name || raw.fileName || file.name;
     const path = raw.path || raw.url || raw.downloadUrl || "";
     if (!path) {
@@ -285,7 +294,9 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     // 逐条转发：每条按其内容类型重建 payload（复用地址，不重新上传）
     for (const chat of chats) {
       for (const m of messages) {
-        const payload = buildPayload(pickForwardableBody(m.messageBody), chat, m.messageContentType, {});
+        const body = pickForwardableBody(m.messageBody);
+        if (m.messageContentType === MessageContentType.AUDIO.code) body.isRead = false;
+        const payload = buildPayload(body, chat, m.messageContentType, {});
         await exec(() => send(payload, chat), { op: "forwardOne" });
       }
       await sendLeaveWord(chat);
@@ -319,7 +330,7 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     const envelope: IMessageEnvelope = {
       code,
       requestId,
-      deviceType: import.meta.env.VITE_DEVICE_TYPE,
+      deviceType: resolveDeviceType(),
       data: withStringIds(outgoing),
     };
     insertOptimisticMessage(outgoing, chat, code, requestId);
@@ -440,6 +451,9 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     }
 
     const body = normalizeUploadedBody({ ...uploadRes }, file);
+    if (contentType === MessageContentType.AUDIO.code) {
+      body.isRead = false;
+    }
     logger.info("message", "[上传] 文件上传完成，准备发送媒体消息", {
       contentType,
       uploadRes,
@@ -452,15 +466,18 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
 
   /**
    * 游标分页拉一页：`cursor` 为「当前最早一条」，取严格早于它的最新 PAGE_SIZE 条（null=最新一页）。
-   * 由 Rust `message_page` 以 (messageTime, messageId) 严格全序游标查询——不受新消息插入影响，不跳不漏。
+   * 由 Rust `message_page` 以 `sequence` 游标查询——sequence 会话内唯一且是顺序的唯一真相，本身即严格全序；
+   * 与内存列表（`upsertOrderedWindowed` 亦按 sequence）同口径，翻上来的历史不会与实时消息错位。
+   *
+   * 游标的 sequence 缺失/为 0 时取 0（→ `sequence < 0` 空结果 → hasMore=false）。
+   * **不能**回退成 null：那等于「再拉最新一页」，会重复前插并让 loadMore 空转。
    */
   const fetchPage = async (chat: Chats, cursor: ChatMessage | null): Promise<ChatMessage[]> => {
     const rows = await exec(() => invoke<Record<string, unknown>[]>("message_page", {
       ownerId: ownerId.value,
       peer: String(chat.toId),
       chatType: chat.chatType,
-      beforeTime: cursor?.messageTime ?? null,
-      beforeId: cursor?.messageId ?? null,
+      beforeSequence: cursor ? (Number(cursor.sequence) || 0) : null,
       size: PAGE_SIZE,
       // 本人展示名/头像：本人态存 storage 非 SQLite，透传给 Rust 补 name/avatar（本人消息）
       selfName: userStore.userInfo?.name ?? "",

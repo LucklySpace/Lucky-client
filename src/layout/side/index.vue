@@ -34,7 +34,7 @@
       <el-popover ref="settingPopoverRef" :virtualRef="settingBtnRef" placement="right" trigger="click"
         virtualTriggering width="180">
         <ul class="settings-list">
-          <li @click="openSettings">{{ $t("pages.settings.title") }}</li>
+          <li @click="openSettings()">{{ $t("pages.settings.title") }}</li>
           <li @click="logout">{{ $t("pages.settings.logout") }}</li>
         </ul>
       </el-popover>
@@ -43,7 +43,7 @@
 
   <!-- 设置对话框 -->
   <Setting :title="$t('pages.settings.title')" :visible="settingDialogParam.showDialog"
-    @handleClose="handleCloseSettingDialog" />
+    :initialTab="settingDialogParam.tab" @handleClose="handleCloseSettingDialog" />
 
   <!-- <Dialog :modelValue="settingDialogParam.showDialog" :isMac="false" @close="settingDialogParam.showDialog = false">
     nihao
@@ -52,6 +52,8 @@
 
 <script lang="ts" setup>
 import Avatar from "@/components/Avatar/index.vue";
+import { Events } from "@/constants";
+import { globalEventBus } from "@/hooks/useEventBus";
 import { useSystemClose } from "@/hooks/useSystem";
 import { useWsClient } from "@/netcore/useWsClient";
 import { useChatStore } from "@/store/modules/chat";
@@ -78,7 +80,7 @@ const avatarPopoverRef = ref<any>(null);
 const settingBtnRef = ref<HTMLElement | null>(null);
 const settingPopoverRef = ref<any>(null);
 
-const settingDialogParam = ref({ showDialog: false });
+const settingDialogParam = ref<{ showDialog: boolean; tab: string }>({ showDialog: false, tab: "profile" });
 
 const DEFAULT_ROUTE = "/message";
 
@@ -134,10 +136,15 @@ function toggleSettingPopover() {
   else pop?.show?.();
 }
 
-function openSettings() {
+function openSettings(tab = "profile") {
   unref(settingPopoverRef)?.hide?.();
-  settingDialogParam.value.showDialog = true;
+  settingDialogParam.value = { showDialog: true, tab };
 }
+
+// 「已登录设备」横幅等处请求打开设置到指定 tab
+globalEventBus.on(Events.OPEN_SETTINGS, (tab: unknown) => {
+  openSettings(typeof tab === "string" ? tab : "profile");
+});
 
 function handleCloseSettingDialog() {
   settingDialogParam.value.showDialog = false;

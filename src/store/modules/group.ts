@@ -20,6 +20,7 @@ import type {
     GroupSettingParams,
     GroupState
 } from "@/types/group";
+import { resolveMemberName } from "@/utils/displayName";
 import { safeExecute } from "@/utils/ExceptionHandler";
 import { unwrapGroupMembers } from "@/utils/groupCommand";
 import { storage } from "@/utils/Storage";
@@ -70,7 +71,7 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             out[userId] = {
                 ...value,
                 userId,
-                name: value.name || value.alias || userId,
+                name: value.name || userId,
             };
         }
         return out;
@@ -126,8 +127,8 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 const ra = roleRank(a.role);
                 const rb = roleRank(b.role);
                 if (ra !== rb) return ra - rb;
-                const na = (a.alias || a.name || String(a.userId)).toLowerCase();
-                const nb = (b.alias || b.name || String(b.userId)).toLowerCase();
+                const na = resolveMemberName(a).toLowerCase();
+                const nb = resolveMemberName(b).toLowerCase();
                 return na.localeCompare(nb, "zh-CN");
             });
         }),
@@ -142,8 +143,8 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 const ra = roleRank(a.role);
                 const rb = roleRank(b.role);
                 if (ra !== rb) return ra - rb;
-                const na = (a.alias || a.name || String(a.userId)).toLowerCase();
-                const nb = (b.alias || b.name || String(b.userId)).toLowerCase();
+                const na = resolveMemberName(a).toLowerCase();
+                const nb = resolveMemberName(b).toLowerCase();
                 return na.localeCompare(nb, "zh-CN");
             });
             return arr.map(m => ({
@@ -151,7 +152,8 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 name: m.name ?? String(m.userId),
                 avatar: m.avatar ?? undefined,
                 role: m.role,
-                alias: m.alias,
+                groupNickname: m.groupNickname,
+                friendRemark: m.friendRemark,
                 mute: m.mute
             }));
         }),
@@ -435,15 +437,21 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
             groupId: params.groupId,
             userId: ownerId.value,
             targetUserId: params.targetUserId,
-            alias: params.alias,
+            groupNickname: params.groupNickname,
             remark: params.remark
         }), { op: "updateGroupMember" });
 
         if (result !== undefined) {
-            // 更新本地成员信息
+            // 更新本地成员信息。与服务端 PATCH 语义对齐：undefined=本次不改，空串=清空。
+            // 不能写成 `if (params.groupNickname)`——那样空串会被当成「没传」，导致「清空昵称/备注」本地不生效。
             if (state.members[params.targetUserId]) {
-                if (params.alias) state.members[params.targetUserId].alias = params.alias;
-                if (params.remark) state.members[params.targetUserId].remark = params.remark;
+                if (params.groupNickname !== undefined) {
+                    state.members[params.targetUserId].groupNickname =
+                        params.groupNickname === "" ? undefined : params.groupNickname;
+                }
+                if (params.remark !== undefined) {
+                    state.members[params.targetUserId].remark = params.remark === "" ? undefined : params.remark;
+                }
                 persistCurrentMember(params.groupId, params.targetUserId);
             }
             return true;

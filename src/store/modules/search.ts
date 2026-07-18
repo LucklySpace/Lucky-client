@@ -64,13 +64,13 @@ export const useSearchStore = defineStore(StoresEnum.SEARCH, () => {
     recentItems.value = [];
   }
 
-  /** 联系人搜索：name / alias / location（内存 LIKE） */
+  /** 联系人搜索：name / remark / location（内存 LIKE） */
   async function searchFriends(query: string) {
     const q = (query ?? "").trim().toLowerCase();
     const owner = currentOwner();
     if (!q || !owner) return [];
     const all = (await invoke<any[]>("friend_list", { ownerId: owner })) || [];
-    return all.filter(f => [f.name, f.alias, f.location].some(v => String(v ?? "").toLowerCase().includes(q)));
+    return all.filter(f => [f.name, f.remark, f.location].some(v => String(v ?? "").toLowerCase().includes(q)));
   }
 
   /** 群组搜索：groupName / introduction（内存 LIKE） */

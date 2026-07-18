@@ -141,6 +141,7 @@ const handleEnterGroup = async () => {
   padding: 32px 48px;
   box-sizing: border-box;
   background: var(--ui-bg-page);
+  user-select: none;
 
   &__card {
     width: 560px;

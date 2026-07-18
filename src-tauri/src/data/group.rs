@@ -16,7 +16,7 @@ const GROUP_COLS: &[&str] = &[
 
 const MEMBER_PK: &str = "id";
 const MEMBER_COLS: &[&str] = &[
-    "id", "groupId", "userId", "name", "avatar", "role", "alias", "remark", "mute", "muteEndTime",
+    "id", "groupId", "userId", "name", "avatar", "role", "groupNickname", "remark", "friendRemark", "mute", "muteEndTime",
     "muteDuration", "joinTime", "updatedAt",
 ];
 
@@ -36,8 +36,8 @@ pub fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
              applyJoinType INTEGER, memberCount INTEGER);
          CREATE TABLE IF NOT EXISTS group_members (
              id TEXT PRIMARY KEY, groupId TEXT, userId TEXT, name TEXT, avatar TEXT, role INTEGER,
-             alias TEXT, remark TEXT, mute INTEGER, muteEndTime INTEGER, muteDuration INTEGER,
-             joinTime INTEGER, updatedAt INTEGER);",
+             groupNickname TEXT, remark TEXT, friendRemark TEXT, mute INTEGER, muteEndTime INTEGER,
+             muteDuration INTEGER, joinTime INTEGER, updatedAt INTEGER);",
     )
 }
 
@@ -89,7 +89,7 @@ pub fn group_delete(
 
 // ---- group_members ----
 
-/// 群成员列表（对齐 findByGroupId：role ASC, COALESCE(alias,name,userId) ASC）。
+/// 群成员列表（对齐 findByGroupId 与三端显示口径：role ASC, COALESCE(friendRemark,groupNickname,name,userId) ASC）。
 #[tauri::command]
 pub fn member_by_group(
     app: AppHandle,
@@ -105,7 +105,7 @@ pub fn member_by_group(
         &member_cols(),
         "groupId",
         &group_id,
-        "ORDER BY role ASC, COALESCE(alias, name, userId) ASC",
+        "ORDER BY role ASC, COALESCE(friendRemark, groupNickname, name, userId) ASC",
     )
     .map_err(|e| e.to_string())
 }

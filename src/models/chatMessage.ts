@@ -1,5 +1,6 @@
 import type { ReplyMessageInfo } from "@/models";
 import { MessageContentType, MessageType } from "@/constants";
+import { resolveMemberName } from "@/utils/displayName";
 
 /**
  * 合并转发中单条消息的快照记录（发送时冻结原消息的展示所需字段）。
@@ -36,6 +37,8 @@ export interface CanonicalMessageBody {
   size?: number;
   /** 音视频时长（秒） */
   duration?: number;
+  /** 语音消息是否已被当前用户听过 */
+  isRead?: boolean;
   /** 文件后缀 */
   suffix?: string;
   /** 表情包 id */
@@ -112,8 +115,16 @@ export interface NormalizeContext {
   ownerId: string | number;
   /** 本人资料（用于本人消息的名字/头像） */
   self: { name?: string; avatar?: string };
-  /** 群成员查询（用于他人消息的名字/头像），私聊可不传 */
-  getMember?: (fromId: string) => { name?: string; avatar?: string } | undefined;
+  /**
+   * 群成员查询（用于他人消息的名字/头像），私聊可不传。
+   *
+   * 返回三档原始名字、**不要在这里预先取舍**——由 {@link deriveSenderIdentity} 统一按
+   * `friendRemark > groupNickname > name` 解析，才能与 Rust 读路径
+   * （`load_member_identities` 的 COALESCE）保持同口径。
+   */
+  getMember?: (
+    fromId: string
+  ) => { name?: string; avatar?: string; groupNickname?: string; friendRemark?: string } | undefined;
 }
 
 /** 会话侧最小上下文：用于补全对端名字/头像 */
@@ -154,9 +165,17 @@ export function serializeMessageBody(body: CanonicalMessageBody | undefined | nu
 /**
  * 派生发送者展示身份（name / avatar）。**仅实时下行/乐观占位路径用**：实时消息带 denorm
  * senderNickname/senderAvatar（兼容退群/注销）、且不经 Rust `page`，故仍在前端派生。
- * 本人取 self，他人优先 denorm，回退本地成员查询 → 会话 → 空。
+ * 本人取 self 回退会话；他人按统一显示口径解析：
+ * **好友备注（我给他起的）> 群昵称（他在本群起的）> 用户昵称（denorm 优先于成员表）**。
  *
- * DB 读路径已由 Rust `page` 的 `fill_identity` 填充 name/avatar，不再走此函数。
+ * <b>兜底必须区分会话类型</b>：单聊的 `chat.name/avatar` 就是对端本人，回退到它是对的；
+ * 群聊的 `chat.name/avatar` 是<i>群名与群头像</i>，回退过去会让每个查不到的发送者
+ * 都顶着群名、群头像发言（曾经的真实现象）。故群聊兜底为「用户{fromId}」+ 空头像，
+ * 与移动端 `GroupMember.resolveSenderDisplay` 一致。
+ *
+ * DB 读路径由 Rust `page` 的 `fill_identity` 填充 name/avatar，不走此函数——
+ * 那边的 `load_member_identities` 用 COALESCE 实现**同一套优先级**、`fill_identity` 实现同一套兜底，
+ * 两边改动必须同步，否则同一个人在「实时到达」与「翻历史」时会显示成两个名字。
  */
 export function deriveSenderIdentity(
   raw: Record<string, unknown>,
@@ -168,12 +187,25 @@ export function deriveSenderIdentity(
   const senderNickname = raw.senderNickname != null ? String(raw.senderNickname) : "";
   const senderAvatar = raw.senderAvatar != null ? String(raw.senderAvatar) : "";
   const member = !isOwner && fromId ? ctx.getMember?.(fromId) : undefined;
+  // 群聊的 chat 身份是「群」不是「人」，不能拿来兜底发送者
+  const isGroup = chat?.chatType === MessageType.GROUP_MESSAGE.code;
+  const peerNameFallback = isGroup ? (fromId ? `用户${fromId}` : "") : chat?.name || "";
+  const peerAvatarFallback = isGroup ? "" : chat?.avatar || "";
   const name = isOwner
     ? ctx.self.name ?? chat?.name ?? ""
-    : senderNickname || member?.name || chat?.name || "";
+    : resolveMemberName(
+        {
+          friendRemark: member?.friendRemark,
+          groupNickname: member?.groupNickname,
+          // denorm 的 senderNickname 与成员表的 name 是同一档（都是「他的用户昵称」），
+          // denorm 优先——退群/注销后成员表查不到，它是唯一还认得出人的来源
+          name: senderNickname || member?.name,
+        },
+        peerNameFallback
+      );
   const avatar = isOwner
     ? ctx.self.avatar ?? chat?.avatar ?? ""
-    : senderAvatar || member?.avatar || chat?.avatar || "";
+    : senderAvatar || member?.avatar || peerAvatarFallback;
   return { name, avatar };
 }
 

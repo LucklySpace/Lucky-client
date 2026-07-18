@@ -14,7 +14,8 @@
         "success": "成功",
         "failed": "失败",
         "noData": "暂无数据",
-        "unknown": "未知"
+        "unknown": "未知",
+        "empty": "无结果"
       },
       "actions": {
         "confirm": "确认",
@@ -65,14 +66,14 @@
         "remark": {
           "empty": "备注不能为空",
           "tooLong": "备注长度不能超过 {max} 个字符"
-        }
+        },
+        "saveFailed": "保存失败"
       },
       "transfer": {
         "progress": "进度：{percent}%",
         "speed": "速度：{speed} B/s"
       }
     },
-
     "pages": {
       "login": {
         "title": "登录",
@@ -125,9 +126,9 @@
           "phoneFormatError": "手机号格式不正确"
         }
       },
-
       "chat": {
         "empty": "请选择一个会话开始聊天",
+        "typing": "对方正在输入…",
         "area": "聊天区",
         "loadMore": "查看更多消息",
         "allMessages": "以下是全部消息内容",
@@ -189,7 +190,6 @@
           "unknown": "[未知消息类型]"
         }
       },
-
       "contacts": {
         "title": "联系人",
         "newFriends": "新的朋友",
@@ -219,7 +219,6 @@
           "delete": "删除好友"
         }
       },
-
       "settings": {
         "title": "设置",
         "logout": "退出登录",
@@ -232,7 +231,8 @@
           "shortcut": "快捷键",
           "file": "文件管理",
           "plugins": "插件",
-          "about": "关于"
+          "about": "关于",
+          "devices": "已登录设备"
         },
         "general": {
           "title": "通用",
@@ -244,6 +244,14 @@
             "refresh": "刷新列表",
             "installed": "已安装",
             "updateAvailable": "有更新"
+          },
+          "closeAction": {
+            "title": "关闭主窗口时",
+            "options": {
+              "ask": "每次询问",
+              "minimize": "最小化到托盘",
+              "exit": "退出程序"
+            }
           },
           "chatLog": {
             "title": "聊天记录",
@@ -385,10 +393,39 @@
               "functionDescription": "多语言翻译"
             }
           }
+        },
+        "devices": {
+          "title": "已登录设备",
+          "hint": "这里列出你此刻在线的设备。设备断网或退出后会自动从列表消失。",
+          "refresh": "刷新",
+          "empty": "当前没有其他设备在线",
+          "current": "本机",
+          "logout": "退出登录",
+          "logoutOk": "已发送退出指令",
+          "logoutFailed": "退出失败，请稍后重试",
+          "loadFailed": "获取设备列表失败",
+          "confirmTitle": "退出该设备",
+          "confirmMessage": "确定让「{name}」退出登录？该设备会立即断开连接。",
+          "type": {
+            "mac": "Mac",
+            "win": "Windows",
+            "linux": "Linux",
+            "android": "Android",
+            "ios": "iPhone / iPad",
+            "web": "网页版",
+            "unknown": "未知设备"
+          },
+          "group": {
+            "mobile": "手机端",
+            "desktop": "电脑端",
+            "web": "网页端",
+            "unknown": "其他设备"
+          },
+          "loginAt": "{time} 登录",
+          "bannerOthers": "已登录 {count} 台其他设备"
         }
       }
     },
-
     "components": {
       "message": {
         "me": "我",
@@ -409,7 +446,6 @@
         },
         "newTip": "有 {count} 条新消息，点击查看"
       },
-
       "dialog": {
         "title": {
           "warning": "警告"
@@ -434,7 +470,6 @@
           "confirm": "确定删除与 {name} 的会话?"
         }
       },
-
       "search": {
         "placeholder": "搜索",
         "resultsLabel": "搜索结果",
@@ -460,7 +495,6 @@
         },
         "inviteMembers": "邀请成员"
       },
-
       "forward": {
         "title": "转发消息",
         "searchPlaceholder": "搜索",
@@ -480,7 +514,6 @@
         "chatRecord": "聊天记录",
         "selectedCount": "已选 {count} 条"
       },
-
       "screen": {
         "tools": {
           "pen": "笔",
@@ -503,7 +536,6 @@
           "openSettings": "打开系统设置"
         }
       },
-
       "selectContact": {
         "title": "选择联系人",
         "list": {
@@ -517,7 +549,6 @@
           "clear": "清空"
         }
       },
-
       "bubble": {
         "downloadButton": "下载按钮（当本地无路径时显示）",
         "handlePreview": "处理预览",
@@ -540,10 +571,22 @@
           "action": "回复",
           "replyTo": "回复 {name}",
           "notFound": "无法定位到原消息"
+        },
+        "mixed": {
+          "download": "下载",
+          "downloading": "下载中…",
+          "copied": "已复制",
+          "copyAll": "复制全部",
+          "copyText": "复制文本",
+          "location": "位置",
+          "unknown": "未知内容",
+          "openImage": "查看图片",
+          "openVideo": "播放视频",
+          "openLocation": "查看位置",
+          "ariaPrefix": "混合消息"
         }
       }
     },
-
     "business": {
       "profile": {
         "title": "个人资料",
@@ -583,7 +626,6 @@
           "uploadFailed": "头像上传失败"
         }
       },
-
       "friend": {
         "requests": {
           "title": "好友申请",
@@ -594,7 +636,8 @@
           "from": "来自 {name} 的申请",
           "defaultMessage": "请求添加你为好友",
           "syncSuccess": "同步成功",
-          "syncFailed": "同步失败"
+          "syncFailed": "同步失败",
+          "actionFailed": "操作失败"
         },
         "status": {
           "accepted": "已同意",
@@ -613,7 +656,6 @@
           "sentRequest": "已发送添加请求给 {name}"
         }
       },
-
       "group": {
         "title": "群组信息",
         "type": {
@@ -662,9 +704,18 @@
         "joinMode": {
           "dialogTitle": "加入群聊方式",
           "options": {
-            "free": { "label": "自由加入", "desc": "任何人都可以直接加入" },
-            "approval": { "label": "需要验证", "desc": "需要群主或管理员同意" },
-            "forbidden": { "label": "禁止加入", "desc": "不允许新成员加入" }
+            "free": {
+              "label": "自由加入",
+              "desc": "任何人都可以直接加入"
+            },
+            "approval": {
+              "label": "需要验证",
+              "desc": "需要群主或管理员同意"
+            },
+            "forbidden": {
+              "label": "禁止加入",
+              "desc": "不允许新成员加入"
+            }
           },
           "defaultLabel": "需要验证",
           "updated": "加入方式已更新"
@@ -720,7 +771,7 @@
           "removeSuccess": "已移除 {count} 名成员",
           "groupInfoUpdated": "群信息已更新",
           "updateFailed": "更新失败",
-          "onlyOwnerRename": "只有群主才能修改群名称"
+          "onlyOwnerRename": "只有群主或管理员才能修改群名称"
         },
         "confirm": {
           "tip": "提示",
@@ -744,7 +795,6 @@
           "save": "保存"
         }
       },
-
       "invite": {
         "title": "群聊邀请",
         "from": "来自",
@@ -769,18 +819,15 @@
           "declineFailed": "拒绝邀请失败，请重试"
         }
       },
-
       "notification": {
         "ignoreAll": "忽略全部",
         "newMessages": "你有{count}条新消息",
         "newMessagesShort": "新消息 ({count})"
       },
-
       "call": {
         "invite": "邀请您进行视频通话"
       }
     },
-
     "shortcut": {
       "systemReserved": {
         "title": "快捷键被占用",

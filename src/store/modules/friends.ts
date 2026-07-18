@@ -6,6 +6,7 @@ import type Chats from "@/database/entity/Chats";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useChatStore } from "@/store/modules/chat";
 import { useMessageStore } from "@/store/modules/message";
+import { resolveFriendName } from "@/utils/displayName";
 import { storage } from "@/utils/Storage";
 import { computed, ref } from "vue";
 import { useUserStore } from "./user";
@@ -14,8 +15,10 @@ import { useUserStore } from "./user";
 interface Friend {
   userId: string;
   friendId: string;
+  /** 该好友的用户昵称 */
   name: string;
-  alias?: string;
+  /** 我给他设的备注（私有）。显示口径见 resolveFriendName：remark > name */
+  remark?: string;
   avatar?: string;
   location?: string;
   flag?: number;
@@ -312,33 +315,39 @@ export const useFriendsStore = defineStore(StoresEnum.FRIENDS, () => {
    * 修改好友备注
    */
   const updateFriendRemark = async (friendId: string, remark: string) => {
+    // 空串=清空备注（服务端契约：null/空白都视为清空）。不能因为 next 为空就 return——
+    // 那样「清空备注」会被静默丢弃，请求根本发不出去。
     const next = String(remark ?? "").trim();
-    if (!friendId || !next) return;
+    if (!friendId) return;
     if (next.length > MAX_REMARK_LEN) throw new Error('REMARK_TOO_LONG');
 
-    const currentAlias = (shipInfo.value && String(shipInfo.value.friendId) === String(friendId) ? shipInfo.value.alias :
-      (contacts.value?.find?.((c: any) => String(c?.friendId) === String(friendId))?.alias)) || "";
-    if (String(currentAlias || "").trim() === next) return;
+    const entry = shipInfo.value && String(shipInfo.value.friendId) === String(friendId)
+      ? shipInfo.value
+      : contacts.value?.find?.((c: any) => String(c?.friendId) === String(friendId));
+    const current = String(entry?.remark ?? "").trim();
+    if (current === next) return;
 
     await api.UpdateFriendRemark({ fromId: getOwnerId.value, toId: friendId, remark: next });
 
+    const stored = next || undefined;
     await promiseTry(async () => {
       const idx = contacts.value.findIndex((c: any) => String(c?.friendId) === String(friendId));
-      if (idx !== -1) contacts.value[idx].alias = next;
-      if (shipInfo.value && String(shipInfo.value.friendId) === String(friendId)) shipInfo.value.alias = next;
+      if (idx !== -1) contacts.value[idx].remark = stored;
+      if (shipInfo.value && String(shipInfo.value.friendId) === String(friendId)) shipInfo.value.remark = stored;
     }).catch(() => undefined);
 
+    // 会话标题按显示口径回落：清空备注后应显示对方昵称，而不是留下空标题
     await chatMessageStore.handleUpdateChatMeta(
       { toId: friendId, chatType: MessageType.SINGLE_MESSAGE.code },
-      { name: next }
+      { name: resolveFriendName({ remark: stored, name: entry?.name, friendId }) }
     );
 
     await promiseTry(() => {
-      globalEventBus.emit(Events.FRIEND_REMARK_UPDATED as any, { friendId, alias: next } as any);
+      globalEventBus.emit(Events.FRIEND_REMARK_UPDATED as any, { friendId, remark: stored } as any);
     }).catch(() => undefined);
 
     await promiseTry(async () => {
-      await invoke("friend_update", { ownerId: getOwnerId.value, friendId, patch: { alias: next } });
+      await invoke("friend_update", { ownerId: getOwnerId.value, friendId, patch: { remark: next } });
     }).catch(() => undefined);
   };
 

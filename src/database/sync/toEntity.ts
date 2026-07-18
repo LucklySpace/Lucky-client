@@ -55,7 +55,7 @@ export function toFriendEntity(
     userId: str(ownerId),
     friendId: str(friendId),
     name: str(r.name),
-    alias: optStr(r.alias),
+    remark: optStr(r.remark),
     avatar: optStr(r.avatar),
     gender: r.gender != null ? num(r.gender) : undefined,
     location: optStr(r.location),
@@ -115,7 +115,7 @@ export function toGroupMemberEntity(
   if (userId == null || groupId == null || groupId === "") return {};
   const gid = str(groupId);
   const uid = str(userId);
-  const name = optStr(r.name ?? r.nickName ?? r.nickname ?? r.alias) ?? uid;
+  const name = optStr(r.name ?? r.nickName ?? r.nickname) ?? uid;
 
   return {
     id: `${gid}:${uid}`,
@@ -124,8 +124,9 @@ export function toGroupMemberEntity(
     name,
     avatar: optStr(r.avatar ?? r.faceUrl),
     role: r.role != null ? num(r.role) : undefined,
-    alias: optStr(r.alias),
+    groupNickname: optStr(r.groupNickname),
     remark: optStr(r.remark),
+    friendRemark: optStr(r.friendRemark),
     mute: r.mute != null ? num(r.mute) : undefined,
     muteEndTime: r.muteEndTime != null ? num(r.muteEndTime) : undefined,
     muteDuration: r.muteDuration != null ? num(r.muteDuration) : undefined,
@@ -154,8 +155,9 @@ export function toGroupMemberMap(
       name: row.name || userId,
       avatar: row.avatar,
       role: row.role,
-      alias: row.alias,
+      groupNickname: row.groupNickname,
       remark: row.remark,
+      friendRemark: row.friendRemark,
       mute: row.mute,
       muteEndTime: row.muteEndTime,
       muteDuration: row.muteDuration,

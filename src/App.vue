@@ -6,7 +6,7 @@
 
 <script lang="ts" setup>
 import { useSettingStore } from "@/store/modules/setting";
-import { onMounted } from "vue";
+import { onBeforeUnmount, onMounted } from "vue";
 // @ts-expect-error 第三方库缺少类型声明
 import zhCn from "element-plus/dist/locale/zh-cn.mjs";
 // @ts-expect-error 第三方库缺少类型声明
@@ -15,6 +15,7 @@ import en from "element-plus/dist/locale/en.mjs";
 const settingStore = useSettingStore();
 
 const locale = computed(() => (settingStore.language === "en-US" ? en : zhCn));
+const selectableSelector = 'input, textarea, [contenteditable="true"], .allow-select';
 
 //import zhCN from "element-plus/dist/locale/zh-cn";
 // const locale = ref(zhCN);
@@ -33,12 +34,54 @@ function Observer() {
   images.forEach(img => observer.observe(img));
 }
 
+function isSelectableElement(target: EventTarget | Node | null) {
+  if (!target) return false;
+  const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  return Boolean(element?.closest(selectableSelector));
+}
+
+function clearPageSelection() {
+  const selection = window.getSelection?.();
+  if (selection && selection.rangeCount > 0) {
+    selection.removeAllRanges();
+  }
+}
+
+function preventPageSelection(event: Event) {
+  if (isSelectableElement(event.target)) return;
+  event.preventDefault();
+  clearPageSelection();
+}
+
+function clearSelectionOnPointerDown(event: Event) {
+  if (isSelectableElement(event.target)) return;
+  clearPageSelection();
+}
+
+function clearSelectionOutsideEditable() {
+  const selection = window.getSelection?.();
+  if (!selection || selection.rangeCount === 0) return;
+  if (isSelectableElement(document.activeElement) || isSelectableElement(selection.anchorNode)) return;
+  selection.removeAllRanges();
+}
+
 onMounted(async () => {
   useLogger().prettySuccess("app", "界面已挂载");
   Observer();
+  document.addEventListener("selectstart", preventPageSelection, true);
+  document.addEventListener("dragstart", preventPageSelection, true);
+  document.addEventListener("pointerdown", clearSelectionOnPointerDown, true);
+  document.addEventListener("selectionchange", clearSelectionOutsideEditable, true);
 
   //禁用页面右键菜单
   //document.addEventListener("contextmenu", e => e.preventDefault());
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("selectstart", preventPageSelection, true);
+  document.removeEventListener("dragstart", preventPageSelection, true);
+  document.removeEventListener("pointerdown", clearSelectionOnPointerDown, true);
+  document.removeEventListener("selectionchange", clearSelectionOutsideEditable, true);
 });
 </script>
 

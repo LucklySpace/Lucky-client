@@ -157,7 +157,7 @@ import { useI18n } from "vue-i18n";
 
   .row-label {
     font-size: 14px;
-    color: #333333;
+    color: var(--ui-text-primary);
     font-weight: 500;
   }
 
@@ -172,7 +172,7 @@ import { useI18n } from "vue-i18n";
     box-sizing: border-box;
     margin: 0;
     .el-input__wrapper {
-      box-shadow: 0 0 0 1px #dcdfe6 inset; /* 灰色边框 */
+      box-shadow: 0 0 0 1px var(--ui-border-regular) inset; /* 灰色边框 */
       border-radius: 6px;
       padding: 0 8px;
       height: 32px;
@@ -181,24 +181,24 @@ import { useI18n } from "vue-i18n";
       transition: all 0.3s;
 
       &:hover {
-        box-shadow: 0 0 0 1px #c0c4cc inset;
+        box-shadow: 0 0 0 1px var(--ui-text-placeholder) inset;
       }
       &.is-focus {
-        box-shadow: 0 0 0 1px #409eff inset;
+        box-shadow: 0 0 0 1px var(--ui-color-primary) inset;
       }
     }
 
     .el-input__inner {
       text-align: center;
       font-size: 13px;
-      color: #606266;
+      color: var(--ui-text-regular);
     }
 
     .input-icon {
-      color: #909399; /* 灰色图标 */
+      color: var(--ui-text-secondary); /* 灰色图标 */
       cursor: pointer;
       &:hover {
-        color: #606266;
+        color: var(--ui-text-regular);
       }
     }
   }
@@ -211,7 +211,7 @@ import { useI18n } from "vue-i18n";
     vertical-align: middle;
     /* wrapper 对应 input 的 wrapper */
     .el-select__wrapper {
-      box-shadow: 0 0 0 1px #dcdfe6 inset; /* 灰色边框 */
+      box-shadow: 0 0 0 1px var(--ui-border-regular) inset; /* 灰色边框 */
       border-radius: 6px;
       min-height: 32px;
       height: 32px;
@@ -222,24 +222,24 @@ import { useI18n } from "vue-i18n";
       transition: all 0.3s;
 
       &:hover {
-        box-shadow: 0 0 0 1px #c0c4cc inset;
+        box-shadow: 0 0 0 1px var(--ui-text-placeholder) inset;
       }
       &.is-focused {
-        box-shadow: 0 0 0 1px #409eff inset;
+        box-shadow: 0 0 0 1px var(--ui-color-primary) inset;
       }
     }
 
     /* 选中的文字 */
     .el-select__selected-item {
       font-size: 13px;
-      color: #606266;
+      color: var(--ui-text-regular);
       text-align: center; /* 让文字居中 */
       /* 这里的 padding 可能需要根据是否显示 placeholder 调整，一般不用动 */
     }
 
     /* 下拉箭头图标 */
     .el-select__caret {
-      color: #909399; /* 变成普通的灰色箭头 */
+      color: var(--ui-text-secondary); /* 变成普通的灰色箭头 */
       font-size: 14px;
     }
 
@@ -252,17 +252,17 @@ import { useI18n } from "vue-i18n";
 
   /* 底部按钮 */
   :deep(.reset-btn) {
-    background-color: #f0f0f0;
-    border-color: #f0f0f0;
-    color: #333;
+    background-color: var(--ui-bg-muted);
+    border-color: var(--ui-bg-muted);
+    color: var(--ui-text-primary);
     font-size: 13px;
     padding: 8px 16px;
     height: auto;
     border-radius: 4px;
 
     &:hover {
-      background-color: #e6e6e6;
-      border-color: #e6e6e6;
+      background-color: var(--ui-border-regular);
+      border-color: var(--ui-border-regular);
     }
   }
   .form-bottom {

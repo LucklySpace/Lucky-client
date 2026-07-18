@@ -173,6 +173,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   background: var(--content-bg-color);
   overflow: hidden;
+  user-select: none;
 
   .message-content {
     position: relative;
@@ -204,6 +205,12 @@ onBeforeUnmount(() => {
     min-height: 180px;
     /* 内部 InputView 自带滚动，外层不再滚动 */
     overflow: hidden;
+
+    :deep(input),
+    :deep(textarea),
+    :deep([contenteditable="true"]) {
+      user-select: text;
+    }
 
     &--selection {
       height: 112px;

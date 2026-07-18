@@ -9,6 +9,75 @@
   user-select: none;
 }
 
+html,
+body,
+#app,
+#app * {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable="true"],
+[contenteditable="true"] *,
+.allow-select,
+.allow-select * {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+  user-select: text;
+}
+
+/* 桌面 IM 的展示型 UI 默认不应被拖选；输入/富文本区域保留可编辑选择。 */
+.el-dialog,
+.el-drawer,
+.el-popover,
+.el-message-box,
+.el-overlay,
+.overlay,
+.drag-overlay,
+.loading-overlay,
+.avatar-mask,
+.mask-canvas {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+}
+
+.el-dialog input,
+.el-dialog textarea,
+.el-dialog [contenteditable="true"],
+.el-drawer input,
+.el-drawer textarea,
+.el-drawer [contenteditable="true"],
+.el-popover input,
+.el-popover textarea,
+.el-popover [contenteditable="true"],
+.el-message-box input,
+.el-message-box textarea,
+.el-message-box [contenteditable="true"],
+.el-overlay input,
+.el-overlay textarea,
+.el-overlay [contenteditable="true"],
+.overlay input,
+.overlay textarea,
+.overlay [contenteditable="true"],
+.drag-overlay input,
+.drag-overlay textarea,
+.drag-overlay [contenteditable="true"],
+.loading-overlay input,
+.loading-overlay textarea,
+.loading-overlay [contenteditable="true"] {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+  user-select: text;
+}
+
 .no-button {
   margin: 0 8px;
   border: 0;

@@ -1,13 +1,15 @@
+import { resolveDeviceType } from "@/utils/deviceType";
 import { invoke } from "@tauri-apps/api/core";
 import { pickPreviewText } from "@/utils/messagePreview";
 import api from "@/api/index";
-import { Events, MessageType, StoresEnum } from "@/constants";
+import { Events, MessageContentType, MessageType, StoresEnum } from "@/constants";
 import { DatabaseManager } from "@/database/orm/core/DatabaseManager";
 import type Chats from "@/database/entity/Chats";
 import { toEpochMillisOrUndefined } from "@/database/sync/toEntity";
 import { AudioEnum, useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { useChatInput } from "@/hooks/useChatInput";
 import { globalEventBus } from "@/hooks/useEventBus";
+import { useWsClient } from "@/netcore/useWsClient";
 import { useIdleTaskExecutor } from "@/hooks/useIdleTaskExecutor";
 import { draftManager } from "@/hooks/useInputEditor";
 import { logger } from "@/hooks/useLogger";
@@ -111,6 +113,57 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
   const isMessageFromSelf = (message?: IMessage | null) => {
     if (!message?.fromId) return false;
     return sameId(message.fromId, ownerId.value);
+  };
+
+  // ==================== 正在输入（typing） ====================
+  // 瞬时状态，不落库不入 state 持久层：键为 chatId，对端持续输入不断续期，停手 TYPING_EXPIRY 后消失。
+  const typingByChat = reactive<Record<string, boolean>>({});
+  const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  let lastTypingSentAt = 0;
+  /** 发送节流窗口（ms），须小于 TYPING_EXPIRY 以保证对端指示不闪断。 */
+  const TYPING_THROTTLE = 3000;
+  /** 对端指示存活时长（ms），超时未再收到则自动消失。 */
+  const TYPING_EXPIRY = 5000;
+
+  /** 打字时调用：节流后经 WS 上行转发给对端（仅单聊）。尽力而为——不落库、不做 ACK。 */
+  const sendTyping = () => {
+    const chat = state.currentChat;
+    if (!chat || !isSingle(chat)) return;
+    const now = Date.now();
+    if (now - lastTypingSentAt < TYPING_THROTTLE) return;
+    lastTypingSentAt = now;
+    try {
+      useWsClient().send({
+        code: MessageType.MESSAGE_OPERATION.code,
+        requestId: `typing-${ownerId.value}-${now}`,
+        deviceType: resolveDeviceType(),
+        data: {
+          fromId: ownerId.value,
+          toId: chat.toId,
+          messageType: MessageType.MESSAGE_OPERATION.code,
+          messageContentType: MessageContentType.TYPING.code,
+          messageBody: { typing: true }
+        }
+      });
+    } catch (err) {
+      logger.warn("chat", "发送正在输入失败", err);
+    }
+  };
+
+  /** 收到对端 typing：定位与该发送者的单聊会话，置位并（重）启过期定时器。 */
+  const applyRemoteTyping = (data: any) => {
+    const fromId = data?.fromId != null ? String(data.fromId) : "";
+    if (!fromId) return;
+    const chat = findChatByToId(fromId);
+    if (!chat || !isSingle(chat)) return;
+    const key = String(chat.chatId);
+    typingByChat[key] = true;
+    const prev = typingTimers.get(key);
+    if (prev) clearTimeout(prev);
+    typingTimers.set(key, setTimeout(() => {
+      delete typingByChat[key];
+      typingTimers.delete(key);
+    }, TYPING_EXPIRY));
   };
 
   // ==================== 计算属性 ====================
@@ -566,6 +619,12 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     getChatByToId: findChatByToId,
     getShowDetailBtn: computed(() => !!state.currentChat),
     getShowDetail: computed(() => state.isShowDetail),
+    /** 当前会话对端是否正在输入 */
+    getCurrentTyping: computed(() => !!(state.currentChat && typingByChat[String(state.currentChat.chatId)])),
+
+    // 正在输入
+    sendTyping,
+    handleApplyTyping: applyRemoteTyping,
 
     // 状态管理
     setLoading: (v: boolean) => { state.loading = v; },

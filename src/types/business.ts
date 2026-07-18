@@ -107,6 +107,8 @@ export interface GroupMemberMutationPayload extends GroupQueryPayload {
   role?: number;
   mute?: number;
   muteDuration?: number;
-  alias?: string;
+  /** 群内昵称（公开，全群可见）：不传=不改，空串=清空 */
+  groupNickname?: string;
+  /** 群备注（私有，仅本人可见）：不传=不改，空串=清空 */
   remark?: string;
 }

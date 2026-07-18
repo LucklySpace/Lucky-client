@@ -9,8 +9,8 @@
     width="65%"
     @close="emitClose"
   >
-    <el-tabs class="tabs" tabPosition="left">
-      <el-tab-pane v-for="tab in tabs" :key="tab.name" :label="tab.label" lazy>
+    <el-tabs v-model="activeTab" class="tabs" tabPosition="left">
+      <el-tab-pane v-for="tab in tabs" :key="tab.name" :name="tab.name" :label="tab.label" lazy>
         <Suspense>
           <template #default>
             <component :is="tab.component" />
@@ -33,10 +33,25 @@
   const { t } = useI18n();
 
   // Props & Emits
-  defineProps<{
-    visible: boolean;
-    title: string;
-  }>();
+  const props = withDefaults(
+    defineProps<{
+      visible: boolean;
+      title: string;
+      /** 打开时定位到的 tab（如从「已登录设备」横幅点入）；缺省停在第一个 */
+      initialTab?: string;
+    }>(),
+    { initialTab: "profile" }
+  );
+
+  // el-tabs 的 v-model：每次打开都同步到 initialTab，从而支持定向跳转
+  const activeTab = ref(props.initialTab);
+  watch(
+    () => [props.visible, props.initialTab] as const,
+    ([visible, tab]) => {
+      if (visible) activeTab.value = tab || "profile";
+    },
+    { immediate: true }
+  );
 
   // 关闭时向外发出 close 事件，并同步 v-model
   function emitClose() {
@@ -51,6 +66,7 @@
   const FileManagement = defineAsyncComponent(() => import("@/components/Setting/FileManagement.vue"));
   const Shortcut = defineAsyncComponent(() => import("@/components/Setting/Shortcut.vue"));
   const Plugins = defineAsyncComponent(() => import("@/components/Setting/Plugins.vue"));
+  const Devices = defineAsyncComponent(() => import("@/components/Setting/Devices.vue"));
   const About = defineAsyncComponent(() => import("@/components/Setting/About.vue"));
 
   // Tab 配置：name 用作 key，label 随 i18n 语言响应，component 为稳定的面板引用。
@@ -61,6 +77,7 @@
     { name: "general", label: t("pages.settings.tabs.general"), component: General },
     { name: "fileManagement", label: t("pages.settings.tabs.file"), component: FileManagement },
     { name: "shortcut", label: t("pages.settings.tabs.shortcut"), component: Shortcut },
+    { name: "devices", label: t("pages.settings.tabs.devices"), component: Devices },
     { name: "plugins", label: t("pages.settings.tabs.plugins"), component: Plugins },
     { name: "about", label: t("pages.settings.tabs.about"), component: About }
   ]);

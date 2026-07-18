@@ -130,13 +130,15 @@ class AudioMessageBody extends MessageBody {
   path: string;
   duration?: number;
   size?: number;
+  isRead?: boolean;
   replyMessage?: ReplyMessageInfo;
 
-  constructor(init: { path: string; duration?: number; size?: number; replyMessage?: ReplyMessageInfo; }) {
+  constructor(init: { path: string; duration?: number; size?: number; isRead?: boolean; replyMessage?: ReplyMessageInfo; }) {
     super();
     this.path = init.path;
     this.duration = init.duration;
     this.size = init.size;
+    this.isRead = init.isRead;
     this.replyMessage = init.replyMessage;
   }
 }

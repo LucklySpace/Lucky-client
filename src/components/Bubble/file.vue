@@ -193,19 +193,25 @@ onMounted(() => {
 .file-bubble {
   display: flex;
   align-items: center;
-  background-color: var(--ui-bg-panel, #fff);
+  background-color: #f0f1f3;
   width: 240px;
   padding: 12px;
   border-radius: 8px;
-  border: 1px solid var(--ui-border-light, #edf0f3);
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  border: 1px solid rgba(15, 23, 42, 0.04);
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
 
   &:hover {
-    // border-color: rgba(64, 158, 255, 0.36);
-    box-shadow: 0 8px 22px rgba(3, 8, 5, 0.1);
-    // transform: translateY(-1px);
+    background-color: #e9ebee;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06);
+  }
+}
+
+.file-message-bubble.owner .file-bubble {
+  background-color: #dcf8c6;
+
+  &:hover {
+    background-color: #d3f3ba;
   }
 }
 

@@ -18,10 +18,12 @@ export interface GroupMember {
   avatar?: string;
   /** 成员角色: 0-群主, 1-管理员, 2-普通成员, 3-禁言成员 */
   role?: number;
-  /** 群内昵称 */
-  alias?: string;
-  /** 群备注 */
+  /** 群内昵称（公开，全群可见；他自己设的） */
+  groupNickname?: string;
+  /** 我给这个群设的备注（私有，仅本人可见） */
   remark?: string;
+  /** 我给该成员设的好友备注（私有，仅本人可见）。显示口径：friendRemark > groupNickname > name */
+  friendRemark?: string;
   /** 禁言状态: 0-禁言, 1-正常 */
   mute?: number;
   /** 禁言结束时间戳 */
@@ -122,9 +124,9 @@ export interface GroupMemberActionParams {
   mute?: number;
   /** 禁言时长（秒），0表示永久禁言 */
   muteDuration?: number;
-  /** 群内昵称 */
-  alias?: string;
-  /** 群备注 */
+  /** 群内昵称（公开，全群可见） */
+  groupNickname?: string;
+  /** 群备注（私有，仅本人可见） */
   remark?: string;
 }
 

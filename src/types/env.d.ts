@@ -30,7 +30,6 @@ interface ImportMetaEnv {
 
   VITE_API_SERVER_HEARTBEAT: number;
 
-  VITE_DEVICE_TYPE: string;
 
   VITE_MESSAGE_RECALL_TIME: number;
 

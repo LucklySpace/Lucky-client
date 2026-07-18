@@ -14,6 +14,14 @@ describe("resolveBusinessNotificationTarget", () => {
     ["friend.request.handled", "newFriends"],
     ["friend.relation.created", "contacts"],
     ["friend.relation.removed", "contacts"],
+    // 这两个曾被静默丢弃：路由此前只认 friend.relation，服务端广播了、端上却当未识别跳过
+    ["friend.blacklist.changed", "contacts"],
+    ["friend.remark.updated", "contacts"],
+    // 群备注私有、只同步本人多端，体现在群列表展示名上
+    ["group.remark.updated", "groups"],
+    ["conversation.setting.updated", "conversations"],
+    ["conversation.created", "conversations"],
+    ["conversation.cleared", "conversations"],
     ["group.created", "groups"],
     ["group.invite.created", "groups"],
     ["group.invite.handled", "groups"],
@@ -64,5 +72,45 @@ describe("resolveBusinessNotificationTarget", () => {
     expect(resolveBusinessNotificationTarget(undefined)).toBeNull();
     expect(resolveBusinessNotificationTarget(null)).toBeNull();
     expect(resolveBusinessNotificationTarget("")).toBeNull();
+  });
+});
+
+describe("refreshChats：会话标题与群列表是两份数据", () => {
+  // 曾经的 bug：群主改群名后，其它成员的群列表更新了，但聊天标题一直挂着旧群名——
+  // 因为 group.info.updated 只刷 groups，没刷会话列表（标题的真正来源）。
+  it("改群资料 / 群备注 / 解散 → 需重拉会话列表", () => {
+    for (const eventType of ["group.info.updated", "group.remark.updated", "group.dismissed"]) {
+      expect(resolveBusinessNotificationRoute(eventType)?.refreshChats).toBe(true);
+    }
+  });
+
+  it("改好友备注 → 需重拉会话列表（单聊标题按备注显示）", () => {
+    expect(resolveBusinessNotificationRoute("friend.remark.updated")?.refreshChats).toBe(true);
+  });
+
+  // 不该无脑全刷：与标题无关的事件重拉会话列表纯属浪费
+  it("与会话标题无关的事件不重拉会话列表", () => {
+    for (const eventType of [
+      "group.member.added",
+      "group.announcement.updated",
+      "friend.relation.created",
+      "friend.blacklist.changed",
+    ]) {
+      expect(resolveBusinessNotificationRoute(eventType)?.refreshChats).toBeFalsy();
+    }
+  });
+});
+
+describe("device.*（im-connect 下发的设备变更）", () => {
+  // 新前缀：不加路由的话服务端广播了、端上静默丢弃（friend.remark 就这么漏过）
+  it("device.online.changed → devices，且不牵连其它列表", () => {
+    const route = resolveBusinessNotificationRoute("device.online.changed");
+    expect(route?.target).toBe("devices");
+    expect(route?.refreshGroupInfo).toBe(false);
+    expect(route?.refreshGroupMembers).toBe(false);
+  });
+
+  it("未来新增的 device.* 子类型也命中（兜底整个前缀）", () => {
+    expect(resolveBusinessNotificationRoute("device.renamed")?.target).toBe("devices");
   });
 });

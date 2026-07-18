@@ -42,6 +42,7 @@ v-if="sectionState[key]" :buffer="5" :itemHeight="64" :items="store[key] ?? []"
 </template>
 
 <script lang="ts" setup>
+import { resolveFriendName } from "@/utils/displayName";
 import Avatar from "@/components/Avatar/index.vue";
 import { useChatStore } from "@/store/modules/chat";
 import { useFriendsStore } from "@/store/modules/friends";
@@ -55,7 +56,8 @@ interface ContactItem {
   groupId?: string;
   name?: string;
   groupName?: string;
-  alias?: string;
+  /** 我给他设的备注（私有） */
+  remark?: string;
   avatar?: string;
   message?: string;
   memberCount?: number;
@@ -137,7 +139,7 @@ const getGroupName = (item: ContactItem): string => {
 };
 
 const getDisplayName = (item: ContactItem, key: SectionKey): string => {
-  return key === "groups" ? getGroupName(item) : (item?.alias ?? item?.name ?? "");
+  return key === "groups" ? getGroupName(item) : resolveFriendName(item);
 };
 
 // ========================= 生命周期 =========================

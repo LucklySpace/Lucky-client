@@ -54,7 +54,7 @@ v-if="more" :aria-label="$t('components.message.loadMoreHistory')" class="msg__m
       <span
 v-show="!message.isOwner" ref="leftAvatarRef" class="msg__avatar msg__avatar--left lazy-img no-select"
         @click="handleSelectAvatar">
-        <Avatar :avatar="message.avatar" :name="message.alias ?? message.name" :width="35"></Avatar>
+        <Avatar :avatar="message.avatar" :name="message.name" :width="35"></Avatar>
 
         <!-- {{ message.avatar }}, {{ message.name }} -->
       </span>
@@ -307,6 +307,7 @@ $transition-fast: 0.2s;
 
 .msg {
   min-height: 0;
+  user-select: none;
   // 每条消息间距
   //margin: 6px 0;
 

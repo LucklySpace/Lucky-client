@@ -101,10 +101,11 @@ export function unwrapGroupMembers(raw: unknown): Record<string, GroupMember> {
     const userId = String(uid);
     out[userId] = {
       userId,
-      name: String(m.name ?? m.alias ?? userId),
+      name: String(m.name ?? userId),
       avatar: m.avatar as string | undefined,
       role: m.role as number | undefined,
-      alias: m.alias as string | undefined,
+      groupNickname: m.groupNickname as string | undefined,
+      friendRemark: m.friendRemark as string | undefined,
       remark: m.remark as string | undefined,
       mute: m.mute as number | undefined,
       muteEndTime: m.muteEndTime as number | undefined,

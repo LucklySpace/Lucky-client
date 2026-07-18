@@ -137,6 +137,7 @@ describe("group store · applyGroupOperation（1005 群操作实时状态机）"
     expect(store.state.info!.muteAll).toBe(GroupMuteStatus.NORMAL.code);
   });
 
+
   it("SET_MEMBER_ROLE：按 extra.newRole 设置角色", () => {
     store.applyGroupOperation(
       OP_CODE,

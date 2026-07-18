@@ -159,7 +159,7 @@ export const friendSchema = z.object({
   userId: userIdSchema,
   name: z.string(),
   avatar: z.string().nullable().optional(),
-  alias: z.string().optional(),
+  groupNickname: z.string().optional(),
   group: z.string().optional(),
   status: z.number().optional(),
 });

@@ -57,7 +57,7 @@
     margin: 20px auto;
 
     .notification-label {
-      color: #888;
+      color: var(--ui-text-secondary);
       font-size: 13px;
       display: inline-block;
       margin-bottom: 8px;
@@ -80,7 +80,7 @@
       .switch-label {
         flex: 1;
         font-size: 14px;
-        color: #606266;
+        color: var(--ui-text-regular);
       }
     }
 

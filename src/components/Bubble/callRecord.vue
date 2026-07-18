@@ -75,7 +75,7 @@ function onRedial() {
 
 <style lang="scss" scoped>
 /*
- * 配色跟着项目既有的气泡口径走：对方浅蓝 #e1f5fe、本人微信绿 #dcf8c6（同 text 气泡），
+ * 配色跟着项目既有的气泡口径走：对方淡灰 #f0f1f3、本人微信绿 #dcf8c6（同 text 气泡），
  * 文字用 --content-bubble-font-color——气泡底色在明暗主题下都是浅色，所以文字色必须用这个
  * 气泡专用变量，而不是 --text-color（它在暗色主题里是接近白色的，落在浅底上就看不见了）。
  */
@@ -88,7 +88,7 @@ function onRedial() {
   cursor: pointer;
   user-select: none;
   font-size: 14px;
-  background-color: #e1f5fe;
+  background-color: #f0f1f3;
   color: var(--content-bubble-font-color, #333);
   transition: filter 140ms ease;
 

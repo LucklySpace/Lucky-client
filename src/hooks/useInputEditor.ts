@@ -6,7 +6,7 @@
 import type { IMessagePart } from "@/models";
 import { storage } from "@/utils/Storage";
 import type { Ref } from "vue";
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 // ==================== 文件队列项类型 ====================
 
@@ -413,6 +413,19 @@ export function useInputEditor(options: UseInputEditorOptions) {
     sel.addRange(range);
   };
 
+  // 最近一次「编辑器内」的光标位置。点表情面板会让 contenteditable 失焦、
+  // 后续 focus() 后实时 selection 可能被复位（多次插表情就错位）。这里持续记录，
+  // 插入时优先用它，保证每个表情都插到光标原位。
+  let savedRange: Range | null = null;
+  const saveSelectionIfInEditor = () => {
+    const sel = getSelection();
+    if (!sel?.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (isRangeInEditor(range)) savedRange = range.cloneRange();
+  };
+  onMounted(() => document.addEventListener("selectionchange", saveSelectionIfInEditor));
+  onBeforeUnmount(() => document.removeEventListener("selectionchange", saveSelectionIfInEditor));
+
   const appendInlineText = (text: string) => {
     const el = editorRef.value;
     if (!el) return;
@@ -427,14 +440,20 @@ export function useInputEditor(options: UseInputEditorOptions) {
     if (!el) return;
 
     el.focus();
-    const sel = getSelection();
-    if (!sel?.rangeCount) {
-      appendInlineText(text);
-      return;
-    }
 
-    const range = sel.getRangeAt(0);
-    if (!isRangeInEditor(range)) {
+    // 选插入位置：优先失焦前保存的编辑器内 caret（focus() 后实时 selection 可能被复位），
+    // 其次用当前实时 selection，都不在编辑器内则追加到末尾。
+    let range: Range | null = null;
+    if (savedRange && isRangeInEditor(savedRange)) {
+      range = savedRange.cloneRange();
+    } else {
+      const sel = getSelection();
+      if (sel?.rangeCount) {
+        const live = sel.getRangeAt(0);
+        if (isRangeInEditor(live)) range = live;
+      }
+    }
+    if (!range) {
       appendInlineText(text);
       return;
     }

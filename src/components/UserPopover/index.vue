@@ -84,7 +84,8 @@ interface Contact {
   location?: string | null;
   telephone?: string | null;
   flag?: number;
-  alias?: string | null;
+  /** 我给他设的备注（私有） */
+  remark?: string | null;
   selfSignature?: string | null;
 }
 
@@ -116,7 +117,7 @@ const editingRemark = ref(false);
 const remarkInputRef = ref();
 
 watch(() => props.contact, (val) => {
-  if (val) remark.value = val.alias ?? val.name ?? "";
+  if (val) remark.value = val.remark ?? "";
 }, { immediate: true });
 
 const genderIcon = computed(() => {
@@ -150,18 +151,18 @@ const saveRemark = async () => {
   if (!editingRemark.value) return;
   const next = remark.value.trim();
   if (!next) {
-    ElMessage.warning(t("errors.remark.empty"));
-    remark.value = props.contact?.alias ?? props.contact?.name ?? "";
+    ElMessage.warning(t("common.errors.remark.empty"));
+    remark.value = props.contact?.remark ?? "";
     editingRemark.value = false;
     return;
   }
   if (next.length > MAX_REMARK_LEN) {
-    ElMessage.error(t("errors.remark.tooLong", { max: MAX_REMARK_LEN }));
+    ElMessage.error(t("common.errors.remark.tooLong", { max: MAX_REMARK_LEN }));
     return;
   }
 
   try {
-    if (props.contact?.friendId && next !== props.contact.alias) {
+    if (props.contact?.friendId && next !== props.contact.remark) {
       await friendStore.updateFriendRemark(props.contact.friendId, next);
       ElMessage.success("备注已更新");
     }

@@ -1,5 +1,5 @@
 <template>
-  <div v-if="replyMessage" class="reply-quote" :title="previewContent" @click="handleJumpToMessage">
+  <div v-if="replyMessage" class="reply-quote allow-select" :title="previewContent" @click="handleJumpToMessage">
     <span class="reply-quote__sender">{{ senderName }}:</span>
     <span class="reply-quote__text">{{ previewContent }}</span>
   </div>

@@ -189,15 +189,24 @@ async function handleApprove(accept: boolean) {
 
   &__card {
     width: 260px;
-    background: var(--header-bg-color, #ffffff);
-    border: 1px solid var(--main-border-color, rgba(0, 0, 0, 0.08));
+    background: #f0f1f3;
+    border: 1px solid rgba(15, 23, 42, 0.04);
     border-radius: 12px;
     overflow: hidden;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+    box-shadow: none;
     transition: all 0.2s ease;
 
     &:hover {
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+      background: #e9ebee;
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06);
+    }
+  }
+
+  &--owner &__card {
+    background: #dcf8c6;
+
+    &:hover {
+      background: #d3f3ba;
     }
   }
 

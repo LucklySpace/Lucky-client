@@ -43,6 +43,7 @@
 import { useCallStore } from "@/store/modules/call";
 import { AudioEnum, useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { useSettingStore } from "@/store/modules/setting";
+import { CloseCallAcceptWindow } from "@/windows/call";
 import Avatar from "@/components/Avatar/index.vue";
 // 声音
 const { playLoop, stopLoop } = useAudioPlayer();
@@ -52,8 +53,41 @@ const callStore = useCallStore();
 const settingStore = useSettingStore();
 const log = useLogger();
 
+/**
+ * 振铃超时（与 lucky-mobile 对齐：35s）。
+ *
+ * 被叫一直不接原来会永远响铃。超时即按「未接」静默关闭来电窗——不主动回拒（那会记成"已拒绝"），
+ * 通话记录由主叫侧的取消(无应答)生成，语义才对。
+ */
+const RING_TIMEOUT_MS = 35000;
+let ringTimer: number | null = null;
+
+const clearRingTimer = () => {
+  if (ringTimer !== null) {
+    clearTimeout(ringTimer);
+    ringTimer = null;
+  }
+};
+
+const onRingTimeout = async () => {
+  ringTimer = null;
+  stopLoop(AudioEnum.CALL_ALERT);
+  log.info("call", "来电振铃超时未接，按未接处理");
+  try {
+    await CloseCallAcceptWindow();
+  } catch (err) {
+    log.warn("call", "关闭来电窗口失败", err);
+  }
+};
+
 onMounted(() => {
   init();
+  ringTimer = window.setTimeout(onRingTimeout, RING_TIMEOUT_MS);
+});
+
+onUnmounted(() => {
+  clearRingTimer();
+  stopLoop(AudioEnum.CALL_ALERT);
 });
 
 /**
@@ -70,6 +104,7 @@ const init = () => {
  * 同意通话请求
  */
 const handleAccept = async () => {
+  clearRingTimer();
   // 停止提示音
   stopLoop(AudioEnum.CALL_ALERT);
   // 处理同意按钮点击事件
@@ -80,6 +115,7 @@ const handleAccept = async () => {
  * 拒绝通话并关闭通话请求窗口
  */
 const handleReject = async () => {
+  clearRingTimer();
   // 停止提示音
   stopLoop(AudioEnum.CALL_ALERT);
   // 关闭通话请求窗口

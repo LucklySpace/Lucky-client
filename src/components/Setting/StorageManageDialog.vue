@@ -234,38 +234,38 @@
 
       .storage-title {
         font-size: 14px;
-        color: #606266;
+        color: var(--ui-text-regular);
         margin-bottom: 10px;
       }
 
       .storage-size {
         font-size: 24px;
-        color: #303133;
+        color: var(--ui-text-primary);
         margin-bottom: 5px;
       }
 
       .storage-desc {
         font-size: 12px;
-        color: #909399;
+        color: var(--ui-text-secondary);
         margin-bottom: 15px;
       }
 
       .storage-progress {
         .progress-bar {
           height: 20px;
-          background-color: #f5f7fa;
+          background-color: var(--ui-bg-muted);
           border-radius: 10px;
           overflow: hidden;
           display: flex;
 
           .used-space {
-            background-color: #409eff;
+            background-color: var(--ui-color-primary);
             height: 100%;
           }
 
           .free-space {
             flex: 1;
-            background-color: #e4e7ed;
+            background-color: var(--ui-border-light);
           }
         }
 
@@ -273,7 +273,7 @@
           display: flex;
           margin-top: 10px;
           font-size: 12px;
-          color: #909399;
+          color: var(--ui-text-secondary);
 
           .legend-item {
             display: flex;
@@ -287,11 +287,11 @@
               border-radius: 2px;
 
               &.used {
-                background-color: #409eff;
+                background-color: var(--ui-color-primary);
               }
 
               &.free {
-                background-color: #e4e7ed;
+                background-color: var(--ui-border-light);
               }
             }
           }
@@ -302,10 +302,10 @@
     .storage-details {
       .details-title {
         font-size: 14px;
-        color: #606266;
+        color: var(--ui-text-regular);
         margin-bottom: 15px;
         padding-bottom: 10px;
-        border-bottom: 1px solid #ebeef5;
+        border-bottom: 1px solid var(--ui-border-light);
       }
 
       .detail-item {
@@ -324,19 +324,19 @@
 
             .item-title {
               font-size: 14px;
-              color: #303133;
+              color: var(--ui-text-primary);
             }
 
             .item-size {
               font-size: 14px;
-              color: #606266;
+              color: var(--ui-text-regular);
             }
           }
         }
 
         .item-desc {
           font-size: 12px;
-          color: #909399;
+          color: var(--ui-text-secondary);
           line-height: 1.4;
         }
       }
@@ -351,12 +351,12 @@
 
     .quota-label {
       font-size: 13px;
-      color: #606266;
+      color: var(--ui-text-regular);
     }
 
     .quota-unit {
       font-size: 13px;
-      color: #909399;
+      color: var(--ui-text-secondary);
     }
   }
 

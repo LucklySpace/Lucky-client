@@ -98,7 +98,8 @@ pub fn run() {
             netcore::conn::netcore_set_notify_enabled,
             // data：消息域读命令
             data::message::message_page,
-            data::message::message_max_sequence,
+            data::message::message_synced_up_to,
+            data::message::message_advance_synced_up_to,
             data::message::message_persist_history,
             data::message::message_update,
             data::message::message_delete,

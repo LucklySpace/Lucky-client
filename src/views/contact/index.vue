@@ -1,5 +1,5 @@
 <template>
-  <el-container>
+  <el-container class="contact-page">
     <!-- 联系人列表 -->
     <el-aside width="240px">
       <ContactView class="control_contact" />
@@ -47,6 +47,16 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+  }
+
+  .contact-page {
+    user-select: none;
+
+    :deep(input),
+    :deep(textarea),
+    :deep([contenteditable="true"]) {
+      user-select: text;
+    }
   }
 
   .el-aside,

@@ -1,5 +1,5 @@
 <template>
-  <div :aria-label="$t('friends.requestsList')" class="friend-requests no-select" role="region">
+  <div :aria-label="$t('business.friend.requests.list')" class="friend-requests no-select" role="region">
     <!-- 头部区域 -->
     <header class="friend-requests__header">
       <div class="friend-requests__header-left">

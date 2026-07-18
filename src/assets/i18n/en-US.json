@@ -14,7 +14,8 @@
         "success": "Success",
         "failed": "Failed",
         "noData": "No data",
-        "unknown": "Unknown"
+        "unknown": "Unknown",
+        "empty": "No results"
       },
       "actions": {
         "confirm": "Confirm",
@@ -65,14 +66,14 @@
         "remark": {
           "empty": "Remark cannot be empty",
           "tooLong": "Remark cannot exceed {max} characters"
-        }
+        },
+        "saveFailed": "Save failed"
       },
       "transfer": {
         "progress": "Progress: {percent}%",
         "speed": "Speed: {speed} B/s"
       }
     },
-
     "pages": {
       "login": {
         "title": "Login",
@@ -125,9 +126,9 @@
           "phoneFormatError": "Invalid phone number"
         }
       },
-
       "chat": {
         "empty": "Select a conversation to start chatting",
+        "typing": "typing…",
         "area": "Chat Zone",
         "loadMore": "View More Messages",
         "allMessages": "All message content below",
@@ -189,7 +190,6 @@
           "unknown": "[Unknown message type]"
         }
       },
-
       "contacts": {
         "title": "Contacts",
         "newFriends": "New Friends",
@@ -219,7 +219,6 @@
           "delete": "Delete Contact"
         }
       },
-
       "settings": {
         "title": "Settings",
         "logout": "Logout",
@@ -232,7 +231,8 @@
           "shortcut": "Shortcuts",
           "file": "File",
           "plugins": "Plugins",
-          "about": "About"
+          "about": "About",
+          "devices": "Devices"
         },
         "general": {
           "title": "General",
@@ -244,6 +244,14 @@
             "refresh": "Refresh List",
             "installed": "Installed",
             "updateAvailable": "Update Available"
+          },
+          "closeAction": {
+            "title": "When closing the main window",
+            "options": {
+              "ask": "Ask every time",
+              "minimize": "Minimize to tray",
+              "exit": "Quit the app"
+            }
           },
           "chatLog": {
             "title": "Chat History",
@@ -385,10 +393,39 @@
               "functionDescription": "Multilingual translation"
             }
           }
+        },
+        "devices": {
+          "title": "Logged-in devices",
+          "hint": "Devices currently online. They disappear from this list once disconnected or signed out.",
+          "refresh": "Refresh",
+          "empty": "No other devices are online",
+          "current": "This device",
+          "logout": "Sign out",
+          "logoutOk": "Sign-out request sent",
+          "logoutFailed": "Sign-out failed, please retry",
+          "loadFailed": "Failed to load devices",
+          "confirmTitle": "Sign out this device",
+          "confirmMessage": "Sign out \"{name}\"? It will be disconnected immediately.",
+          "type": {
+            "mac": "Mac",
+            "win": "Windows",
+            "linux": "Linux",
+            "android": "Android",
+            "ios": "iPhone / iPad",
+            "web": "Web",
+            "unknown": "Unknown device"
+          },
+          "group": {
+            "mobile": "Mobile",
+            "desktop": "Desktop",
+            "web": "Web",
+            "unknown": "Other"
+          },
+          "loginAt": "signed in {time}",
+          "bannerOthers": "{count} other device(s) signed in"
         }
       }
     },
-
     "components": {
       "message": {
         "me": "Me",
@@ -409,7 +446,6 @@
         },
         "newTip": "You have {count} new messages, click to view"
       },
-
       "dialog": {
         "title": {
           "warning": "Warning"
@@ -434,7 +470,6 @@
           "confirm": "Are you sure to delete session with {name}?"
         }
       },
-
       "search": {
         "placeholder": "Search",
         "resultsLabel": "Search results",
@@ -460,7 +495,6 @@
         },
         "inviteMembers": "Invite members"
       },
-
       "forward": {
         "title": "Forward Message",
         "searchPlaceholder": "Search",
@@ -480,7 +514,6 @@
         "chatRecord": "Chat history",
         "selectedCount": "{count} selected"
       },
-
       "screen": {
         "tools": {
           "pen": "Pen",
@@ -503,7 +536,6 @@
           "openSettings": "Open System Settings"
         }
       },
-
       "selectContact": {
         "title": "Select Contact",
         "list": {
@@ -517,7 +549,6 @@
           "clear": "Clear"
         }
       },
-
       "bubble": {
         "downloadButton": "Download button (shown when no local path)",
         "handlePreview": "Handle preview",
@@ -540,10 +571,22 @@
           "action": "Reply",
           "replyTo": "Reply to {name}",
           "notFound": "Can't locate the original message"
+        },
+        "mixed": {
+          "download": "Download",
+          "downloading": "Downloading…",
+          "copied": "Copied",
+          "copyAll": "Copy all",
+          "copyText": "Copy text",
+          "location": "Location",
+          "unknown": "Unknown content",
+          "openImage": "View image",
+          "openVideo": "Play video",
+          "openLocation": "View location",
+          "ariaPrefix": "Mixed message"
         }
       }
     },
-
     "business": {
       "profile": {
         "title": "Profile",
@@ -583,7 +626,6 @@
           "uploadFailed": "Failed to upload avatar"
         }
       },
-
       "friend": {
         "requests": {
           "title": "Friend Requests",
@@ -594,7 +636,8 @@
           "from": "Request from {name}",
           "defaultMessage": "wants to add you as a friend",
           "syncSuccess": "Synchronization succeeded",
-          "syncFailed": "Synchronization failed"
+          "syncFailed": "Synchronization failed",
+          "actionFailed": "Action failed"
         },
         "status": {
           "accepted": "Accepted",
@@ -613,7 +656,6 @@
           "sentRequest": "Friend request sent to {name}"
         }
       },
-
       "group": {
         "title": "Group Info",
         "type": {
@@ -662,9 +704,18 @@
         "joinMode": {
           "dialogTitle": "Join Mode",
           "options": {
-            "free": { "label": "Free to Join", "desc": "Anyone can join directly" },
-            "approval": { "label": "Approval Required", "desc": "Requires owner or admin approval" },
-            "forbidden": { "label": "No New Members", "desc": "New members are not allowed" }
+            "free": {
+              "label": "Free to Join",
+              "desc": "Anyone can join directly"
+            },
+            "approval": {
+              "label": "Approval Required",
+              "desc": "Requires owner or admin approval"
+            },
+            "forbidden": {
+              "label": "No New Members",
+              "desc": "New members are not allowed"
+            }
           },
           "defaultLabel": "Approval Required",
           "updated": "Join mode updated"
@@ -720,7 +771,7 @@
           "removeSuccess": "{count} member(s) removed",
           "groupInfoUpdated": "Group info updated",
           "updateFailed": "Update failed",
-          "onlyOwnerRename": "Only the owner can change the group name"
+          "onlyOwnerRename": "Only the owner or an admin can change the group name"
         },
         "confirm": {
           "tip": "Tip",
@@ -744,7 +795,6 @@
           "save": "Save"
         }
       },
-
       "invite": {
         "title": "Group Invite",
         "from": "From",
@@ -769,18 +819,15 @@
           "declineFailed": "Failed to decline invitation, please try again"
         }
       },
-
       "notification": {
         "ignoreAll": "Ignore All",
         "newMessages": "You have {count} new messages",
         "newMessagesShort": "New message ({count})"
       },
-
       "call": {
         "invite": "invites you to a video call"
       }
     },
-
     "shortcut": {
       "systemReserved": {
         "title": "Reserved Shortcut",

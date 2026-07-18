@@ -60,10 +60,10 @@ v-if="activeTab === 'all' || activeTab === 'friends'" class="search-more-entry"
 v-for="(f, idx) in friends" :key="`friend-${f.userId}`"
               :class="['result-item', { focused: isFocused(flatIndex('friend', idx)) }]"
               @click="selectResult('friend', f)" @mousemove="setHover(flatIndex('friend', idx))">
-              <Avatar :avatar="f.avatar || ''" :name="f.alias ?? f.name" :width="40" :borderRadius="6" />
+              <Avatar :avatar="f.avatar || ''" :name="resolveFriendName(f)" :width="40" :borderRadius="6" />
               <div class="item-info">
                 <div class="item-row">
-                  <span class="name" v-html="highlight(f.alias || f.name)"></span>
+                  <span class="name" v-html="highlight(resolveFriendName(f))"></span>
                   <span v-if="f.location" class="tag" v-html="highlight(f.location)"></span>
                 </div>
                 <div class="item-sub">{{ f.selfSignature || "" }}</div>
@@ -187,7 +187,7 @@ v-model="inviteDialogVisible" :title="$t('components.search.inviteMembers')" wid
               <Avatar :avatar="friend.avatar || ''" :name="friend.name" :width="44" :borderRadius="8" />
               <div class="info">
                 <div class="name-row">
-                  <span class="name">{{ friend.name || friend.alias || friend.friendId }}</span>
+                  <span class="name">{{ resolveFriendName(friend) }}</span>
                   <span v-if="friend.flag == 1" class="friend-badge">{{ t("business.friend.addFriend.added") }}</span>
                 </div>
                 <div class="id">ID: {{ friend.friendId || friend.userId }}</div>
@@ -255,6 +255,7 @@ v-model="inviteDialogVisible" :title="$t('components.search.inviteMembers')" wid
 import api from "@/api/index";
 import Avatar from "@/components/Avatar/index.vue";
 import { MessageType } from "@/constants";
+import { resolveFriendName } from "@/utils/displayName";
 import { useTimeFormat } from "@/hooks/useTimeFormat";
 import { useChatStore } from "@/store/modules/chat";
 import { useFriendsStore } from "@/store/modules/friends";
@@ -283,8 +284,10 @@ interface Chat {
 interface Friend {
   userId: string;
   friendId: string;
+  /** 该好友的用户昵称 */
   name: string;
-  alias?: string;
+  /** 我给他设的备注（私有） */
+  remark?: string;
   avatar?: string;
   location?: string;
   flag?: number;

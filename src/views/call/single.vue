@@ -58,11 +58,12 @@ id="camera" :class="{ active: !cameraEnabled, 'with-slash': !cameraEnabled }" cl
 </template>
 
 <script lang="ts" setup>
-import api from "@/api/index";
+import { resolveDeviceType } from "@/utils/deviceType";
 import Avatar from "@/components/Avatar/index.vue";
 import System from "@/components/System/index.vue";
-import { CallLeaveReason, CallType, ConnectionStatus, StoresEnum, type CallLeaveReasonValue } from "@/constants";
+import { CallLeaveReason, CallMediaType, CallResult, CallType, ConnectionStatus, MessageContentType, MessageType, StoresEnum, type CallLeaveReasonValue } from "@/constants";
 import { useSystemClose } from "@/hooks/useSystem";
+import { useWsClient } from "@/netcore/useWsClient";
 import { useCallStore } from "@/store/modules/call";
 import { useUserStore } from "@/store/modules/user";
 import { buildSignalingUrl } from "@/views/call/services/signaling";
@@ -75,6 +76,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 const callStore = useCallStore();
 const userStore = useUserStore();
 const log = useLogger();
+// 通话信令走 WS 上行（与消息链路一致，不再用 HTTP）。通话窗口共用主进程 Rust netcore 连接，
+// send 只是 invoke 命令、路由到同一条连接，无需本窗口自建 WS。
+const { send: wsSend } = useWsClient();
 const { currPlatform } = useSystemClose();
 const isMacPlatform = computed(() => currPlatform === "macos" || currPlatform === "ios");
 
@@ -173,13 +177,20 @@ function handleSwapVideos() {
   isMainSmallSwapped.value = !isMainSmallSwapped.value;
 }
 
-/** 发送消息封装（保证 await） */
+/** 发送一条通话信令（WS 上行 VIDEO_MESSAGE(1002)，与 mobile / 消息链路一致）。
+ *
+ * 信封 `{ code:1002, requestId, deviceType, data:<payload> }`，服务端解码 data 为 IMVideoMessage，
+ * 与原 HTTP `/media/video` 归到同一 `messageService.sendVideoMessage`。尽力而为，可靠性由状态机的
+ * 振铃/接通超时兜底（不等 ACK）。requestId 复用 messageTempId，服务端据此去重。
+ */
+// eslint-disable-next-line @typescript-eslint/require-await
 async function sendCallMessage(payload: any) {
-  try {
-    await api.SendCallMessage({ message: payload });
-  } catch (err) {
-    log.error("call", "发送通话消息失败", err);
-  }
+  wsSend({
+    code: MessageType.VIDEO_MESSAGE.code,
+    requestId: String(payload?.messageTempId ?? `call-${payload?.type}-${Date.now()}`),
+    deviceType: resolveDeviceType(),
+    data: payload
+  });
 }
 
 /** 1:1 确定性房间号（与后端 p2pRoomId 同口径）。 */
@@ -220,7 +231,8 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
       }
     };
 
-    window.setTimeout(() => settle(false), 8000);
+    // 媒体接通超时（与 lucky-mobile 对齐：15s）
+    window.setTimeout(() => settle(false), 15000);
 
     // 信令地址要带 token（im-live 握手鉴权），取 token 是异步的，故整段放进 IIFE
     void (async () => {
@@ -261,9 +273,15 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
           } catch {
             return;
           }
-          // 对端加入 → 刷新花名册（SRS 据此订阅其流）
+          // 对端加入 → 刷新花名册（SRS 据此订阅其流），并据此驱动「已接通」状态
           if (msg?.type === "join" || msg?.type === "update") {
             syncRoster();
+            // 房间里出现对端（非自己）= 真正接通。以房间事件为准，比单条 RTC_ACCEPT 更可靠
+            // （抗消息丢失/乱序），与 lucky-mobile 的 participants 驱动一致。
+            const roster: string[] = Array.isArray(msg?.userIds) ? msg.userIds.map(String) : [];
+            const joinerId = String(msg?.userId ?? msg?.user?.userId ?? "");
+            const peerPresent = roster.some(id => id && id !== self) || (joinerId !== "" && joinerId !== self);
+            if (peerPresent) markConnected();
             return;
           }
           if (msg?.type === "leave") {
@@ -304,45 +322,131 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
   return mediaConnecting;
 }
 
+/**
+ * 通话发起方 userId（记录视角）。主叫=自己；被叫回接受/拒绝时须回填**原主叫**，
+ * 否则对端把「已取消/未接」渲染成错误视角。与 lucky-mobile 的 initiatorId 语义一致。
+ */
+let callInitiatorId = "";
+
+/**
+ * 构建通话信令载荷——与 lucky-mobile `_buildCallSignal` **逐字段对齐**。
+ *
+ * 后端 `VideoMessageSendDto.message` 带 `@Valid`，级联校验 IMessage 的
+ * messageTempId/messageContentType/messageTime/messageBody（均必填）；此前 client 只发
+ * `{fromId,toId,roomId,type}`，字段不全导致后端处理与 mobile 不一致 → 跨端信令对不上
+ * （状态错乱/接不上/挂断不同步）。这里补齐全套，两端上行结构一致。
+ */
+function buildCallPayload(type: number, opts?: { callResult?: number }) {
+  const now = Date.now();
+  const fromId = String(userStore.userId);
+  return {
+    fromId,
+    toId: String(callStore.friendInfo.id),
+    roomId: currentRoomId(),
+    type,
+    messageType: MessageType.VIDEO_MESSAGE.code,
+    messageContentType: MessageContentType.CALL_RECORD.code,
+    messageTempId: `call-${type}-${now}-${fromId}`,
+    messageTime: now,
+    messageBody: {
+      callMediaType: CallMediaType.VIDEO.code,
+      initiatorId: callInitiatorId || fromId,
+      ...(opts?.callResult != null ? { callResult: opts.callResult } : {})
+    }
+  };
+}
+
 /** 发起（A -> B） */
 async function call() {
-  const payload = {
-    fromId: userStore.userId,
-    toId: callStore.friendInfo.id,
-    roomId: currentRoomId(),
-    type: CallType.RTC_START_VIDEO_CALL.code
-  };
-  await sendCallMessage(payload);
+  callInitiatorId = String(userStore.userId); // 主叫是自己
+  await sendCallMessage(buildCallPayload(CallType.RTC_START_VIDEO_CALL.code));
 }
 
 /** 接受（B -> A） */
 async function accept() {
-  const payload = {
-    fromId: userStore.userId,
-    toId: callStore.friendInfo.id,
-    roomId: currentRoomId(),
-    type: CallType.RTC_ACCEPT.code
-  };
-  await sendCallMessage(payload);
+  await sendCallMessage(buildCallPayload(CallType.RTC_ACCEPT.code));
 }
 
 async function replyFailed() {
-  const payload = {
-    fromId: userStore.userId,
-    toId: callStore.friendInfo.id,
-    type: CallType.RTC_FAILED.code
-  };
-  await sendCallMessage(payload);
+  await sendCallMessage(buildCallPayload(CallType.RTC_FAILED.code, { callResult: CallResult.NO_ANSWER.code }));
 }
 
-async function replyCancelOrHangUp(isHangup = false) {
+async function replyCancelOrHangUp(isHangup = false, resultOverride?: number) {
   const type = isHangup ? CallType.RTC_HANGUP.code : CallType.RTC_CANCEL.code;
-  const payload = {
-    fromId: userStore.userId,
-    toId: callStore.friendInfo.id,
-    type
-  };
-  await sendCallMessage(payload);
+  const callResult =
+    resultOverride ?? (isHangup ? CallResult.COMPLETED.code : CallResult.CANCELED.code);
+  await sendCallMessage(buildCallPayload(type, { callResult }));
+}
+
+/**
+ * 振铃超时（与 lucky-mobile 对齐：35s）。
+ *
+ * 主叫发起后若对方一直不接，原来会永远停在"呼叫中"。这里超时未接通即按「取消」收尾，
+ * 避免挂死。接通（CONNECTED）时会清除本定时器；所有关闭路径都经 closeCallWindow 一并清除。
+ */
+const RING_TIMEOUT_MS = 35000;
+const CONNECT_TIMEOUT_MS = 15000;
+let ringTimer: number | null = null;
+let connectTimer: number | null = null;
+
+function clearRingTimer() {
+  if (ringTimer !== null) {
+    clearTimeout(ringTimer);
+    ringTimer = null;
+  }
+}
+
+function clearConnectTimer() {
+  if (connectTimer !== null) {
+    clearTimeout(connectTimer);
+    connectTimer = null;
+  }
+}
+
+function armRingTimer() {
+  clearRingTimer();
+  ringTimer = window.setTimeout(async () => {
+    ringTimer = null;
+    if (callStore.state === ConnectionStatus.CONNECTED.code) return;
+    log.info("call", "振铃超时，对方无应答，自动取消");
+    try {
+      await replyCancelOrHangUp(false, CallResult.NO_ANSWER.code); // RTC_CANCEL + 无应答
+    } finally {
+      await closeCallWindow(CallLeaveReason.CANCEL);
+    }
+  }, RING_TIMEOUT_MS);
+}
+
+/**
+ * 进入「接通中」：对方已接受、等待房间媒体就绪。撤销振铃超时、启动接通超时。
+ * 与 lucky-mobile 状态机一致（accept → connecting）。
+ */
+function markConnecting() {
+  clearRingTimer();
+  if (callStore.state === ConnectionStatus.CONNECTED.code) return;
+  clearConnectTimer();
+  connectTimer = window.setTimeout(async () => {
+    connectTimer = null;
+    if (callStore.state === ConnectionStatus.CONNECTED.code) return;
+    log.warn("call", "接通超时，媒体未就绪，结束通话");
+    callStore.state = ConnectionStatus.ERROR.code;
+    await failed();
+  }, CONNECT_TIMEOUT_MS);
+}
+
+/**
+ * 标记「已接通」（幂等）。
+ *
+ * 与 lucky-mobile 一致：接通以**房间里出现对端**为准。已是 CONNECTED 则直接返回，
+ * 不重复启动计时器。清除振铃/接通两个超时。
+ */
+function markConnected() {
+  clearRingTimer();
+  clearConnectTimer();
+  if (callStore.state === ConnectionStatus.CONNECTED.code) return;
+  callStore.state = ConnectionStatus.CONNECTED.code;
+  callEstablished.value = true;
+  startTimer();
 }
 
 /**
@@ -352,6 +456,8 @@ async function replyCancelOrHangUp(isHangup = false) {
  * （被叫拒接）——服务端只看得到"没人接就散了"，分不出是谁放弃的。
  */
 async function closeCallWindow(reason: CallLeaveReasonValue = CallLeaveReason.HANGUP) {
+  clearRingTimer();
+  clearConnectTimer();
   callStore.state = ConnectionStatus.CANCELLED.code;
   try {
     rtcProvider?.disconnect();
@@ -405,6 +511,7 @@ async function handleMessage(videoMessage: any) {
     [CallType.RTC_START_VIDEO_CALL.code]: async () => {
       // B 收到 A 的通话请求：加入同一房间（本地小窗、远端主窗），再回接受
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
+      callInitiatorId = String(callStore.friendInfo.id); // 被叫：原主叫是对方
 
       if (!mediaStarted) {
         mediaStarted = true;
@@ -412,17 +519,15 @@ async function handleMessage(videoMessage: any) {
       }
       await accept();
 
-      callStore.state = ConnectionStatus.CONNECTED.code;
-      callEstablished.value = true;
-      startTimer();
+      // accept → 接通中；真正「已接通」以对端进房的房间事件为准（markConnected）
+      markConnecting();
     },
     [CallType.RTC_ACCEPT.code]: async () => {
-      // A 收到 B 的接受：媒体已在发起时连接（本地小窗、远端主窗），对端就位后刷新订阅
+      // A 收到 B 的接受：媒体已在发起时连接（本地小窗、远端主窗），对端就位后刷新订阅。
+      // accept → 接通中；真正「已接通」以对端进房的房间事件为准（markConnected）。
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
       syncRoster();
-      callStore.state = ConnectionStatus.CONNECTED.code;
-      callEstablished.value = true;
-      startTimer();
+      markConnecting();
     },
     [CallType.RTC_REJECT.code]: async () => {
       // 我是主叫，对方拒接：带 reject 离开，会话里留下"对方已拒绝"
@@ -481,6 +586,8 @@ onMounted(async () => {
         await connectMedia(smallVideoRef.value, mainVideoRef.value);
       }
       await call();
+      // 发起后启动振铃超时：对方 35s 内不接则自动取消收尾
+      armRingTimer();
     });
 
     unlistenCallLoaded = await listen("call-loaded", async e => {
@@ -514,6 +621,8 @@ onBeforeUnmount(async () => {
   }
 
   // 停止计时器并释放媒体
+  clearRingTimer();
+  clearConnectTimer();
   stopTimer();
   try {
     rtcProvider?.disconnect();

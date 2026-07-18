@@ -4,6 +4,7 @@
  * 生产接入见 {@link useNativeWsClient}（经 {@link useWsClient} 供 core.ts 等消费）。
  * 本文件另提供开发期 devtools 手动启停辅助（startNativeWs / buildNativeWsConfigFromEnv）。
  */
+import { resolveDeviceType } from "@/utils/deviceType";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -108,7 +109,9 @@ export function buildNativeWsConfigFromEnv(userId: string, accessToken: string):
 
   const protocol = (import.meta.env.VITE_API_PROTOCOL_TYPE ?? "proto") as "proto" | "json";
   const intervalMs = Number(import.meta.env.VITE_API_SERVER_HEARTBEAT ?? 15000);
-  const deviceType = import.meta.env.VITE_DEVICE_TYPE;
+  // 运行时探测：VITE_DEVICE_TYPE 是构建期常量，同一份产物在 Mac/Win 上会上报同一个值，
+  // 导致「已登录设备」里显示错误的设备类型。见 utils/deviceType.ts
+  const deviceType = resolveDeviceType();
 
   return {
     url: url.toString(),

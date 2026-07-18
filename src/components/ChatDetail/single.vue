@@ -5,12 +5,12 @@
       <div class="header-section no-select">
         <div ref="popRef" class="avatar-wrapper" @click="toggleAvatarPopover">
           <Avatar
-:avatar="singleInfo.avatar" :name="singleInfo.alias || singleInfo.name" :width="64"
+:avatar="singleInfo.avatar" :name="resolveFriendName(singleInfo)" :width="64"
             :borderRadius="8" />
         </div>
         <div class="info-details">
-          <div class="main-name">{{ singleInfo.alias || singleInfo.name }}</div>
-          <div v-if="singleInfo.alias" class="sub-name">昵称: {{ singleInfo.name }}</div>
+          <div class="main-name">{{ resolveFriendName(singleInfo) }}</div>
+          <div v-if="singleInfo.remark" class="sub-name">昵称: {{ singleInfo.name }}</div>
         </div>
       </div>
 
@@ -22,7 +22,7 @@
         <div class="setting-item clickable" @click="startEditRemark">
           <span class="label">{{ $t('business.profile.fields.remark') }}</span>
           <div class="content">
-            <span class="value">{{ form.alias || singleInfo.name || $t('common.status.noData') }}</span>
+            <span class="value">{{ form.remark || singleInfo.name || $t('common.status.noData') }}</span>
             <el-icon class="arrow-icon">
               <ArrowRight />
             </el-icon>
@@ -94,6 +94,7 @@ v-model="remarkDialogVisible" :title="$t('business.profile.fields.remark')" widt
 </template>
 
 <script lang="ts" setup>
+import { resolveFriendName } from '@/utils/displayName';
 import Avatar from '@/components/Avatar/index.vue';
 import HistoryDialog from '@/components/History/index.vue';
 import UserPopover from '@/components/UserPopover/index.vue';
@@ -114,11 +115,11 @@ const friendStore = useFriendsStore();
 const formRef = ref<FormInstance>();
 
 const form = ref({
-  alias: ''
+  remark: ''
 });
 
 const rules = ref<FormRules>({
-  alias: [{ required: false, message: '', trigger: 'blur' }]
+  remark: [{ required: false, message: '', trigger: 'blur' }]
 });
 
 const fromId = computed(() => String(chatStore.currentChat?.toId ?? ''));
@@ -132,7 +133,7 @@ const singleInfo = computed(() => {
     userId: currentChat?.toId,
     name: info?.name ?? currentChat?.name,
     avatar: info?.avatar ?? currentChat?.avatar,
-    alias: info?.alias,
+    remark: info?.remark,
   };
 });
 
@@ -148,23 +149,20 @@ const remarkDialogVisible = ref(false);
 const remarkDraft = ref('');
 
 const startEditRemark = () => {
-  remarkDraft.value = singleInfo.value.alias ?? singleInfo.value.name ?? '';
+  remarkDraft.value = singleInfo.value.remark ?? '';
   remarkDialogVisible.value = true;
 };
 
 const saveRemark = async () => {
+  // 空=清空备注（服务端契约：null/空白都视为清空），不拦——主流 IM 都允许清空
   const next = (remarkDraft.value || '').trim();
-  if (!next) {
-    ElMessage.warning($t('common.errors.remark.empty'));
-    return;
-  }
   if (next.length > MAX_REMARK_LEN) {
     ElMessage.error($t('common.errors.remark.tooLong', { max: MAX_REMARK_LEN }));
     return;
   }
   try {
     await friendStore.updateFriendRemark(fromId.value, next);
-    form.value.alias = next;
+    form.value.remark = next;
     remarkDialogVisible.value = false;
     ElMessage.success('备注保存成功');
   } catch (error) {
@@ -206,7 +204,7 @@ const loadUserInfo = async () => {
   const id = chatStore.currentChat?.toId;
   if (!id) return;
   userInfo.value = await friendStore.handleGetContactInfo(id);
-  form.value.alias = userInfo.value?.alias ?? '';
+  form.value.remark = userInfo.value?.remark ?? '';
 };
 
 const onBusChatChanged = (payload: any) => {

@@ -94,7 +94,8 @@ interface Friend {
   friendId?: string;
   location?: string;
   selfSignature?: string;
-  alias?: string;
+  /** 我给他设的备注（私有） */
+  remark?: string;
 }
 
 // ========================= 内联组件 =========================
@@ -124,7 +125,7 @@ const isEditingRemark = ref(false);
 watch(
   friendInfo,
   (info) => {
-    remark.value = info?.alias ?? info?.name ?? "";
+    remark.value = info?.remark ?? "";
   },
   { immediate: true }
 );
@@ -134,7 +135,7 @@ const startEditRemark = () => {
 };
 
 const cancelEdit = () => {
-  remark.value = friendInfo.value?.alias ?? friendInfo.value?.name ?? "";
+  remark.value = friendInfo.value?.remark ?? "";
   isEditingRemark.value = false;
 };
 
@@ -158,7 +159,7 @@ const saveRemark = async () => {
     await friendStore.updateFriendRemark(id, trimmed);
     isEditingRemark.value = false;
   } catch {
-    ElMessage.error(t("errors.saveFailed"));
+    ElMessage.error(t("common.errors.saveFailed"));
   }
 };
 
@@ -191,6 +192,13 @@ const handleCall = async () => {
   padding: 32px 48px;
   box-sizing: border-box;
   background: var(--ui-bg-page);
+  user-select: none;
+
+  :deep(input),
+  :deep(textarea),
+  :deep([contenteditable="true"]) {
+    user-select: text;
+  }
 
   &__card {
     width: 560px;

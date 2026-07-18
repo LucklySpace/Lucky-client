@@ -8,7 +8,8 @@ export interface FriendProfileVo {
   userId?: string | number;
   friendId: string | number;
   name?: string;
-  alias?: string;
+  /** 我给该好友设的备注（私有）。显示口径：remark > name */
+  remark?: string;
   avatar?: string;
   gender?: number;
   location?: string;

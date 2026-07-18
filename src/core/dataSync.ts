@@ -54,14 +54,32 @@ export class DataSyncCoordinator {
 
   // ==================== 关键同步（READY 前完成） ====================
 
-  /** 会话列表增量同步（服务端 → 本地库 → chat store）。 */
+  /** 会话列表增量同步（服务端 → 本地库 → chat store）。启动时用，只取游标之后的增量。 */
   async syncChatSessions(token: SessionToken): Promise<void> {
+    return this.pullChatSessions(token, false);
+  }
+
+  /**
+   * 会话列表**全量**重拉（sequence=0）。
+   *
+   * 「改群名 / 改备注」这类变更**不会 bump 会话 sequence**（sequence 只随新消息推进），
+   * 增量同步按 `sequence > 游标` 过滤，天然拿不到它们——只能全量。
+   * 会话标题由服务端按「我的备注 > 公共名」解析后给出，故必须回服务端，
+   * 读本地库（`chat_list`）拿到的还是旧名字。
+   */
+  async refreshChatSessions(token: SessionToken): Promise<void> {
+    return this.pullChatSessions(token, true);
+  }
+
+  private async pullChatSessions(token: SessionToken, full: boolean): Promise<void> {
     if (!this.deps.isFresh(token)) return;
     const { chat, user } = this.deps.stores;
     const ownerId = String(user.userId ?? "");
 
     try {
-      const lastChat = await invoke<{ sequence?: number } | null>("chat_last", { ownerId });
+      const lastChat = full
+        ? null
+        : await invoke<{ sequence?: number } | null>("chat_last", { ownerId });
       const sequence = lastChat?.sequence ?? 0;
       const res: any = await api.GetChatList({ ownerId: user.userId, sequence });
 
@@ -78,9 +96,9 @@ export class DataSyncCoordinator {
         await invoke("chat_upsert_batch", { ownerId, chats: rows });
         hydrateSessionIdCache(rows);
       }
-      this.log.prettySuccess("chat", boot.done("会话列表同步"));
+      this.log.prettySuccess("chat", boot.done(full ? "会话列表全量重拉" : "会话列表同步"));
     } catch (err) {
-      this.log.prettyWarn("chat", boot.fail("会话列表同步"), err);
+      this.log.prettyWarn("chat", boot.fail(full ? "会话列表全量重拉" : "会话列表同步"), err);
     } finally {
       // 写 chat store 前再校验一次：切号后旧账号的会话列表不得覆盖新账号内存态
       if (this.deps.isFresh(token)) {
@@ -175,13 +193,15 @@ export class DataSyncCoordinator {
         }
 
         const isSingle = chat.chatType === MessageType.SINGLE_MESSAGE.code;
-        // 起点：本地最大 seq（空会话为 0 → 从 0 全量恢复）；Rust 落库幂等，重叠安全。
-        const start = await invoke<number>("message_max_sequence", {
+        // 起点：已**完整**同步到的 seq（从未同步过为 0 → 从头全量恢复）。
+        // 不能用本地 MAX(sequence)：netcore 是收帧即落库（先落库再 emit 给前端，RealtimeBuffer 挡不住），
+        // 初始化期到达的实时消息会把最大值顶高，更早的历史就被 `sequence > max` 整段跳过——丢消息的根因。
+        // Rust 落库幂等，区间重叠安全。
+        const start = await invoke<number>("message_synced_up_to", {
           ownerId,
           peer: String(chat.toId),
           chatType: chat.chatType,
         });
-        debugger
         const pulled = await this.pullHistory(chat, ownerId, sessionId, isSingle, start);
 
         this.log.prettyInfo("message", `会话 ${chat.chatId} 历史同步: 拉取 ${pulled} 条（起点 seq=${start}, session=${sessionId}）`);
@@ -214,7 +234,6 @@ export class DataSyncCoordinator {
         limit: HISTORY_PAGE_LIMIT,
       };
       const res = isSingle ? await api.GetSingleMessageList(query) : await api.GetGroupMessageList(query);
-        console.log("拉取历史消息", chat.chatId, "条数", res.length, "起点", cursor, "会话", sessionId,"结果",res);
       if (!res?.length) break;
 
       pulled += await invoke<number>("message_persist_history", {
@@ -226,8 +245,20 @@ export class DataSyncCoordinator {
 
       const pageMax = res.reduce((max, m) => Math.max(max, Number((m as { sequence?: number }).sequence) || 0), cursor);
       const decision = nextHistoryCursor({ cursor, pageMax, pageSize: res.length, pageLimit: HISTORY_PAGE_LIMIT });
+
+      // 本页已全部落库，游标才能推进——顺序不能反：先推游标后落库，崩在中间就留下永远补不回的空洞。
+      // 逐页落盘（含末页，decision.nextCursor 在 done 时仍为 pageMax）：后续页失败/断网时，
+      // 已证明完整的区间不必重来。
+      if (decision.nextCursor > cursor) {
+        cursor = decision.nextCursor;
+        await invoke("message_advance_synced_up_to", {
+          ownerId,
+          peer: String(chat.toId),
+          chatType: chat.chatType,
+          syncedUpTo: cursor,
+        });
+      }
       if (decision.done) break;
-      cursor = decision.nextCursor;
     }
     return pulled;
   }

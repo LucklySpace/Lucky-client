@@ -9,7 +9,7 @@ use super::repo;
 
 const PK: &str = "friendId";
 const COLS: &[&str] = &[
-    "friendId", "userId", "name", "alias", "avatar", "gender", "location", "black", "flag",
+    "friendId", "userId", "name", "remark", "avatar", "gender", "location", "black", "flag",
     "birthday", "selfSignature", "sequence",
 ];
 
@@ -21,7 +21,7 @@ fn col_list() -> String {
 pub fn ensure_table(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS friends (
-             friendId TEXT PRIMARY KEY, userId TEXT, name TEXT, alias TEXT, avatar TEXT,
+             friendId TEXT PRIMARY KEY, userId TEXT, name TEXT, remark TEXT, avatar TEXT,
              gender INTEGER, location TEXT, black INTEGER, flag INTEGER, birthday TEXT,
              selfSignature TEXT, sequence INTEGER);",
     )

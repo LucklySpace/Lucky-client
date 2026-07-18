@@ -398,6 +398,19 @@ export default {
       await Http.post("/business/api/v1/chat/list", normalizeChatCommand(data))
     ),
 
+  // ==================== 已登录设备 ====================
+
+  /**
+   * 已登录设备列表。返回的是**此刻还连着的端**（服务端读在线注册表），不是历史登录记录。
+   * deviceType 传本端类型，服务端据此标记「本机」。
+   */
+  GetDeviceList: (params: { userId: string | number; deviceType?: string }) =>
+    Http.get("/business/api/v1/device/list", { params: normalizeApiIds(params) }),
+
+  /** 把本人某一端踢下线（该端会收到 104 FORCE_LOGOUT 并断开） */
+  LogoutDevice: (data: { userId: string | number; deviceType: string }) =>
+    Http.post("/business/api/v1/device/logout", normalizeApiIds(data)),
+
   /** 获取会话（需 ownerId + sessionId，见 ChatOneDto） */
   GetChat: (params: ChatOneQuery) =>
     Http.get("/business/api/v1/chat/one", { params: normalizeChatCommand(params) }),

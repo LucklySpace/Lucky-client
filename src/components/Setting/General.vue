@@ -16,13 +16,27 @@
             :value="item.locale" 
           />
         </el-select>
-        <el-button 
+        <!-- <el-button 
           type="primary" 
           :icon="Download" 
           circle 
           :title="$t('pages.settings.general.language.downloadMore')"
           @click="handleOpenLanguageDownload"
-        />
+        /> -->
+      </div>
+    </div>
+
+    <!-- 关闭主窗口行为行 -->
+    <div class="form-row">
+      <div :title="$t('pages.settings.general.closeAction.title')" class="row-label">
+        {{ $t("pages.settings.general.closeAction.title") }}
+      </div>
+      <div class="row-control">
+        <el-select v-model="closeAction">
+          <el-option :label="$t('pages.settings.general.closeAction.options.ask')" value="ask" />
+          <el-option :label="$t('pages.settings.general.closeAction.options.minimize')" value="minimize" />
+          <el-option :label="$t('pages.settings.general.closeAction.options.exit')" value="exit" />
+        </el-select>
       </div>
     </div>
 
@@ -60,12 +74,13 @@
 
 <script lang="ts" setup>
   import { ref, onMounted } from "vue";
-  import { Delete, Folder, Download } from "@element-plus/icons-vue";
+  import { Delete, Folder } from "@element-plus/icons-vue";
   import { ElMessage, ElMessageBox } from "element-plus";
   import { useLogger } from "@/hooks/useLogger";
   import { useI18n } from "@/i18n";
   import { useI18n as vueI18n } from "vue-i18n";
   import { useMessageStore } from "@/store/modules/message";
+  import { useSettingStore } from "@/store/modules/setting";
   import StorageManageDialog from "./StorageManageDialog.vue";
   import LanguageDownload from "./LanguageDownload.vue";
 
@@ -74,6 +89,21 @@
   const { t } = vueI18n();
   const logger = useLogger();
   const messageStore = useMessageStore();
+  const settingStore = useSettingStore();
+
+  /**
+   * 关闭主窗口的行为：询问 / 最小化到托盘 / 退出。
+   *
+   * 这个偏好一直有实现（`useSystem.handleMainClose`），但只在**首次关窗的弹框**里被写死一次
+   * ——用户当时点了「退出程序」，之后就再也不问、也没有任何地方能改回来。这里把它暴露出来。
+   *
+   * 不用解构 store：`close` 是基本类型，`const { close } = useSettingStore()` 会拿到快照、
+   * 丢掉响应性，改了不会写回 store。
+   */
+  const closeAction = computed({
+    get: () => settingStore.close,
+    set: v => (settingStore.close = v)
+  });
 
   /** 清空聊天记录进行中标志，避免重复触发 */
   const clearing = ref(false);
@@ -86,13 +116,6 @@
    */
   async function onChangeLocale(lang: string) {
     await setLocale(lang);
-  }
-
-  /**
-   * 打开语言下载对话框
-   */
-  function handleOpenLanguageDownload() {
-    languageDownloadRef.value?.showDialog();
   }
 
   /**
@@ -161,7 +184,7 @@
   }
   .row-label {
     font-size: 14px;
-    color: #333333;
+    color: var(--ui-text-primary);
     font-weight: 500;
   }
 

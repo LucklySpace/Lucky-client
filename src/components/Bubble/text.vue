@@ -29,7 +29,9 @@
     </div>
 
     <!-- 普通文本模式 -->
-    <div v-else v-dompurify="processedText" class="message-bubble__text" translate="yes" />
+    <div
+v-else v-dompurify="processedText" class="message-bubble__text allow-select" translate="yes"
+      @mousedown.stop />
 
     <!-- 引用消息显示（在消息下方） -->
     <ReplyQuote v-if="replyInfo" :replyMessage="replyInfo" :senderName="replySenderName" />
@@ -328,7 +330,7 @@ async function openSafeUrl(raw: string): Promise<void> {
   &__text {
     padding: 10px;
     border-radius: 8px;
-    background-color: #e1f5fe;
+    background-color: #f0f1f3;
     white-space: break-spaces;
     line-height: 1.5;
 
@@ -359,14 +361,14 @@ async function openSafeUrl(raw: string): Promise<void> {
   align-items: flex-start;
   gap: 10px;
   padding: 10px;
-  background: #f5f5f5;
+  background: #f0f1f3;
   border-radius: 6px;
   cursor: pointer;
   max-width: 240px;
   min-width: 240px;
 
   &:hover {
-    background: #eeeeee;
+    background: #e9ebee;
   }
 
   // 图标

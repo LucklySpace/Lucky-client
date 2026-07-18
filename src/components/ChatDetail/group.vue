@@ -20,7 +20,7 @@
               <div class="avatar-wrapper">
                 <Avatar class="member-avatar" :avatar="item.avatar" :name="item.name" :width="42" :borderRadius="6" />
               </div>
-              <div class="member-name" :title="item.name">{{ item.alias || item.name }}</div>
+              <div class="member-name" :title="item.name">{{ resolveMemberName(item) }}</div>
             </div>
             <!-- 添加成员按钮 -->
             <div v-if="canInvite" class="member-item clickable" @click="handleInviteDialog">
@@ -53,11 +53,13 @@
 
         <!-- 基本设置 -->
         <div class="settings-section">
-          <div class="setting-item" :class="{ clickable: isOwner }" @click="openGroupNameDialog">
+          <!-- 改群名的权限是「群主或管理员」：后端 GroupServiceImpl.updateGroupInfo 走的是
+               validateAdminPermission(isAdminRole)，此处若只放行群主会把管理员挡在前端。 -->
+          <div class="setting-item" :class="{ clickable: hasAdminPermission }" @click="openGroupNameDialog">
             <span class="label">{{ $t("business.group.details.name") }}</span>
             <div class="content">
               <span class="value">{{ groupInfoData.name }}</span>
-              <el-icon v-if="isOwner" class="arrow-icon">
+              <el-icon v-if="hasAdminPermission" class="arrow-icon">
                 <ArrowRight />
               </el-icon>
             </div>
@@ -244,7 +246,7 @@
                 :class="{ selected: ui.selectedTransferMember === member.userId }"
                 @click="ui.selectedTransferMember = member.userId">
                 <Avatar :avatar="member.avatar" :name="member.name" :width="36" :borderRadius="6" />
-                <span class="name">{{ member.alias || member.name }}</span>
+                <span class="name">{{ resolveMemberName(member) }}</span>
                 <el-icon v-if="ui.selectedTransferMember === member.userId" class="check-icon">
                   <Check />
                 </el-icon>
@@ -290,7 +292,7 @@
                 @click="toggleRemoveMember(member.userId)">
                 <el-checkbox :modelValue="ui.selectedRemoveMembers.includes(member.userId)" @click.stop />
                 <Avatar :avatar="member.avatar" :name="member.name" :width="36" :borderRadius="6" />
-                <span class="name">{{ member.alias || member.name }}</span>
+                <span class="name">{{ resolveMemberName(member) }}</span>
               </div>
             </div>
           </el-scrollbar>
@@ -313,6 +315,7 @@ import HistoryDialog from "@/components/History/index.vue";
 import SelectContact from "@/components/SelectContact/index.vue";
 import UserPopover from "@/components/UserPopover/index.vue";
 import { Events, GroupJoinMode, GroupMemberRole, GroupMuteStatus, MessageType } from "@/constants";
+import { resolveMemberName } from "@/utils/displayName";
 import type Chats from "@/database/entity/Chats";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useChatStore } from "@/store/modules/chat";
@@ -402,8 +405,10 @@ const filteredMembers = computed(() => {
   const members = groupStore.getMemberList;
   const q = ui.search.trim().toLowerCase();
   if (!q) return members;
-  return members.filter(
-    (m: any) => (m?.name || "").toLowerCase().includes(q) || (m?.alias || "").toLowerCase().includes(q)
+  return members.filter((m: any) =>
+    [m?.friendRemark, m?.groupNickname, m?.name].some(
+      (v) => String(v ?? "").toLowerCase().includes(q)
+    )
   );
 });
 
@@ -586,9 +591,10 @@ const handleAddGroupMember = async (arr: any) => {
 const buildMemberContact = (member: GroupMember) => ({
   userId: member.userId,
   friendId: member.userId,
-  name: member.alias || member.name,
+  name: resolveMemberName(member),
   avatar: member.avatar,
-  remark: member.alias,
+  // 这里要的是「我给他的好友备注」——此前误填了群昵称（alias 一词两义留下的坑）
+  remark: member.friendRemark,
   flag: 0
 });
 
@@ -663,7 +669,7 @@ const handleKickMember = async () => {
 
   await ElMessageBox.confirm(
     $t("business.group.confirm.kickMessage", {
-      name: selectedMember.value.alias || selectedMember.value.name,
+      name: resolveMemberName(selectedMember.value),
     }),
     $t("business.group.confirm.kickTitle"),
     {
@@ -763,7 +769,7 @@ const confirmTransferOwner = async () => {
   if (!member) return;
 
   await ElMessageBox.confirm(
-    $t("business.group.confirm.transferMessage", { name: member.alias || member.name }),
+    $t("business.group.confirm.transferMessage", { name: resolveMemberName(member) }),
     $t("business.group.confirm.transferTitle"),
     {
       confirmButtonText: $t("business.group.buttons.confirm"),
@@ -817,7 +823,8 @@ const updateGroupInfo = async (payload: { groupName?: string; notification?: str
 };
 
 const openGroupNameDialog = () => {
-  if (!isOwner.value) {
+  // 与后端一致：群主或管理员均可改群名（GroupServiceImpl.updateGroupInfo → validateAdminPermission）
+  if (!hasAdminPermission.value) {
     ElMessage.warning($t("business.group.messages.onlyOwnerRename"));
     return;
   }

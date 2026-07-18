@@ -1,6 +1,7 @@
+import { resolveDeviceType } from "@/utils/deviceType";
 import { defineStore } from "pinia";
 import { ElMessage } from "element-plus";
-import { CallType, MessageType, StoresEnum } from "@/constants";
+import { CallMediaType, CallResult, CallType, MessageContentType, MessageType, StoresEnum } from "@/constants";
 import { emitTo } from "@tauri-apps/api/event";
 import {
   CloseCallAcceptWindow,
@@ -10,6 +11,7 @@ import {
 } from "@/windows/call";
 import { useChatStore } from "@/store/modules/chat";
 import { useUserStore } from "@/store/modules/user";
+import { useWsClient } from "@/netcore/useWsClient";
 import api from "@/api";
 import type { Participant } from "@/types/env";
 import { logger } from "@/hooks/useLogger";
@@ -217,7 +219,52 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       } catch (err) {
         logger.warn("call", "关闭接听窗口失败", err);
       }
+      // 被叫拒接：直接往网络发 RTC_REJECT，让主叫立即知道被拒。
+      // 此前只发内部事件（CALL_LOADED_EVENT）给通话窗口——但拒接时通话窗口尚未打开，
+      // 事件无人接收 → 主叫收不到拒接、只能干等振铃超时。
+      await this._sendRejectSignal();
       await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_REJECT.code, data: this.calldata });
+    },
+
+    /**
+     * 被叫拒接：构建并发送 RTC_REJECT 信令（载荷与 lucky-mobile `_buildCallSignal` /
+     * lucky-client single.vue `buildCallPayload` **逐字段对齐**，保证跨端一致）。
+     */
+    async _sendRejectSignal() {
+      const userStore = useUserStore();
+      const self = String(userStore.userId ?? "");
+      const caller = String(this.calldata?.fromId ?? "");
+      if (!self || !caller) {
+        logger.warn("call", "拒接缺少 self/caller，跳过网络发送");
+        return;
+      }
+      const now = Date.now();
+      const messageTempId = `call-${CallType.RTC_REJECT.code}-${now}-${self}`;
+      const payload = {
+        fromId: self,
+        toId: caller,
+        type: CallType.RTC_REJECT.code,
+        messageType: MessageType.VIDEO_MESSAGE.code,
+        messageContentType: MessageContentType.CALL_RECORD.code,
+        messageTempId,
+        messageTime: now,
+        messageBody: {
+          callMediaType: CallMediaType.VIDEO.code,
+          initiatorId: caller, // 被叫拒接：原主叫是对方
+          callResult: CallResult.REJECTED.code
+        }
+      };
+      try {
+        // WS 上行 VIDEO_MESSAGE(1002)，与 single.vue / mobile 一致，不再走 HTTP
+        useWsClient().send({
+          code: MessageType.VIDEO_MESSAGE.code,
+          requestId: messageTempId,
+          deviceType: resolveDeviceType(),
+          data: payload
+        });
+      } catch (err) {
+        logger.error("call", "发送拒接信令失败", err);
+      }
     },
 
     /**

@@ -2,24 +2,24 @@
   <div
     :id="`message-${message.messageId}`"
     v-context-menu="menuConfig"
-    v-memo="[message.messageId, message.isOwner, audioSrc, isPlaying, displayDuration, replyInfo?.messageId]"
+    v-memo="[message.messageId, message.isOwner, audioSrc, isPlaying, displayDuration, isAudioRead, replyInfo?.messageId]"
     :class="['message-bubble', 'audio-message-bubble', 'bubble', message.type, { owner: message.isOwner }]"
   >
     <div class="audio-wrapper" :style="bubbleStyle" @click="togglePlay">
-      <button class="audio-toggle" type="button" :aria-label="isPlaying ? 'pause audio' : 'play audio'">
-        <span v-if="!isPlaying" class="play-triangle"></span>
-        <span v-else class="pause-bars">
-          <span></span>
-          <span></span>
-        </span>
-      </button>
-      <div class="audio-wave" :class="{ playing: isPlaying }">
+      <div class="audio-voice-icon" :class="{ playing: isPlaying }" aria-hidden="true">
         <span></span>
         <span></span>
         <span></span>
       </div>
       <div class="audio-duration">{{ durationText }}</div>
-      <span v-if="!message.isOwner && !hasPlayed" class="audio-unread-dot"></span>
+      <button class="audio-toggle" type="button" :aria-label="isPlaying ? 'pause audio' : 'play audio'">
+        <span v-if="isPlaying" class="pause-bars">
+          <span></span>
+          <span></span>
+        </span>
+        <span v-else class="audio-toggle-dot"></span>
+      </button>
+      <span v-if="showUnreadDot" class="audio-unread-dot"></span>
       <audio
         ref="audioRef"
         :src="audioSrc"
@@ -41,6 +41,7 @@ import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
 import type { ReplyMessageInfo } from "@/models";
 import { useChatStore } from "@/store/modules/chat";
+import { useMessageStore } from "@/store/modules/message";
 import { mediaCache } from "@/utils/mediaCache";
 import { storage } from "@/utils/Storage";
 import { ElMessageBox } from "element-plus";
@@ -53,6 +54,7 @@ type MessageBody = {
   name?: string;
   duration?: number;
   size?: number;
+  isRead?: boolean;
   replyMessage?: ReplyMessageInfo;
 };
 
@@ -61,6 +63,7 @@ type MessageItem = {
   messageBody?: MessageBody | string;
   messageTime?: number;
   fromId?: string;
+  messageType?: number;
   isOwner?: boolean;
   name?: string;
   type?: string;
@@ -72,12 +75,12 @@ const props = defineProps<{
 
 const { t } = useI18n();
 const chatStore = useChatStore();
+const messageStore = useMessageStore();
 const { downloadFile } = useFile();
 const logger = useLogger();
 
 const audioRef = ref<HTMLAudioElement | null>(null);
 const isPlaying = ref(false);
-const hasPlayed = ref(false);
 const displayDuration = ref(0);
 const audioUrl = ref("");
 const syncPlayEvent = "lucky-audio-bubble-play";
@@ -116,16 +119,16 @@ const normalizeDuration = (value?: number) => {
   return Math.round(value);
 };
 
+const boundedDuration = computed(() => Math.min(60, Math.max(1, displayDuration.value || 1)));
+const isAudioRead = computed(() => messageBody.value.isRead === true);
+const showUnreadDot = computed(() => !props.message.isOwner && !isAudioRead.value);
+
 const durationText = computed(() => {
-  const total = Math.max(0, Math.floor(displayDuration.value));
-  const min = Math.floor(total / 60);
-  const sec = total % 60;
-  return `${min}:${String(sec).padStart(2, "0")}`;
+  return `${Math.round(boundedDuration.value)}"`;
 });
 
 const bubbleStyle = computed(() => {
-  const duration = Math.min(60, Math.max(1, displayDuration.value || 1));
-  const width = 116 + (duration / 60) * 124;
+  const width = 112 + Math.sqrt(boundedDuration.value / 60) * 116;
   return { width: `${Math.round(width)}px` };
 });
 
@@ -160,6 +163,14 @@ const pauseAudio = () => {
   isPlaying.value = false;
 };
 
+const markAudioRead = () => {
+  if (props.message.isOwner || isAudioRead.value || !props.message.messageId || props.message.messageType == null) return;
+  messageStore.handleUpdateMessage(
+    { messageId: props.message.messageId, messageType: props.message.messageType },
+    { messageBody: { ...messageBody.value, isRead: true } }
+  );
+};
+
 const togglePlay = async () => {
   if (!audioRef.value || !audioSrc.value) return;
   if (isPlaying.value) {
@@ -170,7 +181,7 @@ const togglePlay = async () => {
   try {
     await audioRef.value.play();
     isPlaying.value = true;
-    hasPlayed.value = true;
+    markAudioRead();
   } catch {
     isPlaying.value = false;
   }
@@ -248,7 +259,6 @@ watch(
   () => props.message.messageBody,
   () => {
     displayDuration.value = normalizeDuration(messageBody.value.duration);
-    hasPlayed.value = false;
     pauseAudio();
   },
   { immediate: true }
@@ -278,7 +288,7 @@ onBeforeUnmount(() => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  max-width: 260px;
+  max-width: 240px;
   gap: 4px;
 
   :deep(.reply-quote) {
@@ -289,30 +299,83 @@ onBeforeUnmount(() => {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-height: 42px;
-    padding: 8px 12px;
-    border-radius: 20px;
-    background: #f3f5f7;
+    gap: 12px;
+    box-sizing: border-box;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: #f0f1f3;
     cursor: pointer;
     user-select: none;
-    transition: background-color 0.2s ease, transform 0.2s ease;
+    transition: background-color 0.16s ease, transform 0.16s ease;
 
     &:hover {
-      background: #ebeff3;
+      background: #e9ebee;
     }
 
     &:active {
-      transform: scale(0.99);
+      transform: scale(0.995);
+    }
+  }
+
+  .audio-voice-icon {
+    position: relative;
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    transform: rotate(0deg);
+
+    span {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      border: 1.6px solid #2d333b;
+      border-left-color: transparent;
+      border-top-color: transparent;
+      border-bottom-color: transparent;
+      border-radius: 50%;
+      transform: translateY(-50%);
+      opacity: 0.95;
+    }
+
+    span:nth-child(1) {
+      width: 6px;
+      height: 6px;
+    }
+
+    span:nth-child(2) {
+      width: 12px;
+      height: 12px;
+    }
+
+    span:nth-child(3) {
+      width: 18px;
+      height: 18px;
+    }
+
+    &.playing span {
+      animation: voice-pulse 1s ease-in-out infinite;
+    }
+
+    &.playing span:nth-child(2) {
+      animation-delay: 0.12s;
+    }
+
+    &.playing span:nth-child(3) {
+      animation-delay: 0.24s;
     }
   }
 
   .audio-toggle {
-    width: 24px;
-    height: 24px;
+    position: absolute;
+    inset: 0;
+    flex: 0 0 auto;
+    width: 100%;
+    height: 100%;
     border: none;
-    border-radius: 50%;
-    background: rgba(0, 0, 0, 0.08);
+    border-radius: inherit;
+    background: transparent;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -320,71 +383,44 @@ onBeforeUnmount(() => {
     cursor: pointer;
   }
 
-  .play-triangle {
-    width: 0;
-    height: 0;
-    margin-left: 2px;
-    border-top: 6px solid transparent;
-    border-bottom: 6px solid transparent;
-    border-left: 9px solid #5f6b7a;
+  .audio-toggle-dot {
+    display: none;
   }
 
   .pause-bars {
+    position: absolute;
+    right: 12px;
     display: inline-flex;
-    gap: 3px;
+    gap: 2px;
+    opacity: 0.65;
 
     span {
-      width: 3px;
-      height: 10px;
+      width: 2px;
+      height: 9px;
       border-radius: 2px;
-      background: #5f6b7a;
-    }
-  }
-
-  .audio-wave {
-    flex: 1;
-    min-width: 30px;
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-
-    span {
-      width: 3px;
-      height: 6px;
-      border-radius: 2px;
-      background: #9ca7b5;
-      transition: height 0.2s ease;
-    }
-
-    &.playing span {
-      animation: wave-bounce 0.9s ease-in-out infinite;
-    }
-
-    &.playing span:nth-child(2) {
-      animation-delay: 0.15s;
-    }
-
-    &.playing span:nth-child(3) {
-      animation-delay: 0.3s;
+      background: #2d333b;
     }
   }
 
   .audio-duration {
-    min-width: 38px;
-    text-align: right;
-    font-size: 12px;
-    font-weight: 500;
-    color: #6d7784;
+    flex: 0 0 auto;
+    min-width: 28px;
+    text-align: left;
+    font-size: 14px;
+    line-height: 1.5;
+    font-weight: 400;
+    color: #2d333b;
   }
 
   .audio-unread-dot {
     position: absolute;
-    top: -2px;
-    right: -2px;
+    top: 50%;
+    right: -16px;
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: #ff4d4f;
+    transform: translateY(-50%);
   }
 
   &.owner {
@@ -398,22 +434,24 @@ onBeforeUnmount(() => {
       background: #d3f3ba;
     }
 
+    .audio-voice-icon {
+      transform: rotate(180deg);
+    }
+
     .audio-duration {
-      text-align: left;
+      text-align: right;
     }
   }
 }
 
-@keyframes wave-bounce {
+@keyframes voice-pulse {
 
   0%,
   100% {
-    height: 6px;
-    opacity: 0.7;
+    opacity: 0.45;
   }
 
   50% {
-    height: 14px;
     opacity: 1;
   }
 }

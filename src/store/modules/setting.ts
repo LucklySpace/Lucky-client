@@ -15,24 +15,6 @@ interface Shortcut {
 }
 
 /**
- * 水印
- */
-interface Watermark {
-  /** 是否开启 */
-  enable: boolean;
-  /** 水印文本 */
-  text: string;
-}
-
-/**
- * 应用更新
- */
-interface Update {
-  /** 是否开启自动更新 */
-  enable: boolean;
-}
-
-/**
  * 文件下载
  */
 interface File {
@@ -69,22 +51,11 @@ export const useSettingStore = defineStore(StoresEnum.SETTING, () => {
     { immediate: true }
   );
 
-  /** 水印设置 */
-  const watermark = ref<Watermark>({
-    enable: false,
-    text: ""
-  });
-
   /** 文件下载设置 */
   const file = ref<File>({
     enable: false,
     readonly: false,
     path: ""
-  });
-
-  /** 应用更新设置 */
-  const update = ref<Update>({
-    enable: false
   });
 
   /** 主窗口关闭偏好：询问 / 最小化 / 退出 */
@@ -110,9 +81,7 @@ export const useSettingStore = defineStore(StoresEnum.SETTING, () => {
     theme,
     shortcuts,
     notification,
-    watermark,
     file,
-    update,
     close,
 
     // Getters

@@ -31,7 +31,7 @@ const displayText = computed(() => {
     if (props.message?.isOwner) {
       return t("components.bubble.tip.recall.self");
     }
-    const name = props.message?.alias ?? props.message?.name ?? "";
+    const name = props.message?.name ?? "";
     return t("components.bubble.tip.recall.user", { name });
   }
   // 群操作消息体是 description（"X 将 Y 取消管理员"）；普通 TIP 是 text。后续可按 operationType 本地化。
