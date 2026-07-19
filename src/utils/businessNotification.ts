@@ -6,7 +6,7 @@
  */
 
 /** 业务通知需刷新的本地列表 */
-export type BusinessNotificationTarget = "newFriends" | "contacts" | "groups" | "conversations" | "devices";
+export type BusinessNotificationTarget = "newFriends" | "contacts" | "groups" | "conversations" | "devices" | "self";
 
 export interface BusinessNotificationRoute {
   target: BusinessNotificationTarget;
@@ -60,6 +60,10 @@ export function resolveBusinessNotificationRoute(
   if (eventType.startsWith("conversation.")) {
     // 多端同步：本人其他端改了会话（置顶/免打扰/新建/清空）
     return { target: "conversations", refreshGroupInfo: false, refreshGroupMembers: false };
+  }
+  // 兜底整个 user.*（当前只有 user.profile.updated）：本人某端改了昵称/头像，只同步本人多端。
+  if (eventType.startsWith("user.")) {
+    return { target: "self", refreshGroupInfo: false, refreshGroupMembers: false };
   }
   if (!eventType.startsWith("group.")) return null;
 

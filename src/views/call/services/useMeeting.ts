@@ -28,7 +28,7 @@ export interface MeetingMessage {
  * - **信令**：连 im-live 的 /live WebSocket（join/leave/update/heartbeat/signal + 重连）。
  * - **媒体**：加入房间后服务端下发 {@link MediaSession}，据此用 {@link createRtcProvider}
  *   选出 LiveKit / SRS 实现，所有推流/订阅/开关麦克风摄像头/屏幕共享都走统一的 {@link RtcProvider}。
- *   房间花名册（谁在房间）由信令驱动，经 RtcProvider.syncRoster 通知 provider 增量订阅。
+ *   房间花名册（谁在房间）由信令驱动；媒体订阅由 LiveKit SDK 自动托管。
  * - **会场状态**：通话时长、说话检测、置顶、布局、面板与未读数——供会议页渲染，不涉及协议。
  *
  * 客户端对具体媒体后端无感；1:1 与多人共用本 composable（房间号不同而已）。
@@ -179,12 +179,6 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     } catch (err) {
       log.error("call-meeting", "发送 WebSocket 消息失败", err);
     }
-  }
-
-  /** 当前房间花名册（含本人），驱动 SRS 增量订阅；LiveKit 下空转。 */
-  function syncRoster() {
-    const ids = [selfId.value, ...participantsMap.value.keys()];
-    rtcProvider?.syncRoster([...new Set(ids)]);
   }
 
   // ----------------- 用户资料 -----------------
@@ -474,7 +468,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     attachStreamToVideo(userId, kind, el);
   }
 
-  /** 该成员某一路画面对应的流。屏幕路在 SRS 下没有独立流，回退到其主流（SRS 是换轨实现）。 */
+  /** 该成员某一路画面对应的流。屏幕路无独立流时回退到其主流。 */
   function streamOf(userId: string, kind: VideoKind): MediaStream | null {
     const participant = participantsMap.value.get(userId);
     if (kind === "screen") {
@@ -557,7 +551,6 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     participantsMap.value.set(user.userId, { ...existing, ...user, stream: existing?.stream ?? user.stream } as Participant);
     participantsMap.value = new Map(participantsMap.value);
     void hydrateProfile(user.userId);
-    syncRoster();
   }
 
   /** 用户离开：释放该用户的远端资源并从 map 移除。 */
@@ -572,7 +565,6 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     videoRefs.value.delete(refKey(userId, "screen"));
     untrackAudio(userId);
     if (pinnedId.value === userId) pinnedId.value = null;
-    syncRoster();
   }
 
   function pushSystemMessage(body: string) {
@@ -597,7 +589,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
           messages.value.push({ userId: String(msg.userId), body: msg.body, time: Date.now() });
           if (activePanel.value !== "chat") unreadCount.value += 1;
         },
-        // 统一媒体会话：按 provider 选实现并连接（取代旧的 livekit 专用分支 + SRS 兜底）
+        // 统一媒体会话：经工厂连接 LiveKit（订阅由 SDK 自动托管）
         mediaSession: () => void connectMedia(msg.mediaSession),
         // 服务端心跳 ack，收到即说明连接还活着，无需处理（不落到"未知消息"里刷屏）
         heartbeat: () => {}
@@ -677,9 +669,6 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
 
       connectionState.value = "connected";
       startElapsedTimer();
-
-      // 连接完成后，把已在房间的成员纳入订阅
-      syncRoster();
     } catch (err) {
       log.error("call-meeting", "连接媒体后端失败", err);
       connectionState.value = "disconnected";

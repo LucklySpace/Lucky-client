@@ -9,8 +9,7 @@ import {
 
 /**
  * LiveKit 媒体后端：包一层已有的 {@link LiveKitRoomClient}。
- * 订阅由 LiveKit SDK 自动托管，故 {@link syncRoster} 空转；本端屏幕共享用 LiveKit 的
- * setScreenShareEnabled。
+ * 订阅由 LiveKit SDK 自动托管；本端屏幕共享用 LiveKit 的 setScreenShareEnabled。
  */
 export class LiveKitProvider implements RtcProvider {
   readonly provider = "livekit" as const;
@@ -36,11 +35,6 @@ export class LiveKitProvider implements RtcProvider {
       await this.setCameraEnabled(false);
     }
     this.emitter.emit("connectionState", "connected");
-  }
-
-  /** LiveKit 自动管理订阅，无需按花名册手动拉流。 */
-  syncRoster(): void {
-    /* no-op */
   }
 
   async setMicEnabled(enabled: boolean): Promise<void> {

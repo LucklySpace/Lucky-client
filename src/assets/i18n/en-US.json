@@ -697,6 +697,7 @@
         },
         "management": {
           "sectionTitle": "Group Management",
+          "members": "Manage Members",
           "joinMode": "Join Mode",
           "muteAll": "Mute All",
           "transferOwner": "Transfer Ownership"
@@ -736,12 +737,20 @@
         },
         "memberAction": {
           "dialogTitle": "Member Management",
+          "profileTitle": "Member Profile",
+          "searchPlaceholder": "Search group members",
+          "selectMember": "Select a member to manage",
+          "noManageableMembers": "No manageable members",
+          "mutedStatus": "Muted",
+          "adminDescription": "Grant or revoke group administrator permissions",
+          "muteDescription": "Restrict this member from sending group messages",
           "muteDurationLabel": "Mute Duration",
           "setAdmin": "Set as Admin",
           "cancelAdmin": "Remove Admin",
           "mute": "Mute",
           "unmute": "Unmute",
-          "kick": "Remove from Group"
+          "kick": "Remove from Group",
+          "done": "Done"
         },
         "roles": {
           "owner": "Owner",

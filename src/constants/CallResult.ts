@@ -9,7 +9,9 @@ export const CallResult = {
   CANCELED: { code: 1, desc: "主叫在对方接听前取消" },
   REJECTED: { code: 2, desc: "被叫拒绝" },
   NO_ANSWER: { code: 3, desc: "无人接听/超时" },
-  FAILED: { code: 4, desc: "异常结束" }
+  FAILED: { code: 4, desc: "异常结束" },
+  /** 被叫忙线——主叫「对方忙线中」/被叫「忙线未接听」（对齐微信） */
+  BUSY: { code: 5, desc: "对方忙线中" }
 } as const;
 
 export const CallMediaType = {

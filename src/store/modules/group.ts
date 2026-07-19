@@ -5,6 +5,7 @@ import {
     GroupMemberRole,
     GroupMuteStatus,
     MessageContentType,
+    MessageType,
     StoresEnum
 } from "@/constants";
 import { toGroupMemberEntities, toGroupMemberEntity, toGroupMemberMap } from "@/database/sync/toEntity";
@@ -657,95 +658,133 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
         const op = normalizeGroupOperation(rawOp as any);
         if (!op || !op.groupId) return;
 
+        // 成员类操作只对「当前已加载成员的群」改内存/落库：state.members 只装当前群，
+        // 不校验群号会被别的群的同名成员操作污染当前视图；非当前群下次打开由 loadMembers 从服务端拉全。
+        const isCurrentGroup = (gid: string | number | undefined) =>
+            gid != null && String(currentGroupId.value ?? "") === String(gid);
+        const currentMember = (gid: string | number | undefined, uid: string | undefined) =>
+            isCurrentGroup(gid) && uid ? state.members[uid] : undefined;
+
         const handlers: Record<number, (o: GroupOperationMessageBody) => void> = {
             [MessageContentType.KICK_FROM_GROUP.code]: (o) => {
-                if (o.targetUserId && state.members[o.targetUserId]) {
-                    delete state.members[o.targetUserId];
-                }
+                if (isCurrentGroup(o.groupId) && o.targetUserId) delete state.members[o.targetUserId];
                 if (o.targetUserId) void invoke("member_remove", { ownerId: ownerId.value, groupId: o.groupId, userId: o.targetUserId });
             },
             [MessageContentType.PROMOTE_TO_ADMIN.code]: (o) => {
-                if (o.targetUserId && state.members[o.targetUserId]) {
-                    state.members[o.targetUserId].role = GroupMemberRole.ADMIN.code;
-                    persistCurrentMember(o.groupId, o.targetUserId);
-                }
+                const m = currentMember(o.groupId, o.targetUserId);
+                if (m) { m.role = GroupMemberRole.ADMIN.code; persistCurrentMember(o.groupId, o.targetUserId!); }
             },
             [MessageContentType.DEMOTE_FROM_ADMIN.code]: (o) => {
-                if (o.targetUserId && state.members[o.targetUserId]) {
-                    state.members[o.targetUserId].role = GroupMemberRole.MEMBER.code;
-                    persistCurrentMember(o.groupId, o.targetUserId);
-                }
+                const m = currentMember(o.groupId, o.targetUserId);
+                if (m) { m.role = GroupMemberRole.MEMBER.code; persistCurrentMember(o.groupId, o.targetUserId!); }
             },
             [MessageContentType.TRANSFER_GROUP_OWNER.code]: (o) => {
-                const prevOwner = o.operatorId;
-                if (prevOwner && state.members[prevOwner]) {
-                    state.members[prevOwner].role = GroupMemberRole.MEMBER.code;
-                    persistCurrentMember(o.groupId, prevOwner);
-                }
-                if (o.targetUserId && state.members[o.targetUserId]) {
-                    state.members[o.targetUserId].role = GroupMemberRole.OWNER.code;
-                    persistCurrentMember(o.groupId, o.targetUserId);
-                }
+                const prev = currentMember(o.groupId, o.operatorId);
+                if (prev) { prev.role = GroupMemberRole.MEMBER.code; persistCurrentMember(o.groupId, o.operatorId!); }
+                const next = currentMember(o.groupId, o.targetUserId);
+                if (next) { next.role = GroupMemberRole.OWNER.code; persistCurrentMember(o.groupId, o.targetUserId!); }
             },
             [MessageContentType.MUTE_MEMBER.code]: (o) => {
-                if (o.targetUserId && state.members[o.targetUserId]) {
-                    state.members[o.targetUserId].mute = GroupMuteStatus.MUTED.code;
+                const m = currentMember(o.groupId, o.targetUserId);
+                if (m) {
+                    // 禁言「开/关」由操作类型决定（可信）；时长在 extra 里（桌面端 Struct 解码丢失时不可信，
+                    // 退化为「无期限」展示），权威值在下次 loadMembers 从服务端对齐。
+                    m.mute = GroupMuteStatus.MUTED.code;
                     const dur = Number((o.extra?.muteDuration as any) ?? 0);
-                    state.members[o.targetUserId].muteEndTime = dur > 0 ? Date.now() + dur * 1000 : undefined;
-                    state.members[o.targetUserId].muteDuration = dur;
-                    persistCurrentMember(o.groupId, o.targetUserId);
+                    m.muteEndTime = dur > 0 ? Date.now() + dur * 1000 : undefined;
+                    m.muteDuration = dur;
+                    persistCurrentMember(o.groupId, o.targetUserId!);
                 }
             },
             [MessageContentType.UNMUTE_MEMBER.code]: (o) => {
-                if (o.targetUserId && state.members[o.targetUserId]) {
-                    state.members[o.targetUserId].mute = GroupMuteStatus.NORMAL.code;
-                    state.members[o.targetUserId].muteEndTime = undefined;
-                    state.members[o.targetUserId].muteDuration = undefined;
-                    persistCurrentMember(o.groupId, o.targetUserId);
+                const m = currentMember(o.groupId, o.targetUserId);
+                if (m) {
+                    m.mute = GroupMuteStatus.NORMAL.code;
+                    m.muteEndTime = undefined;
+                    m.muteDuration = undefined;
+                    persistCurrentMember(o.groupId, o.targetUserId!);
                 }
             },
             [MessageContentType.MUTE_ALL.code]: (o) => {
-                if (state.info && state.info.groupId === o.groupId) {
+                if (state.info && String(state.info.groupId) === String(o.groupId)) {
                     state.info.muteAll = GroupMuteStatus.MUTED.code;
                 }
             },
             [MessageContentType.UNMUTE_ALL.code]: (o) => {
-                if (state.info && state.info.groupId === o.groupId) {
+                if (state.info && String(state.info.groupId) === String(o.groupId)) {
                     state.info.muteAll = GroupMuteStatus.NORMAL.code;
                 }
             },
             [MessageContentType.SET_MEMBER_ROLE.code]: (o) => {
-                const newRole = Number((o.extra?.newRole as any) ?? GroupMemberRole.MEMBER.code);
-                if (o.targetUserId && state.members[o.targetUserId]) {
-                    state.members[o.targetUserId].role = newRole;
-                    persistCurrentMember(o.groupId, o.targetUserId);
-                }
+                // 目标角色在 extra.newRole（桌面端可能解码丢失）；不猜，当前群直接从服务端重拉成员对齐。
+                if (isCurrentGroup(o.groupId)) void loadMembers(o.groupId);
             },
             [MessageContentType.SET_GROUP_INFO.code]: (o) => {
-                if (state.info && state.info.groupId === o.groupId) {
+                // 群名/头像是广播 body 的固定字段（后端每条都从 DB 带上，可信），直接用。
+                if (state.info && String(state.info.groupId) === String(o.groupId)) {
                     if (o.groupName) state.info.groupName = o.groupName;
                     if (o.groupAvatar) state.info.avatar = o.groupAvatar;
                 }
+                // 群名/头像显示在会话列表与聊天标题——即便该群未打开也要同步。chats 主键是会话 ID≠groupId，
+                // 交给 chat store 按 (toId=groupId, chatType=群) 定位真会话改内存+DB；再广播改名事件刷新标题。
+                const patch: Record<string, string> = {};
+                if (o.groupName) patch.name = o.groupName;
+                if (o.groupAvatar) patch.avatar = o.groupAvatar;
+                if (Object.keys(patch).length) {
+                    void import("./chat").then(({ useChatStore }) =>
+                        (useChatStore() as any).handleUpdateChatMeta(
+                            { toId: o.groupId, chatType: MessageType.GROUP_MESSAGE.code }, patch)
+                    ).catch(err => logger.warn("group", "同步群名/头像到会话失败", err));
+                    if (o.groupName) {
+                        globalEventBus.emit(Events.GROUP_RENAMED as any, { groupId: o.groupId, groupName: o.groupName });
+                    }
+                }
             },
             [MessageContentType.SET_GROUP_ANNOUNCEMENT.code]: (o) => {
-                // 远端公告变更：与本地 setAnnouncement 口径完全一致，
-                // 同步群信息(内存) + 会话实体(内存/DB) + 广播事件，使公告横幅/弹窗实时刷新（含清空）
-                const content = String((o.extra?.announcement as any) ?? o.description ?? "");
-                if (state.info && state.info.groupId === o.groupId) {
-                    state.info.notification = content;
-                }
-                void invoke("chat_update", { ownerId: ownerId.value, chatId: o.groupId, patch: { notification: content } });
-                globalEventBus.emit(Events.GROUP_NOTICE_CHANGED as any, {
-                    groupId: o.groupId,
-                    chatId: o.groupId,
-                    content
-                });
+                // 广播只是「公告变了」的通知，不是内容载体——内容以后端为准：
+                // 重新拉群详情（服务端 enrichDetail 从 im_group_notice 取 top notice 填 notification）。
+                // 此前直接信广播里的 extra/description，extra 在链路上丢失时会把空串当新公告写进本地，
+                // 面板/横幅显示「暂无公告」。
+                void (async () => {
+                    try {
+                        const info = await api.GetGroupInfo({ groupId: o.groupId, userId: ownerId.value });
+                        const content = String(info?.notification ?? "").trim();
+                        if (state.info && String(state.info.groupId) === String(o.groupId)) {
+                            state.info.notification = content;
+                        }
+                        // chats 表主键是会话 ID（服务端 im_session 每成员一行的 PK），≠ groupId——
+                        // 不能拿 groupId 当 chatId 直接 chat_update（会打空）。交给 chat store 按
+                        // (toId=groupId, chatType=群) 定位真会话：内存 chatList/currentChat 与 DB 一起更新。
+                        // 动态引入避免与 chat.ts 对本模块的静态引用成环。
+                        const { useChatStore } = await import("./chat");
+                        await (useChatStore() as any).handleUpdateChatMeta(
+                            { toId: o.groupId, chatType: MessageType.GROUP_MESSAGE.code },
+                            { notification: content }
+                        );
+                        // 只带 groupId：横幅按 currentChat.toId 匹配。带 chatId=groupId 会撞上
+                        // 真会话 ID 的比对而被横幅丢弃（正开着的会话也不刷新）。
+                        globalEventBus.emit(Events.GROUP_NOTICE_CHANGED as any, {
+                            groupId: o.groupId,
+                            content
+                        });
+                    } catch (err) {
+                        logger.warn("group", "拉取最新群公告失败", err);
+                    }
+                })();
             },
             [MessageContentType.SET_GROUP_JOIN_MODE.code]: (o) => {
-                const mode = Number((o.extra?.joinMode as any) ?? state.info?.applyJoinType ?? 0);
-                if (state.info && state.info.groupId === o.groupId) {
-                    state.info.applyJoinType = mode;
-                }
+                // joinMode 在 extra（桌面端 Struct 解码可能丢失）。仅在正查看该群时以后端为准重拉，避免写进错值。
+                if (!(state.info && String(state.info.groupId) === String(o.groupId))) return;
+                void (async () => {
+                    try {
+                        const info = await api.GetGroupInfo({ groupId: o.groupId, userId: ownerId.value });
+                        if (info && state.info && String(state.info.groupId) === String(o.groupId)) {
+                            state.info.applyJoinType = info.applyJoinType;
+                        }
+                    } catch (err) {
+                        logger.warn("group", "拉取最新入群方式失败", err);
+                    }
+                })();
             },
             [MessageContentType.REMOVE_GROUP.code]: (o) => {
                 if (state.info && state.info.groupId === o.groupId) {
@@ -756,12 +795,12 @@ export const useGroupStore = defineStore(StoresEnum.GROUP, () => {
                 void invoke("member_remove_by_group", { ownerId: ownerId.value, groupId: o.groupId });
             },
             [MessageContentType.JOIN_GROUP.code]: (o) => {
-                void loadMembers(o.groupId);
+                // 只刷新当前打开的群成员——loadMembers 会把 currentGroupId/state.members 切成 o.groupId，
+                // 无条件调用会让「别的群有人加入」劫持掉你正在看的群的成员列表。
+                if (isCurrentGroup(o.groupId)) void loadMembers(o.groupId);
             },
             [MessageContentType.LEAVE_GROUP.code]: (o) => {
-                if (o.targetUserId && state.members[o.targetUserId]) {
-                    delete state.members[o.targetUserId];
-                }
+                if (isCurrentGroup(o.groupId) && o.targetUserId) delete state.members[o.targetUserId];
                 if (o.targetUserId) void invoke("member_remove", { ownerId: ownerId.value, groupId: o.groupId, userId: o.targetUserId });
             },
         };

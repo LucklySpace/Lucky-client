@@ -697,6 +697,7 @@
         },
         "management": {
           "sectionTitle": "群管理",
+          "members": "成员管理",
           "joinMode": "加入方式",
           "muteAll": "全员禁言",
           "transferOwner": "移交群主"
@@ -736,12 +737,20 @@
         },
         "memberAction": {
           "dialogTitle": "成员管理",
+          "profileTitle": "成员资料",
+          "searchPlaceholder": "搜索群成员",
+          "selectMember": "请选择要管理的成员",
+          "noManageableMembers": "没有可管理的成员",
+          "mutedStatus": "已禁言",
+          "adminDescription": "设置或取消该成员的群管理员权限",
+          "muteDescription": "限制该成员在群聊中发送消息",
           "muteDurationLabel": "禁言时长",
           "setAdmin": "设为管理员",
           "cancelAdmin": "取消管理员",
           "mute": "禁言",
           "unmute": "取消禁言",
-          "kick": "移出群聊"
+          "kick": "移出群聊",
+          "done": "完成"
         },
         "roles": {
           "owner": "群主",

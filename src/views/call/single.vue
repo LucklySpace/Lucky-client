@@ -9,8 +9,17 @@
       <video ref="mainVideoRef" autoplay></video>
     </div>
 
-    <!-- 小窗口 -->
-    <div class="video-small" @click="handleSwapVideos">
+    <!-- 语音模式：头像占满主区（切到语音后不再有画面） -->
+    <div v-if="voiceMode" class="video-background voice-main">
+      <img :src="callStore.getFriendAvatar" class="background-image lazy-img" />
+      <Avatar
+:avatar="callStore.getFriendAvatar" :name="callStore.friendInfo?.name" :width="80" :borderRadius="8"
+        class="user-avatar" />
+      <div class="blur-layer"></div>
+    </div>
+
+    <!-- 小窗口（语音模式下无画面，不占位） -->
+    <div v-show="!voiceMode" class="video-small" @click="handleSwapVideos">
       <!-- 小窗口显示用户头像  -->
       <div v-if="!callEstablished" class="video-background">
         <img :src="callStore.getFriendAvatar" class="background-image lazy-img" />
@@ -22,8 +31,8 @@
       <video ref="smallVideoRef" autoplay muted></video>
     </div>
 
-    <!-- 通话时间显示 -->
-    <div class="call-timer">{{ formattedTime }}</div>
+    <!-- 通话状态 / 时间显示（接通前显示阶段文案，接通后显示时长） -->
+    <div class="call-timer">{{ callEstablished ? formattedTime : phaseText }}</div>
 
     <!-- 控制按钮 -->
     <div :class="{ hidden: !controlsVisible }" class="controls">
@@ -40,11 +49,17 @@ id="speaker" :class="{ active: !speakerEnabled, 'with-slash': !speakerEnabled }"
           @click="toggleSpeaker">
           <i class="iconfont icon-yangshengqi"></i>
         </button>
-        <!-- 视频 -->
+        <!-- 视频（语音模式下无摄像头可控） -->
         <button
-id="camera" :class="{ active: !cameraEnabled, 'with-slash': !cameraEnabled }" class="control-button"
-          @click="toggleCamera">
+v-if="!voiceMode" id="camera" :class="{ active: !cameraEnabled, 'with-slash': !cameraEnabled }"
+          class="control-button" @click="toggleCamera">
           <i class="iconfont icon-shexiangtou_shiti"></i>
+        </button>
+        <!-- 切到语音（对齐微信）：双方同步降级，仅视频模式可见 -->
+        <button
+v-if="!voiceMode" id="switch-voice" class="control-button" title="切到语音"
+          @click="switchToVoice">
+          <i class="iconfont icon-dianhua"></i>
         </button>
       </div>
       <div class="hang-up-button">
@@ -61,7 +76,9 @@ id="camera" :class="{ active: !cameraEnabled, 'with-slash': !cameraEnabled }" cl
 import { resolveDeviceType } from "@/utils/deviceType";
 import Avatar from "@/components/Avatar/index.vue";
 import System from "@/components/System/index.vue";
-import { CallLeaveReason, CallMediaType, CallResult, CallType, ConnectionStatus, MessageContentType, MessageType, StoresEnum, type CallLeaveReasonValue } from "@/constants";
+import { CallLeaveReason, CallMediaType, CallResult, CallSessionState, CallType, ConnectionStatus, MessageContentType, MessageType, StoresEnum, type CallLeaveReasonValue, type CallStateFrame } from "@/constants";
+import { AudioEnum, useAudioPlayer } from "@/hooks/useAudioPlayer";
+import { useSettingStore } from "@/store/modules/setting";
 import { useSystemClose } from "@/hooks/useSystem";
 import { useWsClient } from "@/netcore/useWsClient";
 import { useCallStore } from "@/store/modules/call";
@@ -84,13 +101,54 @@ const { currPlatform } = useSystemClose();
 const isMacPlatform = computed(() => currPlatform === "macos" || currPlatform === "ios");
 
 /** refs & state */
-// 媒体后端（连接时按下发的 mediaSession 选定：LiveKit / SRS，1:1 对后端无感）
+// 媒体后端（LiveKit，连接时由下发的 mediaSession 提供参数）
 let rtcProvider: RtcProvider | null = null;
 const smallVideoRef = ref<HTMLVideoElement | null>(null);
 const mainVideoRef = ref<HTMLVideoElement | null>(null);
 
 const isMainSmallSwapped = ref(false);
 const callEstablished = ref(false);
+
+/**
+ * 接通前的阶段文案（对齐主流 IM）：呼叫中 → 对方振铃中（RINGING 帧驱动）→ 接通中。
+ * 接通后模板切回通话时长。
+ */
+type CallPhase = "calling" | "ringing" | "connecting" | "connected";
+const callPhase = ref<CallPhase>("calling");
+const phaseText = computed(() => {
+  switch (callPhase.value) {
+    case "ringing": return "对方振铃中…";
+    case "connecting": return "接通中…";
+    case "connected": return "";
+    default: return "正在呼叫…";
+  }
+});
+
+/** 主叫回铃音：呼叫/振铃期间循环播放，对方接受（ESTABLISHING）或任何收尾即停。 */
+const { playLoop: playRingback, stopLoop: stopRingback } = useAudioPlayer();
+let ringbackOn = false;
+
+function startRingback() {
+  if (ringbackOn) return;
+  try {
+    if (useSettingStore().notification.media) {
+      playRingback(AudioEnum.ONCALL_ALERT);
+      ringbackOn = true;
+    }
+  } catch (err) {
+    log.debug("call", "回铃音播放失败(忽略)", err);
+  }
+}
+
+function stopRingbackSafe() {
+  if (!ringbackOn) return;
+  ringbackOn = false;
+  try {
+    stopRingback(AudioEnum.ONCALL_ALERT);
+  } catch {
+    /* noop */
+  }
+}
 
 const microphoneEnabled = ref(true);
 const speakerEnabled = ref(true);
@@ -206,14 +264,9 @@ function currentRoomId() {
   return buildP2PRoomId(selfUserId(), callStore.friendInfo.id);
 }
 
-/** 房间花名册（1:1 固定为本人 + 对端），驱动 SRS 订阅；LiveKit 空转。 */
-function syncRoster() {
-  rtcProvider?.syncRoster([selfUserId(), String(callStore.friendInfo.id)]);
-}
-
 /**
- * 连接媒体：连 im-meet /meet 加入 P2P 房间，收到 mediaSession 后按 provider 选实现并连接。
- * 取代旧的 connectLiveKit（LiveKit 专用）+ SRS publish/pull 兜底，1:1 与多人共用同一套 provider。
+ * 连接媒体：连 im-live /live 加入 P2P 房间，收到 mediaSession 后连 LiveKit
+ * （订阅由 SDK 自动托管）。1:1 与多人共用同一套 provider。
  */
 function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVideoElement | null) {
   if (rtcProvider) {
@@ -287,9 +340,8 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
           } catch {
             return;
           }
-          // 对端加入 → 刷新花名册（SRS 据此订阅其流），并据此驱动「已接通」状态
+          // 对端加入 → 驱动「已接通」状态
           if (msg?.type === "join" || msg?.type === "update") {
-            syncRoster();
             // 房间里出现对端（非自己）= 真正接通。以房间事件为准，比单条 RTC_ACCEPT 更可靠
             // （抗消息丢失/乱序），与 lucky-mobile 的 participants 驱动一致。
             const roster: string[] = Array.isArray(msg?.userIds) ? msg.userIds.map(String) : [];
@@ -314,7 +366,6 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
             });
             await provider.connect(msg.mediaSession as MediaSession, { localVideo, video: cameraEnabled.value });
             provider.attachLocalVideo(localVideo);
-            syncRoster();
             settle(true);
           } catch (err) {
             log.error("call", "连接媒体后端失败", err);
@@ -403,6 +454,47 @@ const CONNECT_TIMEOUT_MS = 15000;
 let ringTimer: number | null = null;
 let connectTimer: number | null = null;
 
+/**
+ * 阶段2 权威模式：收到首帧 call.state 即认定服务端接管了呼叫超时（振铃 35s / 接通 15s
+ * 都由 im-live 统一裁决并下发 ENDED），本地两个定时器随即撤销；只留一个「长时间收不到
+ * 任何帧」的看门狗兜底 UI（不发任何意图——真相在服务端，本地只负责别挂死）。
+ */
+let serverAuthoritative = false;
+const STATE_WATCHDOG_MS = 45000;
+const STATE_SYNC_GRACE_MS = 8000;
+let stateWatchdog: number | null = null;
+/** 看门狗两段式自救：首次到期先发 STATE_SYNC 拉权威快照（断线重连丢帧的自救），宽限后仍无帧才收尾。 */
+let stateSyncTried = false;
+/** call.state 乱序防护游标（seq 按 callId 单调，换 callId 重置）。 */
+let stateFrameCallId = "";
+let stateFrameSeq = 0;
+
+function clearStateWatchdog() {
+  if (stateWatchdog !== null) {
+    clearTimeout(stateWatchdog);
+    stateWatchdog = null;
+  }
+}
+
+function armStateWatchdog(delayMs: number = STATE_WATCHDOG_MS) {
+  clearStateWatchdog();
+  stateWatchdog = window.setTimeout(async () => {
+    stateWatchdog = null;
+    if (callStore.state === ConnectionStatus.CONNECTED.code) return;
+    if (!stateSyncTried) {
+      // 第一段：向服务端要一次权威快照（重发不递增 seq，客户端游标天然幂等）
+      stateSyncTried = true;
+      log.warn("call", "权威状态帧长时间未更新，请求 STATE_SYNC 自救");
+      await sendCallMessage(buildCallPayload(CallType.RTC_STATE_SYNC.code));
+      armStateWatchdog(STATE_SYNC_GRACE_MS);
+      return;
+    }
+    log.warn("call", "STATE_SYNC 后仍无帧，本地兜底关闭通话窗口");
+    callStore.state = ConnectionStatus.ERROR.code;
+    await closeCallWindow(CallLeaveReason.CANCEL);
+  }, delayMs);
+}
+
 function clearRingTimer() {
   if (ringTimer !== null) {
     clearTimeout(ringTimer);
@@ -418,6 +510,7 @@ function clearConnectTimer() {
 }
 
 function armRingTimer() {
+  if (serverAuthoritative) return; // 超时归服务端裁决，本地不再武装
   clearRingTimer();
   ringTimer = window.setTimeout(async () => {
     ringTimer = null;
@@ -437,8 +530,11 @@ function armRingTimer() {
  */
 function markConnecting() {
   clearRingTimer();
+  stopRingbackSafe();
   if (callStore.state === ConnectionStatus.CONNECTED.code) return;
+  callPhase.value = "connecting";
   clearConnectTimer();
+  if (serverAuthoritative) return; // 超时归服务端裁决，本地不再武装接通定时器
   connectTimer = window.setTimeout(async () => {
     connectTimer = null;
     if (callStore.state === ConnectionStatus.CONNECTED.code) return;
@@ -457,8 +553,10 @@ function markConnecting() {
 function markConnected() {
   clearRingTimer();
   clearConnectTimer();
+  stopRingbackSafe();
   if (callStore.state === ConnectionStatus.CONNECTED.code) return;
   callStore.state = ConnectionStatus.CONNECTED.code;
+  callPhase.value = "connected";
   callEstablished.value = true;
   startTimer();
 }
@@ -472,6 +570,8 @@ function markConnected() {
 async function closeCallWindow(reason: CallLeaveReasonValue = CallLeaveReason.HANGUP) {
   clearRingTimer();
   clearConnectTimer();
+  clearStateWatchdog();
+  stopRingbackSafe();
   callStore.state = ConnectionStatus.CANCELLED.code;
   try {
     rtcProvider?.disconnect();
@@ -518,10 +618,95 @@ async function failed() {
   await closeCallWindow();
 }
 
+/**
+ * 应用服务端权威状态帧（阶段2）：本地状态是它的镜像。
+ * ESTABLISHING 确保媒体在连，ACTIVE 即接通，ENDED 只收尾不再回发任何意图
+ * （谁赢谁输已由状态机裁决，重复上报只会撞 ended 被拒）。
+ */
+async function applyCallState(frame: CallStateFrame) {
+  if (!frame?.callId || typeof frame.seq !== "number") return;
+  // 帧归属：只镜像本窗口这通电话（roomId 由双方身份确定）。忙线即拒等场景主窗口
+  // 可能误转外部通话的帧，别的通话的 ENDED 绝不能把本通话拆了。
+  if (frame.roomId !== currentRoomId()) return;
+  if (frame.callId === stateFrameCallId && frame.seq <= stateFrameSeq) return; // 旧帧丢弃
+  if (frame.callId !== stateFrameCallId) {
+    stateFrameCallId = frame.callId;
+  }
+  stateFrameSeq = frame.seq;
+
+  if (!serverAuthoritative) {
+    serverAuthoritative = true;
+    clearRingTimer();
+    clearConnectTimer();
+  }
+  stateSyncTried = false; // 有帧进来 = 链路活着，自救额度恢复
+
+  // 通话中切到语音（任一方发起，帧为准）：关摄像头、切语音 UI；CDR/气泡随帧落语音口径
+  if (frame.mediaType === "voice" && !voiceMode.value) {
+    enterVoiceMode();
+  }
+
+  switch (frame.sessionState) {
+    case CallSessionState.INVITING:
+    case CallSessionState.RINGING:
+      // 主叫视角：对方振铃中；超时收敛交服务端，本地只喂看门狗
+      if (frame.sessionState === CallSessionState.RINGING && !callEstablished.value) {
+        callPhase.value = "ringing";
+      }
+      armStateWatchdog();
+      break;
+    case CallSessionState.ESTABLISHING: {
+      stopRingbackSafe(); // 对方已接，回铃音停
+      if (!callEstablished.value) {
+        callPhase.value = "connecting";
+      }
+      armStateWatchdog();
+      if (!mediaStarted) {
+        // 兜底：正常流程两端在发起/接听时已连媒体，这里只补漏（如事件丢失后的恢复）
+        mediaStarted = true;
+        const mediaReady = await connectMedia(smallVideoRef.value, mainVideoRef.value);
+        if (!mediaReady) {
+          callStore.state = ConnectionStatus.ERROR.code;
+          await failed();
+          return;
+        }
+      }
+      if (callStore.state !== ConnectionStatus.CONNECTED.code) {
+        callStore.state = ConnectionStatus.CONNECTING.code;
+      }
+      break;
+    }
+    case CallSessionState.ACTIVE:
+      clearStateWatchdog();
+      markConnected();
+      break;
+    case CallSessionState.ENDED: {
+      clearStateWatchdog();
+      // /live 的 leave 只是媒体面收尾；CDR/气泡口径已由状态机落定，reason 仅作观测
+      const leaveReason: Record<number, CallLeaveReasonValue> = {
+        [CallResult.COMPLETED.code]: CallLeaveReason.HANGUP,
+        [CallResult.CANCELED.code]: CallLeaveReason.CANCEL,
+        [CallResult.REJECTED.code]: CallLeaveReason.REJECT,
+        [CallResult.NO_ANSWER.code]: CallLeaveReason.TIMEOUT,
+        [CallResult.FAILED.code]: CallLeaveReason.HANGUP
+      };
+      await closeCallWindow(leaveReason[frame.endReason ?? -1] ?? CallLeaveReason.HANGUP);
+      break;
+    }
+  }
+}
+
 /** 处理收到的 call-loaded 事件 payload */
 async function handleMessage(videoMessage: any) {
   if (!videoMessage || typeof videoMessage.type !== "number") return;
   const handlers: Record<number, () => Promise<void>> = {
+    [CallType.RTC_CALL_STATE.code]: async () => {
+      await applyCallState(videoMessage.data as CallStateFrame);
+    },
+    // 语音(700)来电与视频同一接听流程（桌面端统一按视频 UI 渲染）
+    [CallType.RTC_START_AUDIO_CALL.code]: async () => {
+      await handlers[CallType.RTC_START_VIDEO_CALL.code]();
+    },
     [CallType.RTC_START_VIDEO_CALL.code]: async () => {
       // B 收到 A 的通话请求：加入同一房间（本地小窗、远端主窗），再回接受
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
@@ -542,10 +727,9 @@ async function handleMessage(videoMessage: any) {
       markConnecting();
     },
     [CallType.RTC_ACCEPT.code]: async () => {
-      // A 收到 B 的接受：媒体已在发起时连接（本地小窗、远端主窗），对端就位后刷新订阅。
+      // A 收到 B 的接受：媒体已在发起时连接（本地小窗、远端主窗），LiveKit 自动订阅对端。
       // accept → 接通中；真正「已接通」以对端进房的房间事件为准（markConnected）。
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
-      syncRoster();
       markConnecting();
     },
     [CallType.RTC_REJECT.code]: async () => {
@@ -571,6 +755,23 @@ async function handleMessage(videoMessage: any) {
   if (handler) {
     await handler();
   }
+}
+
+/** 语音模式（对齐微信「切到语音」）：本地关摄像头 + 头像 UI；由权威帧驱动（enterVoiceMode）。 */
+const voiceMode = ref(false);
+
+function enterVoiceMode() {
+  voiceMode.value = true;
+  if (cameraEnabled.value) {
+    cameraEnabled.value = false;
+    void rtcProvider?.setCameraEnabled(false).catch(err => log.warn("call", "语音模式关摄像头失败", err));
+  }
+}
+
+/** 发起「切到语音」（712）：只发意图，本地状态等权威帧统一切换（对端同步降级）。 */
+async function switchToVoice() {
+  if (voiceMode.value) return;
+  await sendCallMessage(buildCallPayload(CallType.RTC_SWITCH_TO_VOICE.code));
 }
 
 /** 控制摄像头 听筒 麦克风  */
@@ -610,7 +811,8 @@ onMounted(async () => {
         }
       }
       await call();
-      // 发起后启动振铃超时：对方 35s 内不接则自动取消收尾
+      // 主叫回铃音（对方接受或收尾即停）；发起后启动振铃超时兜底（权威模式下首帧会撤掉）
+      startRingback();
       armRingTimer();
     });
 
@@ -647,6 +849,8 @@ onBeforeUnmount(async () => {
   // 停止计时器并释放媒体
   clearRingTimer();
   clearConnectTimer();
+  clearStateWatchdog();
+  stopRingbackSafe();
   stopTimer();
   try {
     rtcProvider?.disconnect();
@@ -697,6 +901,13 @@ onBeforeUnmount(async () => {
     transform: translateX(-50%);
     color: #fff;
     font-size: 15px;
+  }
+
+  // 语音模式：头像层盖住主画面区
+  .voice-main {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
   }
 
   .video-background {

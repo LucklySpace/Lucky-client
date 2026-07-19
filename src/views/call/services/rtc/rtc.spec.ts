@@ -6,24 +6,9 @@ vi.mock("@/hooks/useLogger", () => {
   return { logger: { info: noop, warn: noop, error: noop, debug: noop } };
 });
 
-import { buildP2PRoomId, createRtcProvider, srsMediaUrl, srsStreamName } from "./index";
+import { buildP2PRoomId, createRtcProvider } from "./index";
 import { LiveKitProvider } from "./LiveKitProvider";
-import { SrsProvider } from "./SrsProvider";
 import type { MediaSession } from "./types";
-
-const srsSession = (): MediaSession => ({
-  provider: "srs",
-  roomId: "100",
-  identity: "10001",
-  srs: {
-    whipUrl: "http://srs:1985/rtc/v1/whip/",
-    whepUrl: "http://srs:1985/rtc/v1/whep/",
-    app: "live",
-    streamPrefix: "100",
-    iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-    expiresAt: 0,
-  },
-});
 
 const livekitSession = (): MediaSession => ({
   provider: "livekit",
@@ -32,42 +17,16 @@ const livekitSession = (): MediaSession => ({
   livekit: { serverUrl: "ws://livekit:7880", room: "im-call-100", token: "t.t.t", expiresAt: 0 },
 });
 
-describe("createRtcProvider 按 provider 选实现", () => {
-  it("provider=srs 返回 SrsProvider", () => {
-    const p = createRtcProvider(srsSession());
-    expect(p).toBeInstanceOf(SrsProvider);
-    expect(p.provider).toBe("srs");
-  });
-
+describe("createRtcProvider（仅 LiveKit，SRS 链路已移除）", () => {
   it("provider=livekit 返回 LiveKitProvider", () => {
     const p = createRtcProvider(livekitSession());
     expect(p).toBeInstanceOf(LiveKitProvider);
     expect(p.provider).toBe("livekit");
   });
 
-  it("未知 provider 回退 LiveKit", () => {
+  it("未知 provider 也回落 LiveKit（协议接缝，不抛错）", () => {
     const p = createRtcProvider({ ...livekitSession(), provider: "x" as any });
     expect(p).toBeInstanceOf(LiveKitProvider);
-  });
-});
-
-describe("SRS WHIP/WHEP 地址与流名拼装", () => {
-  it("srsStreamName = {prefix}-{identity}", () => {
-    expect(srsStreamName("100", "10001")).toBe("100-10001");
-  });
-
-  it("srsMediaUrl 追加 app/stream 查询", () => {
-    expect(srsMediaUrl("http://srs:1985/rtc/v1/whip/", "live", "100-10001")).toBe(
-      "http://srs:1985/rtc/v1/whip/?app=live&stream=100-10001"
-    );
-  });
-
-  it("srsMediaUrl 在已有查询串上用 & 拼接", () => {
-    expect(srsMediaUrl("http://srs/whip?x=1", "live", "s")).toBe("http://srs/whip?x=1&app=live&stream=s");
-  });
-
-  it("流名做 URL 编码", () => {
-    expect(srsMediaUrl("http://srs/whep/", "live", "room a")).toContain("stream=room%20a");
   });
 });
 

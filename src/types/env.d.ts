@@ -10,7 +10,6 @@ interface ImportMetaEnv {
 
   VITE_API_SERVER_WEBRTC: string;
 
-  VITE_API_SERVER_SRS: string;
 
   VITE_LIVEKIT_SERVER_URL: string;
 
@@ -105,7 +104,7 @@ export interface Participant {
   stream?: MediaStream | null;
   /**
    * 屏幕共享流，与摄像头流严格分开——两者混在一个 MediaStream 里的话，<video> 只播第一条视频轨道，
-   * 共享后画面还是摄像头。SRS 后端没有独立屏幕流（换轨实现），此处为空。
+   * 共享后画面还是摄像头。
    */
   screenStream?: MediaStream | null;
 }

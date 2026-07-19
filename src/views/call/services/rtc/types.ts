@@ -1,32 +1,23 @@
 /**
- * 统一媒体后端抽象。
+ * 统一媒体后端抽象（当前仅 LiveKit；SRS/WHIP-WHEP 链路已移除）。
  *
- * 客户端对 LiveKit / SRS 无感：加入房间后服务端(im-meet)下发 {@link MediaSession}，
- * 前端按 {@link MediaSession.provider} 用工厂选出对应的 {@link RtcProvider} 实现，
- * 之后所有推流/订阅/开关麦克风摄像头都走同一接口。
+ * 加入房间后服务端(im-live)下发 {@link MediaSession}，前端经工厂拿到 {@link RtcProvider}
+ * 实现，之后所有推流/订阅/开关麦克风摄像头都走同一接口——接口保留为未来换后端的接缝。
  *
  * 设计约束（见改造方案）：Provider 的 RTCPeerConnection 一律跑在**主线程**，
  * 通过 `<video>.srcObject` 挂载媒体，**绝不把 MediaStream 跨 worker 用 postMessage 传输**
  * （MediaStream 不可结构化克隆，会触发 DataCloneError 使 worker 崩溃）。
  */
 
-/** 与后端 im-meet 下发的媒体会话描述符逐字对齐。 */
+/** 与后端 im-live 下发的媒体会话描述符逐字对齐（call.state 帧内 mediaSession 同形状）。 */
 export interface MediaSession {
-  provider: "livekit" | "srs";
+  provider: "livekit";
   roomId: string;
   identity: string;
   livekit?: {
     serverUrl: string;
     room: string;
     token: string;
-    expiresAt: number;
-  };
-  srs?: {
-    whipUrl: string;
-    whepUrl: string;
-    app: string;
-    streamPrefix: string;
-    iceServers: RTCIceServer[];
     expiresAt: number;
   };
 }
@@ -61,17 +52,11 @@ export interface RtcConnectOptions {
   video?: boolean;
 }
 
-/**
- * 媒体后端统一接口。LiveKit 由 SDK 托管订阅；SRS 需要外部按房间花名册驱动订阅，
- * 故用 {@link syncRoster} 告知"当前房间有谁"，Provider 内部据此增量订阅/退订。
- */
+/** 媒体后端统一接口。订阅由 LiveKit SDK 自动托管。 */
 export interface RtcProvider {
   readonly provider: MediaSession["provider"];
 
   connect(session: MediaSession, opts?: RtcConnectOptions): Promise<void>;
-
-  /** 房间花名册变更时调用（identities 含本人）。LiveKit 实现可空转，SRS 据此增量订阅。 */
-  syncRoster(identities: string[]): void;
 
   setMicEnabled(enabled: boolean): Promise<void>;
   setCameraEnabled(enabled: boolean): Promise<void>;
@@ -83,7 +68,7 @@ export interface RtcProvider {
 
   /**
    * 某人的屏幕共享流（identity 传自己即取本端共享流）。与摄像头流严格分开，见
-   * {@link RtcProviderEvents.screenTrack}。SRS 用 replaceTrack 换轨、没有独立的屏幕流，返回 null。
+   * {@link RtcProviderEvents.screenTrack}。
    */
   getScreenStream(identity: string): MediaStream | null;
 

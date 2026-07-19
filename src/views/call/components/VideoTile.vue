@@ -120,7 +120,7 @@ watch(
 
 const displayName = computed(() => props.participant.name || `用户-${props.participant.userId}`);
 
-/** 有画面：屏幕格看屏幕流（SRS 没有独立屏幕流，回退看主流），摄像头格看摄像头开没开且拿到流。 */
+/** 有画面：屏幕格看屏幕流（无则回退看主流），摄像头格看摄像头开没开且拿到流。 */
 const hasVideo = computed(() => {
   if (props.screenShare) {
     return !!(props.participant.screenStream ?? props.participant.stream);

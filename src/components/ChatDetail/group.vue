@@ -31,16 +31,6 @@
               </div>
               <div class="member-name">{{ $t("common.actions.add") }}</div>
             </div>
-            <!-- 移除成员按钮（仅管理员可见） -->
-            <div v-if="hasAdminPermission && filteredMembers.length > 1" class="member-item clickable"
-              @click="ui.dialogs.removeMember = true">
-              <div class="add-btn remove-btn">
-                <el-icon>
-                  <Minus />
-                </el-icon>
-              </div>
-              <div class="member-name">{{ $t("business.group.members.remove") }}</div>
-            </div>
           </div>
           <div v-if="filteredMembers.length > 15" class="expand-btn-wrapper">
             <el-button link type="primary" @click="toggleExpand">
@@ -83,6 +73,16 @@
         <!-- 群管理设置（仅管理员可见） -->
         <div v-if="hasAdminPermission" class="settings-section">
           <div class="section-title">{{ $t("business.group.management.sectionTitle") }}</div>
+
+          <div class="setting-item clickable" @click="openMemberManagement">
+            <span class="label">{{ $t("business.group.management.members") }}</span>
+            <div class="content">
+              <span class="value">{{ manageableMembers.length }}</span>
+              <el-icon class="arrow-icon">
+                <ArrowRight />
+              </el-icon>
+            </div>
+          </div>
 
           <div class="setting-item clickable" @click="ui.dialogs.joinMode = true">
             <span class="label">{{ $t("business.group.management.joinMode") }}</span>
@@ -162,51 +162,99 @@
       <HistoryDialog :visible="ui.dialogs.history" :title="$t('pages.chat.toolbar.history')"
         @handleClose="toggleHistoryDialog" />
 
-      <!-- 成员操作弹窗 -->
-      <el-dialog v-model="ui.dialogs.memberAction" :title="$t('business.group.memberAction.dialogTitle')" width="320px"
-        class="member-action-dialog">
-        <div v-if="selectedMember" class="member-action-content">
+      <!-- 成员资料弹窗：群管理操作统一放到“群管理 > 成员管理” -->
+      <el-dialog v-model="ui.dialogs.memberProfile" :title="$t('business.group.memberAction.profileTitle')" width="320px"
+        class="member-profile-dialog">
+        <div v-if="selectedMember" class="member-profile-content">
           <UserPopover :contact="selectedContact" :isMe="selectedIsMe" :groupRoleText="selectedMemberRoleText" />
-          <div v-if="
-            canManageMember &&
-            selectedMember &&
-            canMuteMember(selectedMember) &&
-            selectedMember.mute === GroupMuteStatus.NORMAL.code
-          " class="mute-duration">
-            <span class="mute-label">{{ $t("business.group.memberAction.muteDurationLabel") }}</span>
-            <el-select v-model="ui.muteDurationSec" size="small" class="mute-select">
-              <el-option v-for="opt in muteOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-            </el-select>
-          </div>
-          <div v-if="canManageMember" class="action-list">
-            <div v-if="isOwner && selectedMember.role !== 0" class="action-item" @click="handleSetAdmin">
-              <el-icon>
-                <User />
-              </el-icon>
-              <span>{{
-                selectedMember.role === 1
-                  ? $t("business.group.memberAction.cancelAdmin")
-                  : $t("business.group.memberAction.setAdmin")
-              }}</span>
-            </div>
-            <div v-if="canMuteMember(selectedMember)" class="action-item" @click="handleMuteMember">
-              <el-icon>
-                <MuteNotification />
-              </el-icon>
-              <span>{{
-                selectedMember.mute === 0
-                  ? $t("business.group.memberAction.unmute")
-                  : $t("business.group.memberAction.mute")
-              }}</span>
-            </div>
-            <div v-if="canKickMember(selectedMember)" class="action-item danger" @click="handleKickMember">
-              <el-icon>
-                <Delete />
-              </el-icon>
-              <span>{{ $t("business.group.memberAction.kick") }}</span>
-            </div>
-          </div>
         </div>
+      </el-dialog>
+
+      <!-- 成员管理弹窗 -->
+      <el-dialog v-model="ui.dialogs.memberManagement" :title="$t('business.group.memberAction.dialogTitle')"
+        width="600px" class="member-management-dialog" :destroyOnClose="true">
+        <div class="member-management-content">
+          <section class="management-member-panel">
+            <el-input v-model="ui.managementSearch"
+              :placeholder="$t('business.group.memberAction.searchPlaceholder')" clearable class="management-search">
+              <template #prefix>
+                <el-icon><SearchIcon /></el-icon>
+              </template>
+            </el-input>
+            <el-scrollbar class="management-member-scroll">
+              <div v-if="manageableMembers.length" class="management-member-list">
+                <button v-for="member in manageableMembers" :key="member.userId" type="button"
+                  class="management-member-item"
+                  :class="{ selected: String(member.userId) === ui.selectedManagementMemberId }"
+                  @click="selectManagementMember(member)">
+                  <Avatar :avatar="member.avatar" :name="member.name" :width="36" :borderRadius="7" />
+                  <span class="management-member-meta">
+                    <span class="management-member-name">{{ resolveMemberName(member) }}</span>
+                    <span class="management-member-role">
+                      {{ getRoleText(member.role) }}
+                      <template v-if="member.mute === GroupMuteStatus.MUTED.code">
+                        · {{ $t("business.group.memberAction.mutedStatus") }}
+                      </template>
+                    </span>
+                  </span>
+                  <el-icon v-if="String(member.userId) === ui.selectedManagementMemberId" class="selected-icon">
+                    <Check />
+                  </el-icon>
+                </button>
+              </div>
+              <el-empty v-else :description="$t('business.group.memberAction.noManageableMembers')" :imageSize="64" />
+            </el-scrollbar>
+          </section>
+
+          <section class="management-action-panel">
+            <template v-if="selectedManagementMember">
+              <div class="selected-member-summary">
+                <Avatar :avatar="selectedManagementMember.avatar" :name="selectedManagementMember.name" :width="48"
+                  :borderRadius="9" />
+                <div class="selected-member-meta">
+                  <div class="selected-member-name">{{ resolveMemberName(selectedManagementMember) }}</div>
+                  <div class="selected-member-role">{{ getRoleText(selectedManagementMember.role) }}</div>
+                </div>
+              </div>
+
+              <div class="management-action-list">
+                <div v-if="isOwner && selectedManagementMember.role !== GroupMemberRole.OWNER.code"
+                  class="management-action-item">
+                  <span class="action-title">{{ $t("business.group.memberAction.setAdmin") }}</span>
+                  <el-switch :modelValue="selectedManagementMember.role === GroupMemberRole.ADMIN.code"
+                    @change="handleSetAdmin" />
+                </div>
+
+                <div v-if="canMuteMember(selectedManagementMember)" class="management-action-item mute-action">
+                  <span class="action-title">{{ $t("business.group.memberAction.mute") }}</span>
+                  <span class="mute-controls">
+                    <el-select v-if="selectedManagementMember.mute === GroupMuteStatus.NORMAL.code"
+                      v-model="ui.muteDurationSec" size="small" class="management-mute-select">
+                      <el-option v-for="opt in muteOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+                    </el-select>
+                    <el-switch :modelValue="selectedManagementMember.mute === GroupMuteStatus.MUTED.code"
+                      @change="handleMuteMember" />
+                  </span>
+                </div>
+              </div>
+
+              <button v-if="canKickMember(selectedManagementMember)" type="button"
+                class="management-danger-action" @click="handleKickMember">
+                <el-icon><Delete /></el-icon>
+                <span>{{ $t("business.group.memberAction.kick") }}</span>
+              </button>
+            </template>
+            <el-empty v-else :description="$t('business.group.memberAction.selectMember')" :imageSize="80" />
+          </section>
+        </div>
+        <!-- <template #footer>
+          <el-button @click="ui.dialogs.memberManagement = false">
+            {{ $t("business.group.buttons.cancel") }}
+          </el-button>
+          <el-button type="primary" @click="ui.dialogs.memberManagement = false">
+            {{ $t("business.group.memberAction.done") }}
+          </el-button>
+        </template> -->
       </el-dialog>
 
       <el-dialog v-model="ui.dialogs.groupName" :title="$t('business.group.details.name')" width="360px"
@@ -279,32 +327,6 @@
         </div>
       </el-dialog>
 
-      <!-- 移除成员弹窗 -->
-      <el-dialog v-model="ui.dialogs.removeMember" :title="$t('business.group.removeMember.dialogTitle')" width="400px"
-        class="remove-member-dialog">
-        <div class="remove-content">
-          <el-input v-model="ui.removeSearch" :placeholder="$t('business.group.removeMember.searchPlaceholder')"
-            clearable class="remove-search" />
-          <el-scrollbar max-height="300px">
-            <div class="remove-list">
-              <div v-for="member in removableMembers" :key="member.userId" class="remove-item"
-                :class="{ selected: ui.selectedRemoveMembers.includes(member.userId) }"
-                @click="toggleRemoveMember(member.userId)">
-                <el-checkbox :modelValue="ui.selectedRemoveMembers.includes(member.userId)" @click.stop />
-                <Avatar :avatar="member.avatar" :name="member.name" :width="36" :borderRadius="6" />
-                <span class="name">{{ resolveMemberName(member) }}</span>
-              </div>
-            </div>
-          </el-scrollbar>
-        </div>
-        <template #footer>
-          <el-button @click="ui.dialogs.removeMember = false">{{ $t("business.group.buttons.cancel") }}</el-button>
-          <el-button type="danger" :disabled="!ui.selectedRemoveMembers.length" @click="confirmRemoveMembers">
-            {{ $t("business.group.removeMember.buttonRemove") }}
-            {{ ui.selectedRemoveMembers.length ? `(${ui.selectedRemoveMembers.length})` : "" }}
-          </el-button>
-        </template>
-      </el-dialog>
     </div>
   </el-scrollbar>
 </template>
@@ -321,6 +343,7 @@ import { globalEventBus } from "@/hooks/useEventBus";
 import { useChatStore } from "@/store/modules/chat";
 import { useFriendsStore } from "@/store/modules/friends";
 import { useGroupStore, type GroupMember } from "@/store/modules/group";
+import { Search as SearchIcon } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -334,15 +357,15 @@ const emit = defineEmits(["handleQuitGroup", "handleClearGroupMessage"]);
 // ==================== 状态管理 ====================
 const ui = reactive({
   search: "",
-  removeSearch: "",
+  managementSearch: "",
   members: { expanded: false },
   dialogs: {
     invite: false,
     history: false,
-    memberAction: false,
+    memberProfile: false,
+    memberManagement: false,
     transferOwner: false,
     joinMode: false,
-    removeMember: false,
     groupName: false,
     groupNotice: false,
   },
@@ -352,7 +375,7 @@ const ui = reactive({
   },
   switches: {} as any,
   selectedTransferMember: "",
-  selectedRemoveMembers: [] as string[],
+  selectedManagementMemberId: "",
   muteDurationSec: 2592000,
 });
 
@@ -380,7 +403,6 @@ const selectedMemberRoleText = computed(() =>
 const selectedIsMe = computed(() =>
   selectedMember.value ? String(selectedMember.value.userId) === String(groupStore.getOwnerId) : false
 );
-const canManageMember = computed(() => hasAdminPermission.value && !selectedIsMe.value);
 const chatHeight = computed(() => window.innerHeight - 60);
 
 const groupInfoData = reactive<{
@@ -420,26 +442,6 @@ const displayedMembers = computed(() =>
 const transferableMembers = computed(() => {
   const ownerId = groupStore.getOwnerId;
   return groupStore.getMemberList.filter(m => m.userId !== ownerId);
-});
-
-// 可移除的成员列表
-const removableMembers = computed(() => {
-  const ownerId = groupStore.getOwnerId;
-  const currentRole = groupStore.getCurrentRole;
-  const q = ui.removeSearch.trim().toLowerCase();
-
-  return groupStore.getMemberList.filter(m => {
-    // 不能移除自己
-    if (m.userId === ownerId) return false;
-    // 群主可以移除所有人，管理员只能移除普通成员
-    if (currentRole === GroupMemberRole.OWNER.code) {
-      return !q || (m.name || "").toLowerCase().includes(q);
-    }
-    if (currentRole === GroupMemberRole.ADMIN.code) {
-      return m.role === GroupMemberRole.MEMBER.code && (!q || (m.name || "").toLowerCase().includes(q));
-    }
-    return false;
-  });
 });
 
 // ==================== 群设置相关 ====================
@@ -482,6 +484,23 @@ const canOperateMember = (member: GroupMember) => {
 };
 const canKickMember = (member: GroupMember) => canOperateMember(member);
 const canMuteMember = (member: GroupMember) => canOperateMember(member);
+
+const manageableMembers = computed(() => {
+  const q = ui.managementSearch.trim().toLowerCase();
+  return groupStore.getMemberList.filter(member => {
+    if (!canOperateMember(member)) return false;
+    if (!q) return true;
+    return [member.friendRemark, member.groupNickname, member.name].some(value =>
+      String(value ?? "").toLowerCase().includes(q)
+    );
+  });
+});
+
+const selectedManagementMember = computed(() =>
+  groupStore.getMemberList.find(
+    member => String(member.userId) === ui.selectedManagementMemberId && canOperateMember(member)
+  ) ?? null
+);
 
 const getRoleText = (role?: number) => {
   const roleTextMap: Record<number, string> = {
@@ -612,7 +631,7 @@ const loadMemberContact = async (member: GroupMember) => {
 const handleMemberClick = async (member: GroupMember) => {
   selectedMember.value = member;
   await loadMemberContact(member);
-  ui.dialogs.memberAction = true;
+  ui.dialogs.memberProfile = true;
 };
 
 const handleMemberContext = (event: MouseEvent, member: GroupMember) => {
@@ -620,17 +639,30 @@ const handleMemberContext = (event: MouseEvent, member: GroupMember) => {
   handleMemberClick(member);
 };
 
+const openMemberManagement = () => {
+  ui.managementSearch = "";
+  ui.selectedManagementMemberId = manageableMembers.value[0]
+    ? String(manageableMembers.value[0].userId)
+    : "";
+  ui.dialogs.memberManagement = true;
+};
+
+const selectManagementMember = (member: GroupMember) => {
+  ui.selectedManagementMemberId = String(member.userId);
+};
+
 const handleSetAdmin = async () => {
-  if (!selectedMember.value) return;
+  const member = selectedManagementMember.value;
+  if (!member) return;
   const groupId = getCurrentGroupId();
   if (!groupId) return;
 
-  const isCurrentAdmin = selectedMember.value.role === GroupMemberRole.ADMIN.code;
+  const isCurrentAdmin = member.role === GroupMemberRole.ADMIN.code;
   const newRole = isCurrentAdmin ? GroupMemberRole.MEMBER.code : GroupMemberRole.ADMIN.code;
 
   const result = await groupStore.setAdmin({
     groupId,
-    targetUserId: selectedMember.value.userId,
+    targetUserId: member.userId,
     role: newRole as number,
   });
 
@@ -638,20 +670,20 @@ const handleSetAdmin = async () => {
     ElMessage.success(
       isCurrentAdmin ? $t("business.group.messages.adminCanceled") : $t("business.group.messages.adminSet")
     );
-    ui.dialogs.memberAction = false;
   }
 };
 
 const handleMuteMember = async () => {
-  if (!selectedMember.value) return;
+  const member = selectedManagementMember.value;
+  if (!member) return;
   const groupId = getCurrentGroupId();
   if (!groupId) return;
 
-  const isMuted = selectedMember.value.mute === GroupMuteStatus.MUTED.code;
+  const isMuted = member.mute === GroupMuteStatus.MUTED.code;
 
   const result = await groupStore.muteMember({
     groupId,
-    targetUserId: selectedMember.value.userId,
+    targetUserId: member.userId,
     mute: (isMuted ? GroupMuteStatus.NORMAL.code : GroupMuteStatus.MUTED.code) as number,
     muteDuration: isMuted ? 0 : ui.muteDurationSec,
   });
@@ -660,16 +692,16 @@ const handleMuteMember = async () => {
     ElMessage.success(
       isMuted ? $t("business.group.messages.unmuteSuccess") : $t("business.group.messages.muteSuccess")
     );
-    ui.dialogs.memberAction = false;
   }
 };
 
 const handleKickMember = async () => {
-  if (!selectedMember.value) return;
+  const member = selectedManagementMember.value;
+  if (!member) return;
 
   await ElMessageBox.confirm(
     $t("business.group.confirm.kickMessage", {
-      name: resolveMemberName(selectedMember.value),
+      name: resolveMemberName(member),
     }),
     $t("business.group.confirm.kickTitle"),
     {
@@ -684,53 +716,13 @@ const handleKickMember = async () => {
 
   const result = await groupStore.kickMember({
     groupId,
-    targetUserId: selectedMember.value.userId,
+    targetUserId: member.userId,
   });
 
   if (result) {
     ElMessage.success($t("business.group.messages.kickSuccess"));
-    ui.dialogs.memberAction = false;
-  }
-};
-
-const toggleRemoveMember = (userId: string) => {
-  const idx = ui.selectedRemoveMembers.indexOf(userId);
-  if (idx === -1) {
-    ui.selectedRemoveMembers.push(userId);
-  } else {
-    ui.selectedRemoveMembers.splice(idx, 1);
-  }
-};
-
-const confirmRemoveMembers = async () => {
-  if (!ui.selectedRemoveMembers.length) return;
-
-  await ElMessageBox.confirm(
-    $t("business.group.confirm.removeMessage", { count: ui.selectedRemoveMembers.length }),
-    $t("business.group.confirm.removeTitle"),
-    {
-      confirmButtonText: $t("business.group.buttons.confirm"),
-      cancelButtonText: $t("business.group.buttons.cancel"),
-      type: "warning",
-    }
-  );
-
-  const groupId = getCurrentGroupId();
-  if (!groupId) return;
-
-  let successCount = 0;
-  for (const userId of ui.selectedRemoveMembers) {
-    const result = await groupStore.kickMember({
-      groupId,
-      targetUserId: userId,
-    });
-    if (result) successCount++;
-  }
-
-  if (successCount > 0) {
-    ElMessage.success($t("business.group.messages.removeSuccess", { count: successCount }));
-    ui.selectedRemoveMembers = [];
-    ui.dialogs.removeMember = false;
+    const nextMember = manageableMembers.value.find(item => String(item.userId) !== String(member.userId));
+    ui.selectedManagementMemberId = nextMember ? String(nextMember.userId) : "";
   }
 };
 
@@ -994,10 +986,6 @@ const handleQuitGroup = () => {
           color: #409eff;
         }
 
-        &.remove-btn:hover {
-          border-color: #f56c6c;
-          color: #f56c6c;
-        }
       }
     }
   }
@@ -1157,10 +1145,10 @@ const handleQuitGroup = () => {
 
 // 弹窗样式
 :deep(.invite-dialog),
-:deep(.member-action-dialog),
+:deep(.member-profile-dialog),
+:deep(.member-management-dialog),
 :deep(.transfer-dialog),
 :deep(.join-mode-dialog),
-:deep(.remove-member-dialog),
 :deep(.group-notice-dialog) {
   .el-dialog__body {
     padding-top: 20px !important;
@@ -1180,71 +1168,213 @@ const handleQuitGroup = () => {
   }
 }
 
-// 成员操作弹窗
-.member-action-content {
-  .member-info {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding-bottom: 16px;
-    border-bottom: 1px solid #f0f2f5;
+// 成员管理弹窗
+:deep(.member-management-dialog) {
+  max-width: calc(100vw - 32px);
+  border-radius: 10px;
 
-    .member-detail {
-      .name {
-        font-size: 16px;
-        font-weight: 500;
-        color: #333;
-      }
-
-      .role-text {
-        font-size: 12px;
-        color: #999;
-        margin-top: 4px;
-      }
-    }
+  .el-dialog__header {
+    // padding: 20px 24px 14px;
+    border-bottom: 1px solid #ebeef2;
   }
 
-  .mute-duration {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 8px 0;
-
-    .mute-label {
-      font-size: 13px;
-      color: #666;
-      white-space: nowrap;
-    }
-
-    .mute-select {
-      width: 160px;
-    }
+  .el-dialog__body {
+    padding: 0 !important;
   }
 
-  .action-list {
-    padding-top: 8px;
+  .el-dialog__footer {
+    // padding: 14px 24px 18px;
+    border-top: 1px solid #ebeef2;
 
-    .action-item {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 12px 8px;
-      cursor: pointer;
+    .el-button {
+      min-width: 82px;
+      height: 34px;
       border-radius: 6px;
-      transition: background-color 0.2s;
-
-      &:hover {
-        background-color: #f5f5f5;
-      }
-
-      &.danger {
-        color: #f56c6c;
-      }
-
-      .el-icon {
-        font-size: 18px;
-      }
+      font-weight: 400;
     }
+  }
+}
+
+.member-management-content {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  height: min(360px, 62vh);
+  min-height: 320px;
+}
+
+.management-member-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 16px 14px;
+  border-right: 1px solid #ebeef2;
+  background: #fff;
+}
+
+.management-search {
+  margin-bottom: 12px;
+
+  :deep(.el-input__wrapper) {
+    min-height: 36px;
+    border-radius: 8px;
+    background: #f7f8fa;
+    box-shadow: 0 0 0 1px #e2e6ec inset;
+
+    &.is-focus {
+      background: #fff;
+      box-shadow: 0 0 0 1px #409eff inset;
+    }
+  }
+}
+
+.management-member-scroll {
+  flex: 1;
+  min-height: 0;
+}
+
+.management-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.management-member-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.18s ease;
+
+  &:hover {
+    background: #f7f8fa;
+  }
+
+  &.selected {
+    border-color: #d9eaff;
+    background: #f2f7ff;
+  }
+
+  .management-member-meta {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .management-member-name {
+    overflow: hidden;
+    color: #303133;
+    font-size: 13px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .management-member-role {
+    color: #909399;
+    font-size: 11px;
+  }
+
+  .selected-icon {
+    flex-shrink: 0;
+    color: #409eff;
+    font-size: 15px;
+  }
+}
+
+.management-action-panel {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 20px 22px 16px;
+}
+
+.selected-member-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #ebeef2;
+
+  .selected-member-name {
+    color: #303133;
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .selected-member-role {
+    margin-top: 3px;
+    color: #909399;
+    font-size: 13px;
+  }
+}
+
+.management-action-list {
+  padding-top: 8px;
+}
+
+.management-action-item {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 2px;
+  border: 0;
+  border-bottom: 1px solid #f0f2f5;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+
+  .action-title {
+    color: #303133;
+    font-size: 14px;
+    font-weight: 400;
+  }
+}
+
+.mute-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.management-mute-select {
+  width: 94px;
+  flex-shrink: 0;
+}
+
+.management-danger-action {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-top: auto;
+  padding: 14px 2px 2px;
+  border: 0;
+  border-top: 1px solid #f0f2f5;
+  border-radius: 0;
+  background: transparent;
+  color: #f56c6c;
+  font: inherit;
+  cursor: pointer;
+
+  &:hover {
+    color: #f04444;
   }
 }
 
@@ -1333,36 +1463,23 @@ const handleQuitGroup = () => {
   }
 }
 
-// 移除成员弹窗
-.remove-content {
-  .remove-search {
-    margin-bottom: 12px;
+@media (max-width: 680px) {
+  .member-management-content {
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: 0;
+    max-height: 72vh;
   }
 
-  .remove-list {
-    .remove-item {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 8px;
-      cursor: pointer;
-      border-radius: 6px;
-      transition: background-color 0.2s;
+  .management-member-panel {
+    height: 190px;
+    border-right: 0;
+    border-bottom: 1px solid #ebeef2;
+  }
 
-      &:hover {
-        background-color: #f5f5f5;
-      }
-
-      &.selected {
-        background-color: #fef0f0;
-      }
-
-      .name {
-        flex: 1;
-        font-size: 14px;
-        color: #333;
-      }
-    }
+  .management-action-panel {
+    min-height: 240px;
+    padding: 18px;
   }
 }
 </style>

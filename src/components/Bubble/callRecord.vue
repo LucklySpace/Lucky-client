@@ -33,7 +33,11 @@ const result = computed(() => body.value.callResult ?? CallResult.FAILED.code);
 
 /** 未接通且我是被叫——微信在这种情况下把文案标红，提示"你错过了一通电话"。 */
 const isMissed = computed(
-  () => !isCaller.value && (result.value === CallResult.NO_ANSWER.code || result.value === CallResult.CANCELED.code)
+  () =>
+    !isCaller.value &&
+    (result.value === CallResult.NO_ANSWER.code ||
+      result.value === CallResult.CANCELED.code ||
+      result.value === CallResult.BUSY.code)
 );
 
 /**
@@ -50,6 +54,8 @@ const text = computed(() => {
       return isCaller.value ? "对方已拒绝" : "已拒绝";
     case CallResult.NO_ANSWER.code:
       return isCaller.value ? "对方无应答" : "未接听";
+    case CallResult.BUSY.code:
+      return isCaller.value ? "对方忙线中" : "忙线未接听";
     default:
       return "通话已结束";
   }

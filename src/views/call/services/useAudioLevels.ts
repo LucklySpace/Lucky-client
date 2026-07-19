@@ -3,7 +3,7 @@ import { onBeforeUnmount, ref } from "vue";
 /**
  * 说话检测：对每路音频流做 RMS 音量分析，供 UI 做「正在说话」高亮与音量条。
  *
- * 之所以不用 LiveKit 的 activeSpeakers，是因为媒体后端是可插拔的（LiveKit / SRS），
+ * 之所以不用 LiveKit 的 activeSpeakers，是因为媒体后端经 RtcProvider 抽象保持可插拔，
  * 而 WebAudio 只依赖 MediaStream，对两种后端都成立，符合 RtcProvider 的无感约定。
  *
  * 所有流共用一个 AudioContext（浏览器对 AudioContext 数量有限制），每路流一个 AnalyserNode；

@@ -19,8 +19,6 @@ interface ImportMetaEnv {
   /** WebRTC 推拉流地址 */
   readonly VITE_API_SERVER_WEBRTC: string;
 
-  /** SRS RTC 服务地址 */
-  readonly VITE_API_SERVER_SRS: string;
 
   /** 路由模式：hash 或 html5（可选） */
   readonly VITE_ROUTER_HISTORY?: string;

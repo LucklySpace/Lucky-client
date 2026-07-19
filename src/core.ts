@@ -1008,6 +1008,8 @@ class MainManager {
       devices: async () => {
         globalEventBus.emit(Events.DEVICE_LIST_CHANGED, undefined);
       },
+      // 本人多端同步：另一端改了昵称/头像，静默重拉自己的资料（头像/昵称随 userInfo 全局响应式刷新）。
+      self: () => this.stores.user.handleGetUserInfo(true),
     };
 
     try {
