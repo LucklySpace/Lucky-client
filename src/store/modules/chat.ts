@@ -132,8 +132,8 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
     const now = Date.now();
     if (now - lastTypingSentAt < TYPING_THROTTLE) return;
     lastTypingSentAt = now;
-    try {
-      useWsClient().send({
+    void useWsClient()
+      .send({
         code: MessageType.MESSAGE_OPERATION.code,
         requestId: `typing-${ownerId.value}-${now}`,
         deviceType: resolveDeviceType(),
@@ -144,10 +144,8 @@ export const useChatStore = defineStore(StoresEnum.CHAT, () => {
           messageContentType: MessageContentType.TYPING.code,
           messageBody: { typing: true }
         }
-      });
-    } catch (err) {
-      logger.warn("chat", "发送正在输入失败", err);
-    }
+      })
+      .catch(err => logger.warn("chat", "发送正在输入失败", err));
   };
 
   /** 收到对端 typing：定位与该发送者的单聊会话，置位并（重）启过期定时器。 */

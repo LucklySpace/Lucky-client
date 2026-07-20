@@ -85,6 +85,7 @@ import { useWsClient } from "@/netcore/useWsClient";
 import { useCallStore } from "@/store/modules/call";
 import { useUserStore } from "@/store/modules/user";
 import { buildSignalingUrl } from "@/views/call/services/signaling";
+import { resolveP2PEndAction } from "@/views/call/services/callTermination";
 import { buildP2PRoomId, createRtcProvider, type MediaSession, type RtcProvider } from "@/views/call/services/rtc";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -173,6 +174,8 @@ let mediaStarted = false;
 let hasStartedTimer = false;
 let meetSocket: WebSocket | null = null;
 let mediaConnecting: Promise<boolean> | null = null;
+/** 所有收尾入口共享同一个 Promise，防止 ENDED、媒体离开和按钮挂断并发重复销毁。 */
+let closePromise: Promise<void> | null = null;
 
 /** util: 安全调用 video.play() 防止浏览器阻塞 */
 async function safePlayVideo(v?: HTMLVideoElement | null) {
@@ -242,11 +245,11 @@ function handleSwapVideos() {
  *
  * 信封 `{ code:1002, requestId, deviceType, data:<payload> }`，服务端解码 data 为 IMVideoMessage，
  * 与原 HTTP `/media/video` 归到同一 `messageService.sendVideoMessage`。尽力而为，可靠性由状态机的
- * 振铃/接通超时兜底（不等 ACK）。requestId 复用 messageTempId，服务端据此去重。
+ * 振铃/接通超时兜底（不等业务 ACK）。但必须等 Rust 原生出站队列确认入队后才能销毁
+ * 通话子窗口，否则挂断按钮会与 WebView destroy 竞态，偶发丢失 HANGUP/CANCEL。
  */
-// eslint-disable-next-line @typescript-eslint/require-await
 async function sendCallMessage(payload: any) {
-  wsSend({
+  await wsSend({
     code: MessageType.VIDEO_MESSAGE.code,
     requestId: String(payload?.messageTempId ?? `call-${payload?.type}-${Date.now()}`),
     deviceType: resolveDeviceType(),
@@ -353,7 +356,10 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
             return;
           }
           if (msg?.type === "leave") {
+            // 私聊房间只有两人：任意一方离房即代表本通话结束。旧逻辑只改状态、不收尾，
+            // 对端窗口和 LiveKit 连接会继续存活，表现为“对方挂了但我这里没挂断”。
             callStore.state = ConnectionStatus.CONNECTION_LOST.code;
+            await closeCallWindow(CallLeaveReason.HANGUP);
             return;
           }
           if (msg?.type !== "mediaSession" || !msg.mediaSession || rtcProvider) {
@@ -365,6 +371,7 @@ function connectMedia(localVideo?: HTMLVideoElement | null, remoteVideo?: HTMLVi
             provider.on("remoteTrack", (_identity, stream) => attachRemote(stream));
             provider.on("participantLeft", () => {
               callStore.state = ConnectionStatus.CONNECTION_LOST.code;
+              void closeCallWindow(CallLeaveReason.HANGUP);
             });
             await provider.connect(msg.mediaSession as MediaSession, { localVideo, video: cameraEnabled.value });
             provider.attachLocalVideo(localVideo);
@@ -570,49 +577,62 @@ function markConnected() {
  * （被叫拒接）——服务端只看得到"没人接就散了"，分不出是谁放弃的。
  */
 async function closeCallWindow(reason: CallLeaveReasonValue = CallLeaveReason.HANGUP) {
-  clearRingTimer();
-  clearConnectTimer();
-  clearStateWatchdog();
-  stopRingbackSafe();
-  callStore.state = ConnectionStatus.CANCELLED.code;
-  try {
-    rtcProvider?.disconnect();
-  } catch (err) {
-    log.warn("call", "关闭媒体连接失败", err);
-  } finally {
-    rtcProvider = null;
-  }
-  stopTimer();
-  try {
-    meetSocket?.send(
-      JSON.stringify({ type: "leave", roomId: currentRoomId(), userId: selfUserId(), reason })
-    );
-    meetSocket?.close();
-    meetSocket = null;
-  } catch {
-    meetSocket = null;
-  }
-  try {
-    // destroy 强杀：close() 是请求式（触发 close-requested 协商），异常场景会留下幽灵窗口；
-    // 信令/媒体收尾在上面已完成，窗口没有理由不立刻消亡
-    const w = await getCurrentWindow();
-    await w.destroy();
-  } catch (err) {
-    log.warn("call", "销毁窗口失败", err);
-  }
+  if (closePromise) return closePromise;
+  closePromise = (async () => {
+    clearRingTimer();
+    clearConnectTimer();
+    clearStateWatchdog();
+    stopRingbackSafe();
+    callStore.state = ConnectionStatus.CANCELLED.code;
+    try {
+      rtcProvider?.disconnect();
+    } catch (err) {
+      log.warn("call", "关闭媒体连接失败", err);
+    } finally {
+      rtcProvider = null;
+    }
+    stopTimer();
+    try {
+      meetSocket?.send(
+        JSON.stringify({ type: "leave", roomId: currentRoomId(), userId: selfUserId(), reason })
+      );
+      meetSocket?.close();
+      meetSocket = null;
+    } catch {
+      meetSocket = null;
+    }
+    try {
+      // destroy 强杀：close() 是请求式（触发 close-requested 协商），异常场景会留下幽灵窗口；
+      // 信令/媒体收尾在上面已完成，窗口没有理由不立刻消亡
+      const w = await getCurrentWindow();
+      await w.destroy();
+    } catch (err) {
+      log.warn("call", "销毁窗口失败", err);
+    }
+  })();
+  return closePromise;
 }
 
 /** 挂断按钮：已接通=挂断，未接通=取消（两者在会话里留下的记录文案不同） */
 async function handUp() {
-  const connected = callStore.state === ConnectionStatus.CONNECTED.code;
+  const connected = callEstablished.value || callStore.state === ConnectionStatus.CONNECTED.code;
+  // 主叫在接通前是“取消”；被叫进入通话窗意味着已经接听，即使尚处 ESTABLISHING，
+  // 也必须发双方均有权执行的 HANGUP。旧代码按 CONNECTING 一律发 CANCEL，后端会以
+  // “仅主叫可取消”拒绝被叫，导致被叫本地关窗而主叫和房间继续存活。
+  const action = resolveP2PEndAction({
+    established: callEstablished.value,
+    connected,
+    initiatorId: callInitiatorId,
+    selfId: selfUserId()
+  });
+  const cancelBeforeAnswered = action === "cancel";
   try {
-    if (connected) {
-      await replyCancelOrHangUp(true); // HANDUP
-    } else if (callStore.state === ConnectionStatus.CONNECTING.code) {
-      await replyCancelOrHangUp(false); // CANCEL
-    }
+    await replyCancelOrHangUp(!cancelBeforeAnswered);
+  } catch (err) {
+    // 本端仍应立即退出；媒体 leave 会作为第二条独立收敛路径结束服务端会话。
+    log.warn("call", "挂断控制信令发送失败，继续执行本地离房", err);
   } finally {
-    await closeCallWindow(connected ? CallLeaveReason.HANGUP : CallLeaveReason.CANCEL);
+    await closeCallWindow(cancelBeforeAnswered ? CallLeaveReason.CANCEL : CallLeaveReason.HANGUP);
   }
 }
 

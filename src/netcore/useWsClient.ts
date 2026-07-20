@@ -19,7 +19,8 @@ export interface WsClient {
       protocol?: string;
     },
   ) => void;
-  send: (payload: IMessageEnvelope) => void;
+  /** 消息已交给 Rust 出站队列后 resolve；调用方可在销毁子窗口前等待，避免控制信令丢失。 */
+  send: (payload: IMessageEnvelope) => Promise<void>;
   disconnect: () => void;
   updateToken: (token: string) => void;
   onMessage: (handler: (data: IMessageEnvelope) => void) => () => void;

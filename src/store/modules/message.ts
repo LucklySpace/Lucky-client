@@ -334,12 +334,15 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
       data: withStringIds(outgoing),
     };
     insertOptimisticMessage(outgoing, chat, code, requestId);
-    wsSend(envelope);
     try {
+      await wsSend(envelope);
       const result = await pending;
       markSendStatus(requestId, "sent");
       return result;
     } catch (err) {
+      // 原生队列拒绝时立即清理 tracker；否则它还会存活 15s 并制造迟到的未处理 rejection。
+      wsRequest.reject(requestId, err instanceof Error ? err.message : "消息未进入 WebSocket 出站队列");
+      void pending.catch(() => undefined);
       markSendStatus(requestId, "failed");
       throw err;
     }

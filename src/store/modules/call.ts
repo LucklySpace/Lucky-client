@@ -351,8 +351,8 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
     _emitCallSignal(type: number, from: string, toId: string, body?: Record<string, unknown>) {
       const now = Date.now();
       const requestId = `call-${type}-${now}-${from}`;
-      try {
-        useWsClient().send({
+      void useWsClient()
+        .send({
           code: MessageType.VIDEO_MESSAGE.code,
           requestId,
           deviceType: resolveDeviceType(),
@@ -366,10 +366,10 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
             messageTime: now,
             messageBody: { callMediaType: CallMediaType.VIDEO.code, ...(body ?? {}) }
           }
+        })
+        .catch(err => {
+          logger.warn("call", `发送通话信令失败 type=${type}`, err);
         });
-      } catch (err) {
-        logger.warn("call", `发送通话信令失败 type=${type}`, err);
-      }
     },
 
     /** 忙线自动回拒：正在通话中收到第二路来电的振铃帧（服务端竞态窗口漏拦时的端上兜底）。 */

@@ -1099,7 +1099,10 @@ class MainManager {
         wsRequestRegistry
           .track(requestId, 5_000)
           .catch(() => api.AcknowledgeMessage({ messageId }).catch(() => undefined));
-        send({ code: MessageType.ACK.code, requestId, data: { messageId } });
+        void send({ code: MessageType.ACK.code, requestId, data: { messageId } }).catch(() => {
+          // 入原生队列失败时不等 5s tracker 超时，立即走幂等 HTTP 兜底。
+          wsRequestRegistry.reject(requestId, "ACK 未进入 WebSocket 出站队列");
+        });
       } else {
         api.AcknowledgeMessage({ messageId }).catch(() => undefined);
       }

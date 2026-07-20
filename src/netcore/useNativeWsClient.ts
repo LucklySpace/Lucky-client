@@ -126,8 +126,13 @@ class NativeWsClient {
     }
   }
 
-  public send(payload: IMessageEnvelope): void {
-    invoke("netcore_send", { payload }).catch((e) => logger.warn("netcore", "send 失败", e));
+  public async send(payload: IMessageEnvelope): Promise<void> {
+    try {
+      await invoke("netcore_send", { payload });
+    } catch (e) {
+      logger.warn("netcore", "send 失败", e);
+      throw e;
+    }
   }
 
   public updateToken(token: string): void {
