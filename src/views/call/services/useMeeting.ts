@@ -4,8 +4,9 @@ import { emit } from "@tauri-apps/api/event";
 import api from "@/api/index";
 import { CallLeaveReason, StoresEnum } from "@/constants";
 import type { Participant } from "@/types/env";
-import { createRtcProvider, type MediaSession, type RtcConnectionState, type RtcProvider } from "@/views/call/services/rtc";
-import { buildSignalingUrl } from "@/views/call/services/signaling";
+import type { MediaSession, RtcConnectionState } from "@/views/call/services/rtc";
+import { LiveKitRoomClient } from "@/views/call/services/LiveKitRoom";
+import { MeetRoomClient } from "@/views/call/services/meetRoom";
 import { useAudioLevels } from "@/views/call/services/useAudioLevels";
 import { parseJwtSub } from "@/utils/jwt";
 
@@ -26,19 +27,18 @@ export interface MeetingMessage {
  *
  * 职责切分：
  * - **信令**：连 im-live 的 /live WebSocket（join/leave/update/heartbeat/signal + 重连）。
- * - **媒体**：加入房间后服务端下发 {@link MediaSession}，据此用 {@link createRtcProvider}
- *   选出 LiveKit / SRS 实现，所有推流/订阅/开关麦克风摄像头/屏幕共享都走统一的 {@link RtcProvider}。
- *   房间花名册（谁在房间）由信令驱动；媒体订阅由 LiveKit SDK 自动托管。
+ * - **媒体**：加入房间后服务端下发 {@link MediaSession}，据此连 {@link LiveKitRoomClient}
+ *   （媒体后端只有 LiveKit）；推流/订阅/开关麦克风摄像头/屏幕共享都走它，订阅由 SDK 自动托管。
  * - **会场状态**：通话时长、说话检测、置顶、布局、面板与未读数——供会议页渲染，不涉及协议。
  *
- * 客户端对具体媒体后端无感；1:1 与多人共用本 composable（房间号不同而已）。
+ * 1:1 与多人共用本 composable 及 LiveKitRoomClient（房间号不同而已）。
  */
 export default function useMeeting(options: { callStore: any; userStore: any }) {
   const { callStore, userStore } = options;
   const log = useLogger();
 
   // ----------------- 媒体后端（连接时按下发的 mediaSession 选定） -----------------
-  let rtcProvider: RtcProvider | null = null;
+  let rtcClient: LiveKitRoomClient | null = null;
 
   // participants: key = userId -> Participant
   const participantsMap = ref<Map<string, Participant>>(new Map());
@@ -96,10 +96,8 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     selfId.value = next;
   }
 
-  // WebSocket / 心跳 / 重连
-  let socket: WebSocket | null = null;
-  let heartbeatTimer: number | null = null;
-  let reconnectAttempts = 0;
+  // /live 房间信令客户端（多人：开心跳 + 指数退避重连；线协议与 1:1 共用 MeetRoomClient）
+  let meetClient: MeetRoomClient | null = null;
   const maxReconnectAttempts = 10;
   const heartbeatIntervalMs = 5000;
   const initialReconnectDelayMs = 1000;
@@ -169,16 +167,11 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
 
   // ----------------- 工具 -----------------
   function isSocketOpen() {
-    return socket && socket.readyState === WebSocket.OPEN;
+    return meetClient?.isOpen() ?? false;
   }
 
   function sendWebSocketMessage(payload: Record<string, any>) {
-    if (!isSocketOpen()) return;
-    try {
-      socket!.send(JSON.stringify(payload));
-    } catch (err) {
-      log.error("call-meeting", "发送 WebSocket 消息失败", err);
-    }
+    meetClient?.send(payload);
   }
 
   // ----------------- 用户资料 -----------------
@@ -297,9 +290,9 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
    * 表现就是"摄像头关掉之后再也打不开"。麦克风同理（音量分析要拿到新流）。
    */
   function refreshLocalMedia() {
-    if (!rtcProvider) return;
-    const stream = rtcProvider.getLocalStream();
-    const screenStream = rtcProvider.getScreenStream(selfId.value);
+    if (!rtcClient) return;
+    const stream = rtcClient.getLocalStream();
+    const screenStream = rtcClient.getScreenStream(selfId.value);
     const local = participantsMap.value.get(selfId.value);
     if (local) {
       local.stream = stream;
@@ -314,7 +307,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
   async function toggleMute() {
     const next = !isMuted.value;
     try {
-      await rtcProvider?.setMicEnabled(!next);
+      await rtcClient?.setMicEnabled(!next);
       isMuted.value = next;
       refreshLocalMedia();
       broadcastSelf({ muted: next });
@@ -325,7 +318,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
   }
 
   async function setCameraEnabled(enabled: boolean) {
-    await rtcProvider?.setCameraEnabled(enabled);
+    await rtcClient?.setCameraEnabled(enabled);
     isVideoOff.value = !enabled;
     refreshLocalMedia();
     broadcastSelf({ cameraOn: enabled });
@@ -354,7 +347,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
   async function toggleScreen() {
     const next = !isScreenSharing.value;
     try {
-      await rtcProvider?.setScreenEnabled(next);
+      await rtcClient?.setScreenEnabled(next);
     } catch (e) {
       // 之前 provider 把异常吞了，于是"取消"也被当成共享成功：UI 显示共享中，还广播了出去
       if (isUserCancelled(e)) {
@@ -472,17 +465,17 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
   function streamOf(userId: string, kind: VideoKind): MediaStream | null {
     const participant = participantsMap.value.get(userId);
     if (kind === "screen") {
-      return participant?.screenStream ?? rtcProvider?.getScreenStream(userId) ?? participant?.stream ?? null;
+      return participant?.screenStream ?? rtcClient?.getScreenStream(userId) ?? participant?.stream ?? null;
     }
     if (userId === selfId.value) {
-      return rtcProvider?.getLocalStream() ?? participant?.stream ?? null;
+      return rtcClient?.getLocalStream() ?? participant?.stream ?? null;
     }
-    return participant?.stream ?? rtcProvider?.getRemoteStream(userId) ?? null;
+    return participant?.stream ?? rtcClient?.getRemoteStream(userId) ?? null;
   }
 
   /** 把流挂到对应 video；已经是同一个流就不要再 set，否则画面会重新加载（闪烁）。 */
   function attachStreamToVideo(userId: string, kind: VideoKind, video: HTMLVideoElement) {
-    if (!rtcProvider) return;
+    if (!rtcClient) return;
     const stream = streamOf(userId, kind);
     if (!(stream instanceof MediaStream) || video.srcObject === stream) return;
     video.muted = userId === selfId.value;
@@ -571,96 +564,57 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     messages.value.push({ body, time: Date.now(), system: true });
   }
 
-  // ----------------- WS 消息解析 -----------------
-  function handleServerMessage(evt: MessageEvent) {
-    try {
-      const msg = JSON.parse(evt.data);
-      const messageHandlers: Record<string, () => void> = {
-        join: () => {
-          if (Array.isArray(msg.users)) {
-            for (const u of msg.users) {
-              if (u) handleUserJoin(normalizeServerUser(u));
-            }
-          }
-        },
-        leave: () => handleUserLeave(String(msg.userId)),
-        update: () => upsertParticipant(msg.user),
-        signal: () => {
-          messages.value.push({ userId: String(msg.userId), body: msg.body, time: Date.now() });
-          if (activePanel.value !== "chat") unreadCount.value += 1;
-        },
-        // 统一媒体会话：经工厂连接 LiveKit（订阅由 SDK 自动托管）
-        mediaSession: () => void connectMedia(msg.mediaSession),
-        // 服务端心跳 ack，收到即说明连接还活着，无需处理（不落到"未知消息"里刷屏）
-        heartbeat: () => {}
-      };
-      const handler = messageHandlers[msg.type];
-      if (handler) {
-        handler();
-      } else {
-        log.debug("call-meeting", "未知 WebSocket 消息", msg);
-      }
-    } catch (err) {
-      log.error("call-meeting", "解析 WebSocket 消息失败", err);
-    }
-  }
-
   /** 收到媒体会话描述符：选 provider、连接、挂本地流、订阅现有花名册。 */
   async function connectMedia(session: MediaSession | undefined | null) {
     if (!session?.provider) {
       log.warn("call-meeting", "媒体会话缺少 provider，忽略");
       return;
     }
-    if (rtcProvider) {
+    if (rtcClient) {
       return; // 已连接
     }
     // 服务端在 WS 握手时用 JWT 定的身份，比本地任何来源都可信，先对齐再连媒体
     adoptServerIdentity(session.identity);
     try {
-      const provider = createRtcProvider(session);
-      rtcProvider = provider;
+      const client = new LiveKitRoomClient();
+      rtcClient = client;
 
-      provider.on("remoteTrack", (identity, stream) => {
-        if (identity === selfId.value) return; // 自己的流不走远端通道，避免把自己订阅成"另一个人"
-        const existing = participantsMap.value.get(identity);
-        participantsMap.value.set(identity, {
-          ...(existing ?? normalizeServerUser({ userId: identity })),
-          stream,
-          connectionState: "connected"
-        } as Participant);
-        participantsMap.value = new Map(participantsMap.value);
-        trackAudio(identity, stream);
-        void hydrateProfile(identity);
-        reattach(identity, "camera");
-      });
-
-      // 屏幕共享是独立的一路流（含自己）：挂到该成员的"屏幕"画面上，不去顶掉他的摄像头画面
-      provider.on("screenTrack", (identity, stream) => {
-        const existing = participantsMap.value.get(identity);
-        if (!existing) return;
-        existing.screenStream = stream;
-        existing.screenShareOn = !!stream;
-        participantsMap.value = new Map(participantsMap.value);
-        reattach(identity, "screen");
-      });
-
-      provider.on("participantLeft", identity => handleUserLeave(identity));
-
-      // 用户从系统托盘停止共享：同步回未共享状态，否则按钮会一直亮着
-      provider.on("screenShareEnded", () => {
-        if (isScreenSharing.value) applyScreenShareState(false);
-      });
-
-      provider.on("connectionState", state => {
-        connectionState.value = state;
-        const local = participantsMap.value.get(selfId.value);
-        if (local) local.connectionState = state;
-      });
-
-      await provider.connect(session, {
+      await client.connect(session, {
         // video 元素按 (userId, 用途) 索引，本地预览取的是 camera 那一路
         localVideo: videoRefs.value.get(refKey(selfId.value, "camera")),
-        video: !isVideoOff.value
+        video: !isVideoOff.value,
+        onRemoteStream: (identity, stream) => {
+          if (identity === selfId.value) return; // 自己的流不走远端通道，避免把自己订阅成"另一个人"
+          const existing = participantsMap.value.get(identity);
+          participantsMap.value.set(identity, {
+            ...(existing ?? normalizeServerUser({ userId: identity })),
+            stream,
+            connectionState: "connected"
+          } as Participant);
+          participantsMap.value = new Map(participantsMap.value);
+          trackAudio(identity, stream);
+          void hydrateProfile(identity);
+          reattach(identity, "camera");
+        },
+        // 屏幕共享是独立的一路流（含自己）：挂到该成员的"屏幕"画面上，不去顶掉他的摄像头画面
+        onScreenStream: (identity, stream) => {
+          const existing = participantsMap.value.get(identity);
+          if (!existing) return;
+          existing.screenStream = stream;
+          existing.screenShareOn = !!stream;
+          participantsMap.value = new Map(participantsMap.value);
+          reattach(identity, "screen");
+        },
+        onParticipantLeft: identity => handleUserLeave(identity),
+        // 用户从系统托盘停止共享：同步回未共享状态，否则按钮会一直亮着
+        onScreenShareEnded: () => {
+          if (isScreenSharing.value) applyScreenShareState(false);
+        },
+        onConnectionState: state => {
+          connectionState.value = state;
+          const local = participantsMap.value.get(selfId.value);
+          if (local) local.connectionState = state;
+        }
       });
 
       // 连接成功后统一走 refreshLocalMedia：写回花名册的两路流 + 重新 attach + 接上音量分析。
@@ -672,7 +626,7 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     } catch (err) {
       log.error("call-meeting", "连接媒体后端失败", err);
       connectionState.value = "disconnected";
-      rtcProvider = null;
+      rtcClient = null;
     }
   }
 
@@ -691,113 +645,80 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
     }
   }
 
-  function startHeartbeat() {
-    stopHeartbeat();
-    heartbeatTimer = window.setInterval(() => {
-      if (isSocketOpen()) {
-        sendWebSocketMessage({ type: "heartbeat", roomId: currRoomId, userId: selfId.value });
-      }
-    }, heartbeatIntervalMs) as unknown as number;
-  }
-
-  function stopHeartbeat() {
-    if (heartbeatTimer) {
-      clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
-    }
-  }
-
-  function scheduleReconnect() {
-    reconnectAttempts++;
-    if (reconnectAttempts > maxReconnectAttempts) {
-      log.error("call-meeting", "重连尝试次数达到上限，停止重连");
-      connectionState.value = "disconnected";
-      return;
-    }
-    connectionState.value = "reconnecting";
-    const delay = initialReconnectDelayMs * Math.pow(2, reconnectAttempts - 1);
-    log.info("call-meeting", `将在 ${delay}ms 后尝试第 ${reconnectAttempts} 次重连`);
-    setTimeout(() => void initializeWebSocket(), delay);
+  /** 自报的房间成员资料（进 `join` 帧的 user 字段）。资料优先用主窗口带进来的快照。 */
+  function buildSelfJoinUser() {
+    const snapshot = callStore.selfInfo ?? {};
+    const userInfo = userStore.userInfo ?? {};
+    return {
+      userId: selfId.value,
+      name: snapshot.name || userInfo.name || `用户-${selfId.value}`,
+      avatar: snapshot.avatar || userInfo.avatar,
+      muted: isMuted.value,
+      cameraOn: !isVideoOff.value,
+      screenShareOn: false,
+      // 服务端没有主持人概念，客户端自封 host 会导致每个人都显示"主持人"
+      role: "participant"
+    };
   }
 
   // ----------------- 初始化 WebSocket -----------------
   async function initializeWebSocket() {
-    if (reconnectAttempts > maxReconnectAttempts) {
-      log.error("call-meeting", "已超过最大重连次数，停止重连");
-      return;
-    }
-
-    // 每次（含重连）重新取 token：im-live 在握手时验签，用过期 token 会被 401
-    const wsUrl = await buildSignalingUrl(() => userStore.getAccess()).catch(err => {
-      log.error("call-meeting", "获取信令地址失败", err);
-      return null;
-    });
-    if (!wsUrl) {
-      log.error("call-meeting", "缺少登录令牌，无法连接信令服务");
-      scheduleReconnect();
-      return;
-    }
-
     // join 之前必须先有可信身份，否则自报一个空 userId，服务端广播回来的自己就成了"另一个人"
     await resolveSelfId();
 
-    try {
-      socket = new WebSocket(wsUrl);
-    } catch (err) {
-      log.error("call-meeting", "WebSocket 构造失败", err);
-      scheduleReconnect();
-      return;
-    }
-
-    socket.onopen = () => {
-      log.info("call-meeting", "WebSocket 已连接");
-      reconnectAttempts = 0;
-
-      // 资料优先用主窗口带进来的快照（本窗口的 userStore 通常是空的）
-      const snapshot = callStore.selfInfo ?? {};
-      const userInfo = userStore.userInfo ?? {};
-      const currUser = {
-        userId: selfId.value,
-        name: snapshot.name || userInfo.name || `用户-${selfId.value}`,
-        avatar: snapshot.avatar || userInfo.avatar,
-        muted: isMuted.value,
-        cameraOn: !isVideoOff.value,
-        screenShareOn: false,
-        // 服务端没有主持人概念，客户端自封 host 会导致每个人都显示"主持人"
-        role: "participant"
-      };
-      // 本地也进花名册，便于统一渲染
-      participantsMap.value.set(selfId.value, {
-        ...currUser,
-        isLocal: true,
-        connectionState: "connected"
-      } as Participant);
-      participantsMap.value = new Map(participantsMap.value);
-
-      // 声明加入；服务端随后回 mediaSession 触发媒体连接。mediaType 决定通话记录气泡的图标
-      sendWebSocketMessage({
-        type: "join",
-        roomId: currRoomId,
-        userId: currUser.userId,
-        mediaType: "video",
-        user: currUser
-      });
-      // 仅当资料没带进来（名字仍是占位）时才去 auth 兜底补一次
-      void hydrateProfile(selfId.value);
-      startHeartbeat();
-    };
-
-    socket.onmessage = handleServerMessage;
-
-    socket.onclose = ev => {
-      log.warn("call-meeting", "WebSocket 已关闭", ev);
-      stopHeartbeat();
-      scheduleReconnect();
-    };
-
-    socket.onerror = err => {
-      log.error("call-meeting", "WebSocket 错误", err);
-    };
+    // 心跳/重连/取 token/按 type 分发全部收拢进 MeetRoomClient；此处只声明「怎么解读每类消息」。
+    meetClient = new MeetRoomClient({
+      getAccess: () => userStore.getAccess(),
+      roomId: currRoomId,
+      identity: () => selfId.value,
+      profile: () => buildSelfJoinUser(),
+      mediaType: "video",
+      heartbeatMs: heartbeatIntervalMs,
+      reconnect: { maxAttempts: maxReconnectAttempts, initialDelayMs: initialReconnectDelayMs },
+      onReconnecting: (attempt, delay) => {
+        connectionState.value = "reconnecting";
+        log.info("call-meeting", `将在 ${delay}ms 后尝试第 ${attempt} 次重连`);
+      },
+      onReconnectExhausted: () => {
+        connectionState.value = "disconnected";
+        log.error("call-meeting", "重连尝试次数达到上限，停止重连");
+      },
+      handlers: {
+        onOpen: () => {
+          log.info("call-meeting", "WebSocket 已连接");
+          // 本地也进花名册，便于统一渲染（client 已发出 join，此处只补本地状态）
+          participantsMap.value.set(selfId.value, {
+            ...buildSelfJoinUser(),
+            isLocal: true,
+            connectionState: "connected"
+          } as Participant);
+          participantsMap.value = new Map(participantsMap.value);
+          // 仅当资料没带进来（名字仍是占位）时才去 auth 兜底补一次
+          void hydrateProfile(selfId.value);
+        },
+        onJoin: msg => {
+          if (Array.isArray(msg.users)) {
+            for (const u of msg.users) {
+              if (u) handleUserJoin(normalizeServerUser(u));
+            }
+          }
+        },
+        onLeave: msg => handleUserLeave(String(msg.userId)),
+        onUpdate: msg => upsertParticipant(msg.user),
+        onSignal: msg => {
+          messages.value.push({ userId: String(msg.userId), body: msg.body, time: Date.now() });
+          if (activePanel.value !== "chat") unreadCount.value += 1;
+        },
+        // 统一媒体会话：经工厂连接 LiveKit（订阅由 SDK 自动托管）
+        onMediaSession: session => void connectMedia(session),
+        // 服务端心跳 ack，收到即说明连接还活着，无需处理
+        onHeartbeat: () => {},
+        onUnknown: msg => log.debug("call-meeting", "未知 WebSocket 消息", msg),
+        onParseError: err => log.error("call-meeting", "解析 WebSocket 消息失败", err),
+        onError: err => log.error("call-meeting", "WebSocket 错误", err)
+      }
+    });
+    await meetClient.connect();
   }
 
   /**
@@ -864,17 +785,20 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
   // ----------------- 挂断与清理 -----------------
   function teardownMedia() {
     try {
-      rtcProvider?.disconnect();
+      rtcClient?.disconnect();
     } catch (e) {
       log.warn("call-meeting", "关闭媒体连接失败", e);
     } finally {
-      rtcProvider = null;
+      rtcClient = null;
     }
   }
 
   async function handUp() {
     try {
       sendWebSocketMessage({ type: "leave", roomId: currRoomId, userId: selfId.value, reason: CallLeaveReason.HANGUP });
+      // 主动 close：停心跳/重连并关连接，否则 leave 触发的 onclose 会误判为掉线而重连
+      meetClient?.close();
+      meetClient = null;
       teardownMedia();
       try {
         // destroy 强杀（与 1:1 通话窗口同口径）：close() 请求式在异常场景会留幽灵窗口
@@ -917,12 +841,11 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
       log.warn("call-meeting", "卸载前发送离开消息失败", e);
     }
     try {
-      socket?.close();
-      socket = null;
+      meetClient?.close();
+      meetClient = null;
     } catch (e) {
       log.warn("call-meeting", "关闭 WebSocket 失败", e);
     }
-    stopHeartbeat();
     stopElapsedTimer();
     teardownMedia();
     disposeAudio();

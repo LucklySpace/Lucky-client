@@ -15,8 +15,8 @@ import { useChatStore } from "@/store/modules/chat";
 import { useUserStore } from "@/store/modules/user";
 import { useWsClient } from "@/netcore/useWsClient";
 import api from "@/api";
-import type { Participant } from "@/types/env";
 import { logger } from "@/hooks/useLogger";
+import { AudioEnum, useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { storage } from "@/utils/Storage";
 import { resolveCallIdentity } from "@/views/call/services/callIdentity";
 import { CallStateCursor } from "@/views/call/services/callStateCursor";
@@ -41,10 +41,6 @@ interface State {
    * 通话窗口据此自报真实昵称/头像，无需再调 auth 拉一次。
    */
   selfInfo: CallSelfInfo | null;
-  layoutMode: "grid" | "speaker" | "right-list";
-  participants: Participant[];
-  isScreenShared: boolean;
-  hostId: string | undefined;
 }
 
 const CALL_LOADED_EVENT = "call-loaded";
@@ -58,22 +54,33 @@ export interface CallLocalAcceptEvent {
 
 /** call.state 重试/乱序防护游标。必须按 callId 记录，允许多通电话的帧交错到达。 */
 const callStateCursor = new CallStateCursor();
-/** 已为哪通电话弹过来电窗/发过振铃回执（幂等，重复帧不再弹）。 */
-let incomingNotifiedCallId = "";
+const ACTIVE_CALL_STALE_MS = 90_000;
+/** 结束类提示音（挂断/忙线）在主窗口播放——通话窗口 ENDED 后即销毁，播不完。 */
+const alertPlayer = useAudioPlayer();
 
 /**
- * 当前活跃通话（帧归属守卫）：一次只镜像一通电话。
- * 服务端帧按「人」下发而非按「通话」——忙线即拒等场景会收到**别的通话**的帧，
- * 若不做归属判断，外部通话的 ENDED 会把当前通话拆掉。
- * 活跃标记随本通话的帧刷新；长期无帧（ENDED 丢失等）按陈旧让位给新通话。
+ * 一次只镜像一通电话的守卫状态——原本是 5 个散落的模块级 let，现收在一个对象里配 reset()。
+ * 服务端帧按「人」下发而非按「通话」（忙线即拒等场景会收到**别的通话**的帧），故需要这些标记
+ * 做归属/幂等/多端协同：不做判断的话，外部通话的 ENDED 会把当前通话拆掉。
  */
-let activeCallId = "";
-let activeFrameAt = 0;
-const ACTIVE_CALL_STALE_MS = 90_000;
-/** 本机接听了哪通电话（由接听窗通过 Tauri 事件同步给主窗口）。 */
-let acceptedLocallyCallId = "";
-/** 已按「其他设备接听」收尾的通话：后续 ENDED 静默，不再打扰。 */
-let answeredElsewhereCallId = "";
+const guard = {
+  /** 已为哪通电话弹过来电窗/发过振铃回执（幂等，重复帧不再弹）。 */
+  notifiedCallId: "",
+  /** 当前活跃通话（帧归属守卫）+ 其最近一帧时刻；长期无帧（ENDED 丢失等）按陈旧让位给新通话。 */
+  activeCallId: "",
+  activeFrameAt: 0,
+  /** 本机接听了哪通电话（由接听窗通过 Tauri 事件同步给主窗口）。 */
+  acceptedLocallyCallId: "",
+  /** 已按「其他设备接听」收尾的通话：后续 ENDED 静默，不再打扰。 */
+  answeredElsewhereCallId: "",
+  reset() {
+    this.notifiedCallId = "";
+    this.activeCallId = "";
+    this.activeFrameAt = 0;
+    this.acceptedLocallyCallId = "";
+    this.answeredElsewhereCallId = "";
+  }
+};
 
 export const useCallStore = defineStore(StoresEnum.CALL, {
   state: (): State => ({
@@ -81,15 +88,9 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
     state: 0,
     calldata: {},
     roomId: "",
-    selfInfo: null,
-    layoutMode: "grid",
-    participants: [],
-    isScreenShared: false,
-    hostId: undefined
+    selfInfo: null
   }),
   getters: {
-    localParticipant: state => state.participants.find(p => p.isLocal),
-    participantCount: state => state.participants.length,
     getFriendAvatar(): any {
       return this.friendInfo?.avatar;
     }
@@ -106,23 +107,19 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         getWindow(StoresEnum.CALL, false),
         getWindow(StoresEnum.CALLACCEPT, false)
       ]);
-      if (callWindow && (!!activeCallId || (await callWindow.isVisible().catch(() => false)))) {
+      if (callWindow && (!!guard.activeCallId || (await callWindow.isVisible().catch(() => false)))) {
         ElMessage.warning("当前已有通话，请先结束后再拨");
         await showAndFocus(StoresEnum.CALL);
         return;
       }
-      if (incomingWindow && incomingNotifiedCallId) {
+      if (incomingWindow && guard.notifiedCallId) {
         ElMessage.warning("有来电振铃中，请先处理");
         await showAndFocus(StoresEnum.CALLACCEPT);
         return;
       }
       if (callWindow) await destroyWindow(StoresEnum.CALL);
       if (incomingWindow) await destroyWindow(StoresEnum.CALLACCEPT);
-      activeCallId = "";
-      activeFrameAt = 0;
-      incomingNotifiedCallId = "";
-      acceptedLocallyCallId = "";
-      answeredElsewhereCallId = "";
+      guard.reset();
 
       // 单聊
       if (current.chatType === MessageType.SINGLE_MESSAGE.code) {
@@ -133,6 +130,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
           const online = await api.GetOnline({ userId: this.friendInfo.id });
           if (!online) {
             ElMessage.error("对方不在线");
+            alertPlayer.play(AudioEnum.OFFLINE_ALERT); // 对方离线提示音
             return;
           }
 
@@ -196,120 +194,156 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
     /* ---------- 阶段2：镜像服务端权威状态帧 call.state ---------- */
 
     /**
-     * 主窗口对 call.state 的职责：乱序防护、来电唤起（弹接听窗 + 回执振铃）、
-     * ENDED 收敛（关接听窗 + 提示），并把每一帧原样转发给通话窗口——
-     * 通话状态的真相在服务端，本地不再自己推导。
+     * 主窗口镜像服务端权威帧 call.state。真相在服务端，本地只按顺序做：
+     * seq 去重 → 陈旧/孤立防护 → 帧归属（一次只镜像一通电话）→ 来电唤起 / 多端协同 / ENDED 收敛 →
+     * 转发给通话窗口。每一步是一个独立方法，本方法只读作一条流水线。
      */
     async handleCallState(frame: CallStateFrame) {
-      // proto 下行链路把 Java Long 按 proto3 JSON 映射序列化为**字符串**（seq:"1"）。
-      // 这里归一化为 number——曾因 typeof 严检把所有 call.state 帧静默丢弃（被叫不弹窗）。
+      // proto 下行把 Java Long 序列化为字符串（seq:"1"），入口归一为 number（曾因严检把帧全丢）
       if (frame) frame.seq = Number(frame.seq);
       if (!frame?.roomId || !frame?.callId || !Number.isFinite(frame.seq) || frame.seq <= 0) return;
-      // 服务端同 seq 重试与不同通话帧会交错；按 callId 去重，不能用单个“最后 callId”游标。
-      const previousSeq = callStateCursor.lastSeq(frame.callId);
-      if (!callStateCursor.accept(frame.callId, frame.seq)) {
-        logger.debug("call", "丢弃过期 call.state 帧", { callId: frame.callId, seq: frame.seq });
-        // STATE_SYNC 会按原 seq 返回当前快照。主窗口已经处理过它，但新建的通话窗口可能没见过；
-        // 相同 seq 仍转发给子窗口，由子窗口自己的游标决定是否应用。更旧 seq 不转发。
-        if (frame.seq === previousSeq) {
-          await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_CALL_STATE.code, data: frame });
-        }
+
+      const seq = this._classifyFrameSeq(frame);
+      if (seq === "stale") return;
+      if (seq === "resend") {
+        await this._forwardFrame(frame); // 同 seq 重发：主窗口已处理过，只转发给可能没见过的子窗口
         return;
       }
 
       const self = await this._resolveSelfUserId();
       const isCallee = !!self && String(frame.initiatorId ?? "") !== self;
-      const ringingFrame =
+      const ringing =
         frame.sessionState === CallSessionState.INVITING || frame.sessionState === CallSessionState.RINGING;
 
-      // 重连积压可能只剩一帧 ENDED。主窗口没有见过这通电话、也没有任何通话窗口时，
-      // 这是孤立的历史收尾，不应再弹“对方已取消/拒绝”等过期通知。
+      // 诊断入口：帧到达即打点（跨端排障用）。isCallee=false→本机身份解析错；
+      // ageMs 很大→本机时钟与服务端偏差过大，会被下面的陈旧帧防御丢弃（被叫不弹窗）。
+      logger.debug("call", "收到 call.state 帧", {
+        callId: frame.callId,
+        seq: frame.seq,
+        sessionState: frame.sessionState,
+        isCallee,
+        self,
+        initiatorId: frame.initiatorId,
+        ageMs: Number.isFinite(Number(frame.timestamp)) ? Date.now() - Number(frame.timestamp) : undefined
+      });
+
+      if (await this._shouldIgnoreFrame(frame)) return;
+      if (!(await this._claimFrameOwnership(frame, self, isCallee, ringing))) return;
+
+      if (isCallee && ringing) await this._onIncomingCallState(frame, self);
+      await this._reconcileAnsweredElsewhere(frame, isCallee);
+      await this._settleIfEnded(frame, isCallee);
+
+      await this._forwardFrame(frame);
+    },
+
+    /** 转发一帧给通话窗口（若开着），它按帧起停媒体与渲染。 */
+    _forwardFrame(frame: CallStateFrame) {
+      return this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_CALL_STATE.code, data: frame });
+    },
+
+    /**
+     * seq 去重（按 callId，允许多通电话帧交错，不能用单个「最后 callId」游标）：
+     * fresh=新帧正常处理，resend=同 seq 重发（STATE_SYNC 快照）仅转发，stale=更旧 seq 丢弃。
+     */
+    _classifyFrameSeq(frame: CallStateFrame): "fresh" | "resend" | "stale" {
+      const previousSeq = callStateCursor.lastSeq(frame.callId);
+      if (callStateCursor.accept(frame.callId, frame.seq)) return "fresh";
+      logger.debug("call", "丢弃过期 call.state 帧", { callId: frame.callId, seq: frame.seq });
+      return frame.seq === previousSeq ? "resend" : "stale";
+    },
+
+    /**
+     * 两道忽略防御，返回 true=丢弃此帧：
+     * ①孤立 ENDED——重连积压只剩一帧 ENDED、又无本地上下文（没见过这通、也没任何窗口），不再弹过期通知；
+     * ②陈旧帧（>90s）——积压历史帧：旧 INVITING 弹陈旧来电/劫持状态，旧 ENDED 更阴险（同对用户 roomId 相同，
+     *   穿透通话窗 roomId 守卫，拨打瞬间弹「对方忙线中」并关掉新窗）。STATE_SYNC 重发帧 timestamp 新鲜不受影响。
+     */
+    async _shouldIgnoreFrame(frame: CallStateFrame): Promise<boolean> {
       if (
         frame.sessionState === CallSessionState.ENDED &&
-        activeCallId !== frame.callId &&
-        incomingNotifiedCallId !== frame.callId &&
-        answeredElsewhereCallId !== frame.callId
+        guard.activeCallId !== frame.callId &&
+        guard.notifiedCallId !== frame.callId &&
+        guard.answeredElsewhereCallId !== frame.callId
       ) {
         const [callWindow, incomingWindow] = await Promise.all([
           getWindow(StoresEnum.CALL, false),
           getWindow(StoresEnum.CALLACCEPT, false)
         ]);
         if (!callWindow && !incomingWindow) {
-          logger.debug("call", "忽略无本地通话上下文的 ENDED 帧", {
-            callId: frame.callId,
-            reason: frame.endReason
-          });
-          return;
+          logger.debug("call", "忽略无本地通话上下文的 ENDED 帧", { callId: frame.callId, reason: frame.endReason });
+          return true;
         }
       }
-
-      // 陈旧帧防御（**所有帧**）：断线重连后可能收到积压的历史帧（实测一次涌入 8 通旧邀请）。
-      // 超时效的帧只可能属于早已结束的通话：旧 INVITING 会弹陈旧来电窗/劫持状态（「一打就忙线」），
-      // 旧 ENDED 更阴险——同一对用户的 roomId 相同，能穿透通话窗口的 roomId 归属守卫，
-      // 在拨打瞬间弹「对方忙线中」并把刚开的新窗口关掉。STATE_SYNC 重发的帧 timestamp 是新鲜的，不受影响。
-      // 窗口取 90s：容忍常见时钟偏差，仍能拦住积压帧（timestamp 经 proto 链路可能是字符串）。
-      {
-        const frameAt = Number(frame.timestamp);
-        if (Number.isFinite(frameAt) && frameAt > 0 && Date.now() - frameAt > 90_000) {
-          logger.warn("call", "忽略陈旧 call.state 帧", {
-            callId: frame.callId,
-            sessionState: frame.sessionState,
-            ageMs: Date.now() - frameAt
-          });
-          return;
-        }
+      const frameAt = Number(frame.timestamp);
+      if (Number.isFinite(frameAt) && frameAt > 0 && Date.now() - frameAt > 90_000) {
+        logger.warn("call", "忽略陈旧 call.state 帧", {
+          callId: frame.callId,
+          sessionState: frame.sessionState,
+          ageMs: Date.now() - frameAt
+        });
+        return true;
       }
+      return false;
+    },
 
-      // —— 帧归属：一次只镜像一通电话 ——
-      if (activeCallId && frame.callId !== activeCallId) {
-        if (Date.now() - activeFrameAt <= ACTIVE_CALL_STALE_MS) {
-          // 真正是否占线以窗口为准，不能只信可能漏收 ENDED 后残留的 activeCallId。
-          // 否则空闲端收到下一通 INVITING 会主动回 REJECT，表现为“一拨就忙/对面不弹窗”。
-          if (isCallee && ringingFrame) {
+    /**
+     * 帧归属：一次只镜像一通电话（服务端帧按「人」下发，忙线即拒会混入别的通话的帧）。
+     * 返回 false=属于别的通话/已忙线回拒，调用方中止；true=本通话，已刷新活跃标记。
+     */
+    async _claimFrameOwnership(
+      frame: CallStateFrame,
+      self: string,
+      isCallee: boolean,
+      ringing: boolean
+    ): Promise<boolean> {
+      if (guard.activeCallId && frame.callId !== guard.activeCallId) {
+        if (Date.now() - guard.activeFrameAt <= ACTIVE_CALL_STALE_MS) {
+          // 是否占线以窗口为准，不能只信可能漏收 ENDED 后残留的 activeCallId
+          // （否则空闲端收到下一通 INVITING 会主动回 REJECT，「一拨就忙/对面不弹窗」）。
+          if (isCallee && ringing) {
             const [callWindow, incomingWindow] = await Promise.all([
               getWindow(StoresEnum.CALL, false),
               getWindow(StoresEnum.CALLACCEPT, false)
             ]);
             if (callWindow || incomingWindow) {
               this._sendBusyReject(frame, self);
-              return;
+              return false;
             }
             logger.warn("call", "释放无通话窗口的残留 activeCallId", {
-              staleCallId: activeCallId,
+              staleCallId: guard.activeCallId,
               incomingCallId: frame.callId
             });
-            activeCallId = "";
-            incomingNotifiedCallId = "";
+            guard.activeCallId = "";
+            guard.notifiedCallId = "";
           } else {
-            // 其余外部帧（尤其忙线瞬时会话的 ENDED）不能拆掉当前通话。
-            return;
+            return false; // 其余外部帧（尤其忙线瞬时会话的 ENDED）不能拆掉当前通话
           }
         }
-        // 活跃通话长期无帧（ENDED 帧丢失等）：视为已死，让位给新通话
-        activeCallId = "";
+        guard.activeCallId = ""; // 活跃通话长期无帧（ENDED 丢失等）：视为已死，让位
       }
-      if (!activeCallId && frame.sessionState !== CallSessionState.ENDED) {
-        activeCallId = frame.callId;
+      if (!guard.activeCallId && frame.sessionState !== CallSessionState.ENDED) {
+        guard.activeCallId = frame.callId;
       }
-      activeFrameAt = Date.now();
+      guard.activeFrameAt = Date.now();
+      return true;
+    },
 
-      if (isCallee && ringingFrame) {
-        await this._onIncomingCallState(frame, self);
-      }
-
-      // 多端收铃协同（对齐微信）：本机还在振铃、通话却已进入接通链路 → 是其他设备接的，
-      // 收起来电窗并提示；这通电话后续的 ENDED 对本机静默。
-      // 接听窗先通过 Tauri 事件声明“本机接听”，再创建通话窗。仅检查窗口会有竞态：
-      // ESTABLISHING 可能在窗口创建完成前到达，从而误报“已在其他设备接听”。
+    /**
+     * 多端收铃协同（对齐微信）：本机还在振铃、通话却已进入接通链路 → 是其他设备接的，
+     * 收起来电窗并提示；这通后续 ENDED 对本机静默。接听窗先经 Tauri 事件声明「本机接听」再建窗，
+     * 仅检查窗口会有竞态（ESTABLISHING 可能早于窗口创建完成），故三个标记一起判。
+     */
+    async _reconcileAnsweredElsewhere(frame: CallStateFrame, isCallee: boolean) {
       if (
         isCallee &&
         (frame.sessionState === CallSessionState.ESTABLISHING || frame.sessionState === CallSessionState.ACTIVE) &&
-        incomingNotifiedCallId === frame.callId &&
-        acceptedLocallyCallId !== frame.callId &&
-        answeredElsewhereCallId !== frame.callId &&
+        guard.notifiedCallId === frame.callId &&
+        guard.acceptedLocallyCallId !== frame.callId &&
+        guard.answeredElsewhereCallId !== frame.callId &&
         !(await getWindow(StoresEnum.CALL, false))
       ) {
-        answeredElsewhereCallId = frame.callId;
+        guard.answeredElsewhereCallId = frame.callId;
         try {
           await CloseCallAcceptWindow();
         } catch (err) {
@@ -317,31 +351,29 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         }
         ElMessage.info("已在其他设备接听");
       }
+    },
 
-      if (frame.sessionState === CallSessionState.ENDED) {
-        incomingNotifiedCallId = "";
-        activeCallId = "";
-        if (acceptedLocallyCallId === frame.callId) acceptedLocallyCallId = "";
-        try {
-          await CloseCallAcceptWindow();
-        } catch (err) {
-          logger.warn("call", "关闭接听窗口失败", err);
-        }
-        if (answeredElsewhereCallId === frame.callId) {
-          answeredElsewhereCallId = ""; // 其他设备接的那通结束了：本机不打扰
-        } else {
-          this._notifyCallEnded(frame, isCallee);
-        }
-        // 幽灵窗口自愈：ENDED 后通话窗口理应自关（收到转发帧走优雅收尾）；
-        // 若它没收到/没处理（上一轮 bug 的尸体窗口），主窗口延迟兜底强关——
-        // 否则残留窗口会让后续拨打一直被「当前已有通话」拦截。已自关则 no-op。
-        setTimeout(() => {
-          CloseCallWindow().catch(err => logger.debug("call", "ENDED 兜底关窗跳过", err));
-        }, 1500);
+    /** ENDED 收敛：清标记 + 关接听窗 + 用户提示（其他设备接的那通静默）+ 幽灵通话窗兜底强关。 */
+    async _settleIfEnded(frame: CallStateFrame, isCallee: boolean) {
+      if (frame.sessionState !== CallSessionState.ENDED) return;
+      guard.notifiedCallId = "";
+      guard.activeCallId = "";
+      if (guard.acceptedLocallyCallId === frame.callId) guard.acceptedLocallyCallId = "";
+      try {
+        await CloseCallAcceptWindow();
+      } catch (err) {
+        logger.warn("call", "关闭接听窗口失败", err);
       }
-
-      // 本通话的每一帧都转发给通话窗口（若开着）：它按帧起停媒体与渲染
-      await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_CALL_STATE.code, data: frame });
+      if (guard.answeredElsewhereCallId === frame.callId) {
+        guard.answeredElsewhereCallId = ""; // 其他设备接的那通结束了：本机不打扰
+      } else {
+        this._notifyCallEnded(frame, isCallee);
+      }
+      // 幽灵窗口自愈：通话窗理应收到转发帧后自关；尸体窗没自关则延迟兜底强关，
+      // 否则残留窗口会让后续拨打一直被「当前已有通话」拦截。已自关则 no-op。
+      setTimeout(() => {
+        CloseCallWindow().catch(err => logger.debug("call", "ENDED 兜底关窗跳过", err));
+      }, 1500);
     },
 
     /**
@@ -375,9 +407,11 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
     /** 忙线自动回拒：正在通话中收到第二路来电的振铃帧（服务端竞态窗口漏拦时的端上兜底）。 */
     _sendBusyReject(frame: CallStateFrame, self: string) {
       const callerId = String(frame.initiatorId ?? "");
-      if (!callerId || incomingNotifiedCallId === frame.callId) return;
-      incomingNotifiedCallId = frame.callId; // 复用幂等标记：同一通只回拒一次
+      if (!callerId || guard.notifiedCallId === frame.callId) return;
+      guard.notifiedCallId = frame.callId; // 复用幂等标记：同一通只回拒一次
       logger.info("call", "忙线自动回拒第二路来电", { roomId: frame.roomId, caller: callerId });
+      // 呼叫等待提示音：通话中有第二路来电（当前仍自动拒接，接听第二路需 hold 协议+UI）
+      alertPlayer.play(AudioEnum.WAITING_ALERT);
       this._emitCallSignal(CallType.RTC_REJECT.code, self, callerId, {
         initiatorId: callerId,
         callResult: CallResult.REJECTED.code
@@ -386,8 +420,8 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
 
     /** 被叫收到 INVITING/RINGING 帧：弹来电窗（幂等）并回执 709，驱动服务端 INVITING→RINGING。 */
     async _onIncomingCallState(frame: CallStateFrame, self: string) {
-      if (incomingNotifiedCallId === frame.callId) return;
-      incomingNotifiedCallId = frame.callId;
+      if (guard.notifiedCallId === frame.callId) return;
+      guard.notifiedCallId = frame.callId;
 
       const callerId = String(frame.initiatorId ?? "");
       // calldata 保持旧 relay 的形状：接听后通话窗口的既有 handler（连媒体→回 accept）原样复用
@@ -413,19 +447,25 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       this._sendRingingSignal(callerId, selfUserId);
     },
 
-    /** ENDED 帧的用户提示（与旧 relay 各分支的文案对齐；接通正常结束不打扰）。 */
+    /** ENDED 帧的用户反馈：正常结束播挂断音、忙线播忙线音，其余文案对齐旧 relay 各分支。 */
     _notifyCallEnded(frame: CallStateFrame, isCallee: boolean) {
       const reason = frame.endReason;
-      if (reason === CallResult.CANCELED.code && isCallee) {
+      if (reason === CallResult.COMPLETED.code) {
+        alertPlayer.play(AudioEnum.HANGUP_ALERT); // 通话正常结束：挂断提示音（双方）
+      } else if (reason === CallResult.CANCELED.code && isCallee) {
         ElMessage.error("对方已取消");
       } else if (reason === CallResult.REJECTED.code && !isCallee) {
         ElMessage.error("对方已拒绝");
+        alertPlayer.play(AudioEnum.REJECT_ALERT); // 主叫侧：拒接提示音
       } else if (reason === CallResult.NO_ANSWER.code && !isCallee) {
         ElMessage.error("对方无应答");
+        alertPlayer.play(AudioEnum.TIMEOUT_ALERT); // 主叫侧：无人接听提示音
       } else if (reason === CallResult.BUSY.code && !isCallee) {
         ElMessage.error("对方忙线中，请稍后再拨");
+        alertPlayer.play(AudioEnum.BUSY_ALERT); // 主叫侧：忙线提示音
       } else if (reason === CallResult.FAILED.code) {
         ElMessage.error("通话失败");
+        alertPlayer.play(AudioEnum.FAILED_ALERT); // 通话失败提示音
       }
     },
 
@@ -460,9 +500,9 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       const callId = String(event?.callId ?? "");
       if (!callId) return;
       if (event.accepted) {
-        acceptedLocallyCallId = callId;
-      } else if (acceptedLocallyCallId === callId) {
-        acceptedLocallyCallId = "";
+        guard.acceptedLocallyCallId = callId;
+      } else if (guard.acceptedLocallyCallId === callId) {
+        guard.acceptedLocallyCallId = "";
       }
     },
 
@@ -481,11 +521,9 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       } catch (err) {
         logger.warn("call", "关闭接听窗口失败", err);
       }
-      // 被叫拒接：直接往网络发 RTC_REJECT，让主叫立即知道被拒。
-      // 此前只发内部事件（CALL_LOADED_EVENT）给通话窗口——但拒接时通话窗口尚未打开，
-      // 事件无人接收 → 主叫收不到拒接、只能干等振铃超时。
+      // 被叫拒接：直接往网络发 RTC_REJECT，让主叫立即知道被拒（服务端据此下发 ENDED 权威帧）。
+      // 拒接时本机通话窗口尚未打开，故无需再发内部 CALL_LOADED_EVENT。
       await this._sendRejectSignal();
-      await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_REJECT.code, data: this.calldata });
     },
 
     /** 被叫拒接：发 RTC_REJECT（initiatorId=原主叫，供服务端/CDR 视角判定）。 */
@@ -502,11 +540,8 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       });
     },
 
-    /**
-     * 把本人资料快照进 store，随 persist 一起带进通话窗口。
-     * 通话窗口自己的 userStore 是空的，不带过去就只能显示「用户-10001」。
-     */
-    async _resolveSelfUserId(): Promise<string> {
+    /** 解析本人身份（userStore → 登录持久化 → 通话快照，口径见 resolveCallIdentity）。 */
+    async _computeIdentity() {
       const userStore = useUserStore();
       const accessToken = await userStore.getAccess().catch(() => null);
       return resolveCallIdentity({
@@ -514,18 +549,20 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         existing: this.selfInfo,
         persistedUserId: storage.get<string>("userId", ""),
         accessToken
-      }).userId;
+      });
     },
 
+    /** 只读解析本人 userId（不落快照，用于帧处理热路径）。 */
+    async _resolveSelfUserId(): Promise<string> {
+      return (await this._computeIdentity()).userId;
+    },
+
+    /**
+     * 解析并把本人资料快照进 store，随 persist 一起带进通话窗口。
+     * 通话窗口自己的 userStore 是空的，不带过去就只能显示「用户-10001」。
+     */
     async _snapshotSelf() {
-      const userStore = useUserStore();
-      const accessToken = await userStore.getAccess().catch(() => null);
-      const identity = resolveCallIdentity({
-        live: userStore.userInfo,
-        existing: this.selfInfo,
-        persistedUserId: storage.get<string>("userId", ""),
-        accessToken
-      });
+      const identity = await this._computeIdentity();
       if (!identity.userId) {
         logger.warn("call", "无法解析本人 userId，取消创建通话窗口");
       }

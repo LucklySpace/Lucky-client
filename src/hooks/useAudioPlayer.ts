@@ -117,19 +117,51 @@ export function useAudioPlayer() {
 
 /** 枚举及对应音频文件映射，请根据项目实际路径修改 */
 export enum AudioEnum {
-  /** 消息提醒 */
+  /** 新消息提示音（单次） */
   MESSAGE_ALERT = "message_alert",
-  /** 通话提醒 */
+
+  // ——— 通话音效 ———
+  /** 被叫来电铃声（callee，循环） */
   CALL_ALERT = "call_alert",
-  /** 通话挂断提示音 */
-  HAND_UP_ALERT = "handup_alert",
-  /** 正在通话中提醒 */
-  ONCALL_ALERT = "oncall_alert"
+  /** 主叫回铃音（caller，循环，等对方接听时“嘟…嘟…”） */
+  RINGBACK_ALERT = "ringback_alert",
+  /** 接通（单次，上行悦耳提示） */
+  CONNECTED_ALERT = "connected_alert",
+  /** 挂断 / 通话正常结束（单次） */
+  HANGUP_ALERT = "hangup_alert",
+  /** 对方忙线（单次） */
+  BUSY_ALERT = "busy_alert",
+  /** 对方拒接（单次） */
+  REJECT_ALERT = "reject_alert",
+  /** 无人接听 / 振铃超时（单次） */
+  TIMEOUT_ALERT = "timeout_alert",
+  /** 对方离线（单次） */
+  OFFLINE_ALERT = "offline_alert",
+  /** 网络异常（单次） */
+  NETWORK_ALERT = "network_alert",
+  /** 通话失败（单次） */
+  FAILED_ALERT = "failed_alert",
+  /** 通话保持 Hold（循环，柔和） */
+  HOLD_ALERT = "hold_alert",
+  /** 恢复通话（单次，上行） */
+  RESUME_ALERT = "resume_alert",
+  /** 呼叫等待（循环，第二路来电插入提示） */
+  WAITING_ALERT = "waiting_alert"
 }
 
 const audioSrcMap: Record<AudioEnum, string> = {
   [AudioEnum.MESSAGE_ALERT]: "../assets/audio/tip.wav",
   [AudioEnum.CALL_ALERT]: "../assets/audio/call.wav",
-  [AudioEnum.HAND_UP_ALERT]: "../assets/audio/handup.wav",
-  [AudioEnum.ONCALL_ALERT]: "../assets/audio/oncall.wav"
+  [AudioEnum.RINGBACK_ALERT]: "../assets/audio/ringback.wav",
+  [AudioEnum.CONNECTED_ALERT]: "../assets/audio/connected.wav",
+  [AudioEnum.HANGUP_ALERT]: "../assets/audio/handup.wav",
+  [AudioEnum.BUSY_ALERT]: "../assets/audio/busy.wav",
+  [AudioEnum.REJECT_ALERT]: "../assets/audio/reject.wav",
+  [AudioEnum.TIMEOUT_ALERT]: "../assets/audio/timeout.wav",
+  [AudioEnum.OFFLINE_ALERT]: "../assets/audio/offline.wav",
+  [AudioEnum.NETWORK_ALERT]: "../assets/audio/network.wav",
+  [AudioEnum.FAILED_ALERT]: "../assets/audio/failed.wav",
+  [AudioEnum.HOLD_ALERT]: "../assets/audio/hold.wav",
+  [AudioEnum.RESUME_ALERT]: "../assets/audio/resume.wav",
+  [AudioEnum.WAITING_ALERT]: "../assets/audio/waiting.wav"
 };
