@@ -877,9 +877,10 @@ export default function useMeeting(options: { callStore: any; userStore: any }) 
       sendWebSocketMessage({ type: "leave", roomId: currRoomId, userId: selfId.value, reason: CallLeaveReason.HANGUP });
       teardownMedia();
       try {
-        await getCurrentWindow().close();
+        // destroy 强杀（与 1:1 通话窗口同口径）：close() 请求式在异常场景会留幽灵窗口
+        await getCurrentWindow().destroy();
       } catch (e) {
-        log.warn("call-meeting", "关闭窗口失败", e);
+        log.warn("call-meeting", "销毁窗口失败", e);
       }
     } catch (err) {
       log.error("call-meeting", "挂断失败", err);

@@ -5,11 +5,12 @@ import { CallMediaType, CallResult, CallSessionState, CallType, MessageContentTy
 import { emitTo } from "@tauri-apps/api/event";
 import {
   CloseCallAcceptWindow,
+  CloseCallWindow,
   CreateCallAcceptWindow,
   CreateCallWindow,
   waitForWindowReady
 } from "@/windows/call";
-import { getWindow } from "@/windows/utils";
+import { destroyWindow, getWindow, showAndFocus } from "@/windows/utils";
 import { useChatStore } from "@/store/modules/chat";
 import { useUserStore } from "@/store/modules/user";
 import { useWsClient } from "@/netcore/useWsClient";
@@ -99,16 +100,24 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       const current = chatStore.currentChat;
       if (!current) return;
 
-      // 以真实窗口作为本机是否占线的依据。activeCallId 只是下行帧镜像，若上一通的
-      // ENDED 恰好丢失，它可能残留 90 秒并把下一通自己的 INVITING 当成“外部通话”。
+      // 占线判定：真通话（窗口存在且有活跃帧或可见）/ 真来电才拦；
+      // 其余残窗直接销毁继续拨（收尾已全面 destroy 化，这里只是保底自愈）
       const [callWindow, incomingWindow] = await Promise.all([
         getWindow(StoresEnum.CALL, false),
         getWindow(StoresEnum.CALLACCEPT, false)
       ]);
-      if (callWindow || incomingWindow) {
+      if (callWindow && (!!activeCallId || (await callWindow.isVisible().catch(() => false)))) {
         ElMessage.warning("当前已有通话，请先结束后再拨");
+        await showAndFocus(StoresEnum.CALL);
         return;
       }
+      if (incomingWindow && incomingNotifiedCallId) {
+        ElMessage.warning("有来电振铃中，请先处理");
+        await showAndFocus(StoresEnum.CALLACCEPT);
+        return;
+      }
+      if (callWindow) await destroyWindow(StoresEnum.CALL);
+      if (incomingWindow) await destroyWindow(StoresEnum.CALLACCEPT);
       activeCallId = "";
       activeFrameAt = 0;
       incomingNotifiedCallId = "";
@@ -176,91 +185,11 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
     async handleCallMessage(data: any) {
       if (!data || typeof data.type !== "number") return;
 
-      // 阶段2 权威状态帧（server-authored）：不走旧 relay 分支，单独镜像
+      // 通话状态唯一走服务端权威帧 call.state(710)。旧 relay 的 700-708 下行在 authoritative
+      // 模式下不再下发（im-message 的 CallIntentRouter 只把上行意图转状态机、不再 P2P 转发），
+      // 故此处只分发 710；来电弹窗/收尾均由 handleCallState 负责。
       if (data.type === CallType.RTC_CALL_STATE.code) {
         await this.handleCallState(data as CallStateFrame);
-        return;
-      }
-
-      // 仅处理 RTC 相关类型（700 语音与 701 视频同入口；此前从 701 起筛把语音来电漏掉了）
-      if (data.type < CallType.RTC_START_AUDIO_CALL.code || data.type > CallType.RTC_CANDIDATE.code) {
-        return;
-      }
-
-      this.calldata = data;
-
-      // 映射事件处理器（将逻辑拆成小函数，便于维护）
-      const handlers = new Map<number, () => Promise<void>>();
-
-      const onIncomingLegacyCall = async () => {
-        // 后端把通话邀请回显给发送方本人（多端同步用）。主叫本机已经开了通话窗，
-        // 若不识别自己的回显就会又弹一个「来电邀请」窗——两个窗同屏。只有真正的被叫（fromId≠自己）才弹。
-        const self = await this._resolveSelfUserId();
-        if (self && String(data.fromId ?? "") === self) {
-          return;
-        }
-        // 收到通话请求：准备 main call window（隐藏） + 弹出 accept 窗口
-        // 主叫的 userId 以来电报文为准（会话可能还没建），friendInfo.id 是通话链路统一的对端口径
-        this.friendInfo = { ...(chatStore.handleGetChat(data.fromId) ?? {}), id: String(data.fromId ?? "") };
-        // 来电提示窗是独立 WebView，不会继承主窗口的 userStore。开窗前先固化本人身份，
-        // 否则在提示窗点击接听时会把 P2P 房间算成 p2p--<caller>，被 im-live 拒绝入会。
-        const selfUserId = await this._snapshotSelf();
-        if (!selfUserId) {
-          ElMessage.error("无法识别当前用户，不能接听通话");
-          return;
-        }
-        // const mainOk = await this._createAndReadyWindow("正在通话中", "/singlecall", { show: false });
-        // if (!mainOk) {
-        //   logger.warn("主通话窗口创建失败，但仍尝试显示接听窗口");
-        // }
-        try {
-          await CreateCallAcceptWindow();
-        } catch (err) {
-          logger.error("call", "创建接听窗口失败", err);
-        }
-      };
-      // 语音(700)/视频(701) 来电同一处理（桌面端通话窗口统一按视频 UI 渲染）
-      handlers.set(CallType.RTC_START_AUDIO_CALL.code, onIncomingLegacyCall);
-      handlers.set(CallType.RTC_START_VIDEO_CALL.code, onIncomingLegacyCall);
-
-      handlers.set(CallType.RTC_ACCEPT.code, async () => {
-        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_ACCEPT.code, data });
-      });
-
-      handlers.set(CallType.RTC_REJECT.code, async () => {
-        ElMessage.error("对方已拒绝");
-        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_REJECT.code, data });
-      });
-
-      handlers.set(CallType.RTC_FAILED.code, async () => {
-        ElMessage.error("通话失败");
-        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_FAILED.code, data });
-      });
-
-      handlers.set(CallType.RTC_HANGUP.code, async () => {
-        ElMessage.error("对方已挂断");
-        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_HANGUP.code, data });
-      });
-
-      handlers.set(CallType.RTC_CANCEL.code, async () => {
-        ElMessage.error("对方已取消");
-        try {
-          await CloseCallAcceptWindow();
-        } catch (err) {
-          logger.warn("call", "关闭接听窗口失败", err);
-        }
-        await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_CANCEL.code, data });
-      });
-
-      const h = handlers.get(data.type);
-      if (h) {
-        try {
-          await h();
-        } catch (err) {
-          logger.error("call", "通话消息处理失败", err);
-        }
-      } else {
-        logger.debug("call", "未处理的通话类型", data.type);
       }
     },
 
@@ -314,14 +243,19 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         }
       }
 
-      // 陈旧来电防御：断线重连后可能收到积压的历史 INVITING/RINGING（实测一次涌入 8 通旧邀请）。
-      // 服务端振铃至多 35s，超时效的来电帧只可能属于早已结束的通话——直接忽略，
-      // 否则会弹陈旧来电窗/劫持本地状态（表现为之后拨打「一打就忙线」）。
+      // 陈旧帧防御（**所有帧**）：断线重连后可能收到积压的历史帧（实测一次涌入 8 通旧邀请）。
+      // 超时效的帧只可能属于早已结束的通话：旧 INVITING 会弹陈旧来电窗/劫持状态（「一打就忙线」），
+      // 旧 ENDED 更阴险——同一对用户的 roomId 相同，能穿透通话窗口的 roomId 归属守卫，
+      // 在拨打瞬间弹「对方忙线中」并把刚开的新窗口关掉。STATE_SYNC 重发的帧 timestamp 是新鲜的，不受影响。
       // 窗口取 90s：容忍常见时钟偏差，仍能拦住积压帧（timestamp 经 proto 链路可能是字符串）。
-      if (ringingFrame) {
+      {
         const frameAt = Number(frame.timestamp);
         if (Number.isFinite(frameAt) && frameAt > 0 && Date.now() - frameAt > 90_000) {
-          logger.warn("call", "忽略陈旧来电帧", { callId: frame.callId, ageMs: Date.now() - frameAt });
+          logger.warn("call", "忽略陈旧 call.state 帧", {
+            callId: frame.callId,
+            sessionState: frame.sessionState,
+            ageMs: Date.now() - frameAt
+          });
           return;
         }
       }
@@ -337,7 +271,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
               getWindow(StoresEnum.CALLACCEPT, false)
             ]);
             if (callWindow || incomingWindow) {
-              await this._sendBusyReject(frame, self);
+              this._sendBusyReject(frame, self);
               return;
             }
             logger.warn("call", "释放无通话窗口的残留 activeCallId", {
@@ -398,43 +332,56 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         } else {
           this._notifyCallEnded(frame, isCallee);
         }
+        // 幽灵窗口自愈：ENDED 后通话窗口理应自关（收到转发帧走优雅收尾）；
+        // 若它没收到/没处理（上一轮 bug 的尸体窗口），主窗口延迟兜底强关——
+        // 否则残留窗口会让后续拨打一直被「当前已有通话」拦截。已自关则 no-op。
+        setTimeout(() => {
+          CloseCallWindow().catch(err => logger.debug("call", "ENDED 兜底关窗跳过", err));
+        }, 1500);
       }
 
       // 本通话的每一帧都转发给通话窗口（若开着）：它按帧起停媒体与渲染
       await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_CALL_STATE.code, data: frame });
     },
 
+    /**
+     * 统一上行通话信令（VIDEO_MESSAGE 1002 信封）。ringing / reject / busy 等瞬时意图共用同一封装：
+     * requestId 复用 messageTempId 供服务端去重，callMediaType 固定视频，其余语义走 body。尽力而为，失败只告警。
+     */
+    _emitCallSignal(type: number, from: string, toId: string, body?: Record<string, unknown>) {
+      const now = Date.now();
+      const requestId = `call-${type}-${now}-${from}`;
+      try {
+        useWsClient().send({
+          code: MessageType.VIDEO_MESSAGE.code,
+          requestId,
+          deviceType: resolveDeviceType(),
+          data: {
+            fromId: from,
+            toId,
+            type,
+            messageType: MessageType.VIDEO_MESSAGE.code,
+            messageContentType: MessageContentType.CALL_RECORD.code,
+            messageTempId: requestId,
+            messageTime: now,
+            messageBody: { callMediaType: CallMediaType.VIDEO.code, ...(body ?? {}) }
+          }
+        });
+      } catch (err) {
+        logger.warn("call", `发送通话信令失败 type=${type}`, err);
+      }
+    },
+
     /** 忙线自动回拒：正在通话中收到第二路来电的振铃帧（服务端竞态窗口漏拦时的端上兜底）。 */
-    async _sendBusyReject(frame: CallStateFrame, self: string) {
+    _sendBusyReject(frame: CallStateFrame, self: string) {
       const callerId = String(frame.initiatorId ?? "");
       if (!callerId || incomingNotifiedCallId === frame.callId) return;
       incomingNotifiedCallId = frame.callId; // 复用幂等标记：同一通只回拒一次
       logger.info("call", "忙线自动回拒第二路来电", { roomId: frame.roomId, caller: callerId });
-      const now = Date.now();
-      const messageTempId = `call-busy-${now}-${self}`;
-      try {
-        useWsClient().send({
-          code: MessageType.VIDEO_MESSAGE.code,
-          requestId: messageTempId,
-          deviceType: resolveDeviceType(),
-          data: {
-            fromId: self,
-            toId: callerId,
-            type: CallType.RTC_REJECT.code,
-            messageType: MessageType.VIDEO_MESSAGE.code,
-            messageContentType: MessageContentType.CALL_RECORD.code,
-            messageTempId,
-            messageTime: now,
-            messageBody: {
-              callMediaType: CallMediaType.VIDEO.code,
-              initiatorId: callerId,
-              callResult: CallResult.REJECTED.code
-            }
-          }
-        });
-      } catch (err) {
-        logger.warn("call", "忙线回拒发送失败(服务端振铃超时兜底)", err);
-      }
+      this._emitCallSignal(CallType.RTC_REJECT.code, self, callerId, {
+        initiatorId: callerId,
+        callResult: CallResult.REJECTED.code
+      });
     },
 
     /** 被叫收到 INVITING/RINGING 帧：弹来电窗（幂等）并回执 709，驱动服务端 INVITING→RINGING。 */
@@ -463,7 +410,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       } catch (err) {
         logger.error("call", "创建接听窗口失败", err);
       }
-      await this._sendRingingSignal(callerId, selfUserId);
+      this._sendRingingSignal(callerId, selfUserId);
     },
 
     /** ENDED 帧的用户提示（与旧 relay 各分支的文案对齐；接通正常结束不打扰）。 */
@@ -483,31 +430,8 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
     },
 
     /** 振铃回执（709）：告知状态机来电 UI 已弹出，主叫侧可展示「对方振铃中」。尽力而为。 */
-    async _sendRingingSignal(callerId: string, self: string) {
-      const now = Date.now();
-      const messageTempId = `call-${CallType.RTC_RINGING.code}-${now}-${self}`;
-      try {
-        useWsClient().send({
-          code: MessageType.VIDEO_MESSAGE.code,
-          requestId: messageTempId,
-          deviceType: resolveDeviceType(),
-          data: {
-            fromId: self,
-            toId: callerId,
-            type: CallType.RTC_RINGING.code,
-            messageType: MessageType.VIDEO_MESSAGE.code,
-            messageContentType: MessageContentType.CALL_RECORD.code,
-            messageTempId,
-            messageTime: now,
-            messageBody: {
-              callMediaType: CallMediaType.VIDEO.code,
-              initiatorId: callerId
-            }
-          }
-        });
-      } catch (err) {
-        logger.warn("call", "发送振铃回执失败(不影响接听)", err);
-      }
+    _sendRingingSignal(callerId: string, self: string) {
+      this._emitCallSignal(CallType.RTC_RINGING.code, self, callerId, { initiatorId: callerId });
     },
 
     /* ---------- 接受通话（接听按钮） ---------- */
@@ -564,10 +488,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       await this._emitSafe(CALL_LOADED_EVENT, { type: CallType.RTC_REJECT.code, data: this.calldata });
     },
 
-    /**
-     * 被叫拒接：构建并发送 RTC_REJECT 信令（载荷与 lucky-mobile `_buildCallSignal` /
-     * lucky-client single.vue `buildCallPayload` **逐字段对齐**，保证跨端一致）。
-     */
+    /** 被叫拒接：发 RTC_REJECT（initiatorId=原主叫，供服务端/CDR 视角判定）。 */
     async _sendRejectSignal() {
       const self = await this._resolveSelfUserId();
       const caller = String(this.calldata?.fromId ?? "");
@@ -575,33 +496,10 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         logger.warn("call", "拒接缺少 self/caller，跳过网络发送");
         return;
       }
-      const now = Date.now();
-      const messageTempId = `call-${CallType.RTC_REJECT.code}-${now}-${self}`;
-      const payload = {
-        fromId: self,
-        toId: caller,
-        type: CallType.RTC_REJECT.code,
-        messageType: MessageType.VIDEO_MESSAGE.code,
-        messageContentType: MessageContentType.CALL_RECORD.code,
-        messageTempId,
-        messageTime: now,
-        messageBody: {
-          callMediaType: CallMediaType.VIDEO.code,
-          initiatorId: caller, // 被叫拒接：原主叫是对方
-          callResult: CallResult.REJECTED.code
-        }
-      };
-      try {
-        // WS 上行 VIDEO_MESSAGE(1002)，与 single.vue / mobile 一致，不再走 HTTP
-        useWsClient().send({
-          code: MessageType.VIDEO_MESSAGE.code,
-          requestId: messageTempId,
-          deviceType: resolveDeviceType(),
-          data: payload
-        });
-      } catch (err) {
-        logger.error("call", "发送拒接信令失败", err);
-      }
+      this._emitCallSignal(CallType.RTC_REJECT.code, self, caller, {
+        initiatorId: caller,
+        callResult: CallResult.REJECTED.code
+      });
     },
 
     /**

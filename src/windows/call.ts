@@ -2,7 +2,7 @@ import { logger } from "@/hooks/useLogger";
 import { StoresEnum } from "@/constants/index";
 import { listen } from "@tauri-apps/api/event";
 import type { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { closeWindow, createWebviewWindow, showAndFocus } from "@/windows/utils";
+import { createWebviewWindow, destroyWindow, showAndFocus } from "@/windows/utils";
 
 type MaybeWebview = WebviewWindow | null;
 
@@ -33,10 +33,14 @@ export async function CreateCallAcceptWindow(): Promise<MaybeWebview> {
   }
 }
 
-/** 关闭接听窗口（安全包装） */
+/**
+ * 关闭接听窗口。直接 destroy（强杀）：close() 是请求式（走 close-requested 协商），
+ * 页面 JS 挂掉时窗口收不掉，会留下透明的幽灵窗口拦住后续拨号。接听窗没有需要
+ * 协商的收尾（音频随 webview 一起消亡），没有理由不用 destroy。
+ */
 export async function CloseCallAcceptWindow(): Promise<void> {
   try {
-    await closeWindow(StoresEnum.CALLACCEPT);
+    await destroyWindow(StoresEnum.CALLACCEPT);
   } catch (err) {
     logger.warn("call", "关闭接听窗口失败", err);
   }
@@ -76,10 +80,10 @@ export async function CreateCallWindow(
   }
 }
 
-/** 关闭主通话窗口 */
+/** 关闭主通话窗口（destroy 强杀，理由同上；信令/媒体收尾由通话窗口自己在销毁前完成） */
 export async function CloseCallWindow(): Promise<void> {
   try {
-    await closeWindow(StoresEnum.CALL);
+    await destroyWindow(StoresEnum.CALL);
   } catch (err) {
     logger.warn("call", "关闭通话窗口失败", err);
   }

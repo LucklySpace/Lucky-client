@@ -173,8 +173,6 @@ let mediaStarted = false;
 let hasStartedTimer = false;
 let meetSocket: WebSocket | null = null;
 let mediaConnecting: Promise<boolean> | null = null;
-/** 程序主动关窗时放行 tauri://close-requested；用户点系统关闭则先上报取消/挂断。 */
-let closingCallWindow = false;
 
 /** util: 安全调用 video.play() 防止浏览器阻塞 */
 async function safePlayVideo(v?: HTMLVideoElement | null) {
@@ -572,7 +570,6 @@ function markConnected() {
  * （被叫拒接）——服务端只看得到"没人接就散了"，分不出是谁放弃的。
  */
 async function closeCallWindow(reason: CallLeaveReasonValue = CallLeaveReason.HANGUP) {
-  closingCallWindow = true;
   clearRingTimer();
   clearConnectTimer();
   clearStateWatchdog();
@@ -596,10 +593,12 @@ async function closeCallWindow(reason: CallLeaveReasonValue = CallLeaveReason.HA
     meetSocket = null;
   }
   try {
+    // destroy 强杀：close() 是请求式（触发 close-requested 协商），异常场景会留下幽灵窗口；
+    // 信令/媒体收尾在上面已完成，窗口没有理由不立刻消亡
     const w = await getCurrentWindow();
-    await w.close();
+    await w.destroy();
   } catch (err) {
-    log.warn("call", "关闭窗口失败", err);
+    log.warn("call", "销毁窗口失败", err);
   }
 }
 
@@ -840,11 +839,10 @@ onMounted(async () => {
       await handleMessage(e.payload);
     });
 
+    // 原生红点关闭 = 挂断：拦下请求、走与「挂断按钮」同一条控制链路（先上报意图再 destroy）。
+    // 程序侧收尾一律 destroy（不触发 close-requested），此处不会重入，无需防重标志。
     unlistenCloseRequested = await getCurrentWindow().onCloseRequested(async event => {
-      if (closingCallWindow) return;
       event.preventDefault();
-      // macOS/Windows 原生关闭按钮必须与页面“挂断”按钮走同一条控制链路，
-      // 否则服务端会保留 INVITING 会话直到振铃超时，期间双方再次拨号都会被判忙线。
       await handUp();
     });
 
