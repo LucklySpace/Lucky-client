@@ -29,7 +29,7 @@ import type { IMessageEnvelope } from "@/types/ws";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
 
 // Store
-import { useCallStore } from "@/store/modules/call";
+import { CALL_LOCAL_ACCEPT_EVENT, useCallStore, type CallLocalAcceptEvent } from "@/store/modules/call";
 import { useChatStore } from "@/store/modules/chat";
 import { useFriendsStore } from "@/store/modules/friends";
 import { useGroupStore } from "@/store/modules/group";
@@ -267,6 +267,17 @@ class MainManager {
   private constructor() {
     this.subscribeTeardown();
     this.subscribeNotificationClick();
+    this.subscribeCallLocalAccept();
+  }
+
+  /** 接听动作发生在 callaccept WebView；显式同步到主窗口，避免把本机接听误判成其他设备。 */
+  private callLocalAcceptSubscribed = false;
+  private subscribeCallLocalAccept(): void {
+    if (this.callLocalAcceptSubscribed) return;
+    this.callLocalAcceptSubscribed = true;
+    void listen<CallLocalAcceptEvent>(CALL_LOCAL_ACCEPT_EVENT, (event) => {
+      this.stores.call.handleLocalAcceptIntent(event.payload);
+    }).catch(err => this.log.prettyWarn("call", "订阅本机接听状态失败", err));
   }
 
   /** 订阅桌面通知点击（macOS 原生回调 → 显示主窗口并跳转到对应会话）。应用生命周期内一次。 */

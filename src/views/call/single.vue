@@ -74,6 +74,7 @@ v-if="!voiceMode" id="switch-voice" class="control-button" title="切到语音"
 
 <script lang="ts" setup>
 import { resolveDeviceType } from "@/utils/deviceType";
+import { ElMessage } from "element-plus";
 import Avatar from "@/components/Avatar/index.vue";
 import System from "@/components/System/index.vue";
 import { CallLeaveReason, CallMediaType, CallResult, CallSessionState, CallType, ConnectionStatus, MessageContentType, MessageType, StoresEnum, type CallLeaveReasonValue, type CallStateFrame } from "@/constants";
@@ -165,12 +166,15 @@ let timer: number | null = null;
 /** listener cleanup */
 let unlistenCallLoadeds: UnlistenFn | null = null;
 let unlistenCallLoaded: UnlistenFn | null = null;
+let unlistenCloseRequested: UnlistenFn | null = null;
 
 /** 防重入 / 状态锁 */
 let mediaStarted = false;
 let hasStartedTimer = false;
 let meetSocket: WebSocket | null = null;
 let mediaConnecting: Promise<boolean> | null = null;
+/** 程序主动关窗时放行 tauri://close-requested；用户点系统关闭则先上报取消/挂断。 */
+let closingCallWindow = false;
 
 /** util: 安全调用 video.play() 防止浏览器阻塞 */
 async function safePlayVideo(v?: HTMLVideoElement | null) {
@@ -568,6 +572,7 @@ function markConnected() {
  * （被叫拒接）——服务端只看得到"没人接就散了"，分不出是谁放弃的。
  */
 async function closeCallWindow(reason: CallLeaveReasonValue = CallLeaveReason.HANGUP) {
+  closingCallWindow = true;
   clearRingTimer();
   clearConnectTimer();
   clearStateWatchdog();
@@ -624,7 +629,9 @@ async function failed() {
  * （谁赢谁输已由状态机裁决，重复上报只会撞 ended 被拒）。
  */
 async function applyCallState(frame: CallStateFrame) {
-  if (!frame?.callId || typeof frame.seq !== "number") return;
+  // seq 可能以字符串到达（proto 链路 Long→string），主窗口已归一化；这里兜底再归一次
+  if (frame) frame.seq = Number(frame.seq);
+  if (!frame?.callId || !Number.isFinite(frame.seq) || frame.seq <= 0) return;
   // 帧归属：只镜像本窗口这通电话（roomId 由双方身份确定）。忙线即拒等场景主窗口
   // 可能误转外部通话的帧，别的通话的 ENDED 绝不能把本通话拆了。
   if (frame.roomId !== currentRoomId()) return;
@@ -654,6 +661,18 @@ async function applyCallState(frame: CallStateFrame) {
         callPhase.value = "ringing";
       }
       armStateWatchdog();
+      // 先收到 INVITING，证明服务端已经创建权威会话，再加入媒体房间。旧流程在发 701
+      // 之前先 join；join 事件会因会话尚不存在而丢失，关闭窗口后还会留下 35 秒占线。
+      if (!mediaStarted) {
+        mediaStarted = true;
+        const mediaReady = await connectMedia(smallVideoRef.value, mainVideoRef.value);
+        if (!mediaReady) {
+          ElMessage.error("无法连接媒体服务，请稍后重试");
+          callStore.state = ConnectionStatus.ERROR.code;
+          await failed();
+          return;
+        }
+      }
       break;
     case CallSessionState.ESTABLISHING: {
       stopRingbackSafe(); // 对方已接，回铃音停
@@ -662,7 +681,7 @@ async function applyCallState(frame: CallStateFrame) {
       }
       armStateWatchdog();
       if (!mediaStarted) {
-        // 兜底：正常流程两端在发起/接听时已连媒体，这里只补漏（如事件丢失后的恢复）
+        // 被叫以 ESTABLISHING 为媒体启动点；主叫若漏了前置帧也在这里补连。
         mediaStarted = true;
         const mediaReady = await connectMedia(smallVideoRef.value, mainVideoRef.value);
         if (!mediaReady) {
@@ -708,29 +727,38 @@ async function handleMessage(videoMessage: any) {
       await handlers[CallType.RTC_START_VIDEO_CALL.code]();
     },
     [CallType.RTC_START_VIDEO_CALL.code]: async () => {
-      // B 收到 A 的通话请求：加入同一房间（本地小窗、远端主窗），再回接受
+      // B 收到 A 的通话请求：先回接受，再加入媒体房间。这样服务端先进入
+      // ESTABLISHING，不会出现媒体已进房但控制面仍停在 INVITING 的倒挂状态。
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
       callInitiatorId = String(callStore.friendInfo.id); // 被叫：原主叫是对方
+
+      await accept();
+      markConnecting();
 
       if (!mediaStarted) {
         mediaStarted = true;
         const mediaReady = await connectMedia(smallVideoRef.value, mainVideoRef.value);
         if (!mediaReady) {
+          ElMessage.error("无法连接媒体服务，请稍后重试");
           callStore.state = ConnectionStatus.ERROR.code;
           await failed();
           return;
         }
       }
-      await accept();
-
-      // accept → 接通中；真正「已接通」以对端进房的房间事件为准（markConnected）
-      markConnecting();
     },
     [CallType.RTC_ACCEPT.code]: async () => {
-      // A 收到 B 的接受：媒体已在发起时连接（本地小窗、远端主窗），LiveKit 自动订阅对端。
-      // accept → 接通中；真正「已接通」以对端进房的房间事件为准（markConnected）。
+      // 旧 relay 兼容路径：若没有 call.state 帧启动媒体，在收到 ACCEPT 后补连。
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
       markConnecting();
+      if (!mediaStarted) {
+        mediaStarted = true;
+        const mediaReady = await connectMedia(smallVideoRef.value, mainVideoRef.value);
+        if (!mediaReady) {
+          ElMessage.error("无法连接媒体服务，请稍后重试");
+          callStore.state = ConnectionStatus.ERROR.code;
+          await failed();
+        }
+      }
     },
     [CallType.RTC_REJECT.code]: async () => {
       // 我是主叫，对方拒接：带 reject 离开，会话里留下"对方已拒绝"
@@ -798,18 +826,9 @@ onMounted(async () => {
   // 注册两个监听（call-loadeds 由主窗口发起用来触发推流并发送 call 请求）
   try {
     unlistenCallLoadeds = await listen("call-loadeds", async () => {
-      // 进入连接流程（A 发起）：先加入房间连接媒体（本地小窗、远端主窗），再向对端发起
+      // A 发起：先发 701 创建权威会话；收到 INVITING 后 applyCallState 再启动媒体。
+      // 这保证控制面先于媒体面，避免 join 事件落在会话创建之前。
       callStore.state = ConnectionStatus.CONNECTING.code;
-
-      if (!mediaStarted) {
-        mediaStarted = true;
-        const mediaReady = await connectMedia(smallVideoRef.value, mainVideoRef.value);
-        if (!mediaReady) {
-          callStore.state = ConnectionStatus.ERROR.code;
-          await closeCallWindow();
-          return;
-        }
-      }
       await call();
       // 主叫回铃音（对方接受或收尾即停）；发起后启动振铃超时兜底（权威模式下首帧会撤掉）
       startRingback();
@@ -819,6 +838,14 @@ onMounted(async () => {
     unlistenCallLoaded = await listen("call-loaded", async e => {
       // 处理接收消息
       await handleMessage(e.payload);
+    });
+
+    unlistenCloseRequested = await getCurrentWindow().onCloseRequested(async event => {
+      if (closingCallWindow) return;
+      event.preventDefault();
+      // macOS/Windows 原生关闭按钮必须与页面“挂断”按钮走同一条控制链路，
+      // 否则服务端会保留 INVITING 会话直到振铃超时，期间双方再次拨号都会被判忙线。
+      await handUp();
     });
 
     // 标记窗口已准备好（主窗口会等待这个事件）
@@ -841,6 +868,10 @@ onBeforeUnmount(async () => {
     if (unlistenCallLoaded) {
       await unlistenCallLoaded();
       unlistenCallLoaded = null;
+    }
+    if (unlistenCloseRequested) {
+      await unlistenCloseRequested();
+      unlistenCloseRequested = null;
     }
   } catch (err) {
     log.warn("call", "取消事件监听失败", err);

@@ -47,11 +47,13 @@ const typing = computed(() => route.path === "/message" && chatStore.getCurrentT
   line-height: 1.3;
   font-size: 18px;
   font-weight: bolder;
+  padding-left: 10px;
 }
 
 .typing {
   line-height: 1.2;
   font-size: 12px;
   color: #07c160;
+  padding-left: 10px;
 }
 </style>

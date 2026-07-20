@@ -49,6 +49,7 @@ export interface CallStateFrame {
     type: number;           // 固定 710
     roomId: string;
     callId: string;         // 本通电话唯一实例 id；seq 乱序防护按 callId 为单位
+    /** callId 内单调递增，旧帧直接丢弃。注意 proto 下行链路会把 Long 序列化为字符串，入口须 Number() 归一 */
     seq: number;            // callId 内单调递增，旧帧直接丢弃
     sessionState: CallSessionStateValue;
     participants?: { userId: string; state: string }[];
