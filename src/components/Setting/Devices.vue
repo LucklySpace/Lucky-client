@@ -121,7 +121,7 @@ import { logger } from "@/hooks/useLogger";
 
 <style lang="scss" scoped>
   .devices {
-    padding: 8px 4px;
+    padding: 26px;
   }
 
   .devices__head {

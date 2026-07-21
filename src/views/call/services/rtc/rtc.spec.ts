@@ -1,15 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { buildP2PRoomId } from "./index";
+import { newP2PRoomId } from "./index";
 
-// 与后端 MessageServiceImpl.p2pRoomId 逐字一致：p2p-<两 id 字典序升序>
-describe("buildP2PRoomId 确定性 + 后端对齐", () => {
-  it("两个方向得到同一房间", () => {
-    expect(buildP2PRoomId("10002", "10001")).toBe("p2p-10001-10002");
-    expect(buildP2PRoomId("10001", "10002")).toBe("p2p-10001-10002");
+// 房间号=call-p2p-<media>-<uuid>（自描述+不编码 userId）；前缀须与后端 Constants.P2P_ROOM_PREFIX 一致
+describe("newP2PRoomId 自描述房间号", () => {
+  it("带 call-p2p-<media>- 前缀、每次唯一、媒体类型可读", () => {
+    const a = newP2PRoomId("video");
+    const b = newP2PRoomId("video");
+    expect(a.startsWith("call-p2p-video-")).toBe(true);
+    expect(newP2PRoomId("voice").startsWith("call-p2p-voice-")).toBe(true);
+    expect(a).not.toBe(b);
   });
 
-  it("数字与字符串入参一致", () => {
-    expect(buildP2PRoomId(10001, 10002)).toBe(buildP2PRoomId("10001", "10002"));
+  it("不含参与者 userId（不可被第三方从房间号反推）", () => {
+    const room = newP2PRoomId("video");
+    expect(room).not.toContain("10001");
+    expect(room.length).toBeGreaterThan("call-p2p-video-".length);
   });
 });

@@ -8,7 +8,7 @@ import { useWsClient } from "@/netcore/useWsClient";
 import { useCallStore } from "@/store/modules/call";
 import { useUserStore } from "@/store/modules/user";
 import { resolveP2PEndAction } from "@/views/call/services/callTermination";
-import { buildP2PRoomId, type RtcConnectionState } from "@/views/call/services/rtc";
+import type { RtcConnectionState } from "@/views/call/services/rtc";
 import { LiveKitRoomClient } from "@/views/call/services/LiveKitRoom";
 import { MeetRoomClient } from "@/views/call/services/meetRoom";
 import type { UnlistenFn } from "@tauri-apps/api/event";
@@ -183,16 +183,16 @@ export function useSingleCall() {
     });
   }
 
-  /** 自己的真实 userId。通话窗是独立 Tauri 窗口、其 userStore 未 hydrate（userId 为空），
-   *  直接用会把房间号/ fromId 算成 `p2p--<对端>`（两端各算各的、进不到同一房间 → peak=1、没画面）。
-   *  真实 id 优先取本窗口已水合状态，其次取登录持久化，最后才回退通话快照。 */
+  /** 自己的真实 userId（用于 /live 入房 identity 与信令 fromId；房间号已改为不透明 uuid、不再由此推算）。
+   *  通话窗是独立 Tauri 窗口、其 userStore 未 hydrate（userId 为空），空 id 会让 fromId 错、连不到一起；
+   *  故优先取本窗口已水合状态，其次登录持久化，最后回退通话快照。 */
   function selfUserId(): string {
     return String(userStore.userId || storage.get<string>("userId", "") || callStore.selfInfo?.userId || "");
   }
 
-  /** 1:1 确定性房间号（与后端 p2pRoomId 同口径）。 */
+  /** 当前通话房间号：不透明 uuid，主叫发起时生成并存 store、被叫从 INVITING 帧存 store（跨窗口经持久化共享）。 */
   function currentRoomId() {
-    return buildP2PRoomId(selfUserId(), callStore.friendInfo.id);
+    return String(callStore.roomId ?? "");
   }
 
   /**
@@ -257,8 +257,8 @@ export function useSingleCall() {
             role: "participant"
           };
         },
-        // 决定通话记录气泡显示摄像机还是听筒（目前 1:1 只有视频通话）
-        mediaType: "video",
+        // 决定通话记录气泡显示摄像机还是听筒
+        mediaType: voiceMode.value ? "voice" : "video",
         handlers: {
           onJoin: markConnectedIfPeerPresent,
           onUpdate: markConnectedIfPeerPresent,
@@ -337,17 +337,18 @@ export function useSingleCall() {
       messageTempId: `call-${type}-${now}-${fromId}`,
       messageTime: now,
       messageBody: {
-        callMediaType: CallMediaType.VIDEO.code,
+        callMediaType: voiceMode.value ? CallMediaType.VOICE.code : CallMediaType.VIDEO.code,
         initiatorId: callInitiatorId || fromId,
         ...(opts?.callResult != null ? { callResult: opts.callResult } : {})
       }
     };
   }
 
-  /** 发起（A -> B） */
+  /** 发起（A -> B）：按选择的类型发 700(语音)/701(视频)，后端据此定会话 mediaType。 */
   async function call() {
     callInitiatorId = selfUserId(); // 主叫是自己
-    await sendCallMessage(buildCallPayload(CallType.RTC_START_VIDEO_CALL.code));
+    const type = voiceMode.value ? CallType.RTC_START_AUDIO_CALL.code : CallType.RTC_START_VIDEO_CALL.code;
+    await sendCallMessage(buildCallPayload(type));
   }
 
   /** 接受（B -> A） */
@@ -430,7 +431,6 @@ export function useSingleCall() {
     closePromise = (async () => {
       clearStateWatchdog();
       stopRingbackSafe();
-      try { stopLoop(AudioEnum.HOLD_ALERT); } catch { /* noop */ }
       callStore.state = ConnectionStatus.CANCELLED.code;
       try {
         rtcClient?.disconnect();
@@ -600,6 +600,11 @@ export function useSingleCall() {
       // 控制面仍停在 INVITING 的倒挂），再加入媒体房间；此后 UI 全由权威帧驱动。
       callStore.friendInfo.id = videoMessage.data.fromId ?? callStore.friendInfo.id;
       callInitiatorId = String(callStore.friendInfo.id); // 被叫：原主叫是对方
+      // 被叫按主叫选的媒体类型初始化（calldata.mediaType 来自 INVITING 帧；权威帧后续也会兜底切换）
+      if (videoMessage.data?.mediaType === "voice") {
+        voiceMode.value = true;
+        cameraEnabled.value = false;
+      }
       callPhase.value = "connecting";
       stopRingbackSafe();
       await accept();
@@ -619,12 +624,6 @@ export function useSingleCall() {
       cameraEnabled.value = false;
       void rtcClient?.setCameraEnabled(false).catch(err => log.warn("call", "语音模式关摄像头失败", err));
     }
-  }
-
-  /** 发起「切到语音」（712）：只发意图，本地状态等权威帧统一切换（对端同步降级）。 */
-  async function switchToVoice() {
-    if (voiceMode.value) return;
-    await sendCallMessage(buildCallPayload(CallType.RTC_SWITCH_TO_VOICE.code));
   }
 
   /** 控制摄像头 听筒 麦克风  */
@@ -658,46 +657,17 @@ export function useSingleCall() {
     }
   }
 
-  /**
-   * 通话保持（客户端本地）：静音本端音视频 + 循环播放保持音，恢复时还原并播恢复音。
-   * 说明：当前无 hold 协议，**不通知对端**——对端仅表现为你静音/无画面。将来加信令可让对端显示「对方保持中」。
-   */
-  const onHold = ref(false);
-  let micBeforeHold = true;
-  let camBeforeHold = true;
-  function toggleHold() {
-    if (!callEstablished.value) return;
-    if (!onHold.value) {
-      onHold.value = true;
-      micBeforeHold = microphoneEnabled.value;
-      camBeforeHold = cameraEnabled.value;
-      if (microphoneEnabled.value) toggleMicrophone();
-      if (!voiceMode.value && cameraEnabled.value) toggleCamera();
-      try {
-        playLoop(AudioEnum.HOLD_ALERT);
-      } catch {
-        /* noop */
-      }
-    } else {
-      onHold.value = false;
-      try {
-        stopLoop(AudioEnum.HOLD_ALERT);
-      } catch {
-        /* noop */
-      }
-      if (micBeforeHold && !microphoneEnabled.value) toggleMicrophone();
-      if (!voiceMode.value && camBeforeHold && !cameraEnabled.value) toggleCamera();
-      playAlert(AudioEnum.RESUME_ALERT);
-    }
-  }
-
   /** init: 注册监听并发送 call-ready */
   onMounted(async () => {
     // 注册两个监听（call-loadeds 由主窗口发起用来触发推流并发送 call 请求）
     try {
-      unlistenCallLoadeds = await listen("call-loadeds", async () => {
-        // A 发起：先发 701 创建权威会话；收到 INVITING 后 applyCallState 再启动媒体。
-        // 这保证控制面先于媒体面，避免 join 事件落在会话创建之前。
+      unlistenCallLoadeds = await listen("call-loadeds", async e => {
+        // A 发起：主叫在工具栏选了「语音/视频」，语音(type=700)则本地先进语音模式（不开摄像头）。
+        // 先发 700/701 创建权威会话；收到 INVITING 后 applyCallState 再启动媒体（控制面先于媒体面）。
+        if ((e.payload as { type?: number } | null)?.type === CallType.RTC_START_AUDIO_CALL.code) {
+          voiceMode.value = true;
+          cameraEnabled.value = false;
+        }
         callStore.state = ConnectionStatus.CONNECTING.code;
         await call();
         // 回铃音改由首个 INVITING/RINGING 权威帧触发（见 applyCallState），不在拨出瞬间起。
@@ -748,7 +718,6 @@ export function useSingleCall() {
     // 停止计时器并释放媒体
     clearStateWatchdog();
     stopRingbackSafe();
-    try { stopLoop(AudioEnum.HOLD_ALERT); } catch { /* noop */ }
     stopTimer();
     try {
       rtcClient?.disconnect();
@@ -784,9 +753,6 @@ export function useSingleCall() {
     toggleMicrophone,
     toggleSpeaker,
     toggleCamera,
-    switchToVoice,
-    onHold,
-    toggleHold,
     handUp
   };
 }

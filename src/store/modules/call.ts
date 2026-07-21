@@ -20,6 +20,7 @@ import { AudioEnum, useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { storage } from "@/utils/Storage";
 import { resolveCallIdentity } from "@/views/call/services/callIdentity";
 import { CallStateCursor } from "@/views/call/services/callStateCursor";
+import { newGroupRoomId, newP2PRoomId } from "@/views/call/services/rtc";
 
 const chatStore = useChatStore();
 
@@ -97,7 +98,7 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
   },
   actions: {
     /* ---------- 发起通话 ---------- */
-    async handleCreateCallMessage() {
+    async handleCreateCallMessage(mediaType: "video" | "voice" = "video") {
       const current = chatStore.currentChat;
       if (!current) return;
 
@@ -126,6 +127,9 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
         // 对端 userId 在会话对象里是 toId；friendInfo.id 是通话链路自己的口径（single/accept 都读它），
         // 这里显式补齐，别指望会话对象上恰好挂着一个 id 字段（Chats 里根本没有）。
         this.friendInfo = { ...current, id: String(current.toId ?? "") };
+        // 主叫生成自描述房间号（call-p2p-<media>-<uuid>），随 START 上行、并经持久化传给通话窗口；
+        // 被叫从 INVITING 帧回读（见 _onIncomingCallState）。不再两端各自按 userId 推算。
+        this.roomId = newP2PRoomId(mediaType);
         try {
           const online = await api.GetOnline({ userId: this.friendInfo.id });
           if (!online) {
@@ -140,8 +144,11 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
             return;
           }
 
-          // 告知子窗口初始加载类型
-          await this._emitSafe(CALL_LOADEDS_EVENT, { type: CallType.RTC_START_VIDEO_CALL.code, data: "" });
+          // 告知子窗口初始加载类型（语音=700/视频=701），data 带 mediaType 供窗口初始化 UI
+          await this._emitSafe(CALL_LOADEDS_EVENT, {
+            type: mediaType === "voice" ? CallType.RTC_START_AUDIO_CALL.code : CallType.RTC_START_VIDEO_CALL.code,
+            data: mediaType
+          });
         } catch (err) {
           logger.error("call", "检查在线状态失败", err);
           ElMessage.error("无法检查在线状态");
@@ -161,7 +168,8 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
           ElMessage.error("群信息缺失，无法发起群通话");
           return;
         }
-        this.roomId = groupId;
+        // 群房间号 call-group-<groupId>-<uuid>：自描述（看名即知群聊及所属群）+ 每通唯一；能否入会由服务端按群成员校验
+        this.roomId = newGroupRoomId(groupId);
         // group call: 隐藏/传参按需要
         const ok = await this._createAndReadyWindow(
           "正在通话中",
@@ -424,6 +432,8 @@ export const useCallStore = defineStore(StoresEnum.CALL, {
       guard.notifiedCallId = frame.callId;
 
       const callerId = String(frame.initiatorId ?? "");
+      // 被叫从 INVITING 帧回读不透明房间号（主叫生成），入房/帧归属都用它，不再按 userId 推算
+      this.roomId = frame.roomId;
       // calldata 保持旧 relay 的形状：接听后通话窗口的既有 handler（连媒体→回 accept）原样复用
       this.calldata = {
         fromId: callerId,

@@ -72,9 +72,24 @@ v-if="!isInputDisabled" :closeOnClickModal="true" :popperStyle="{ minWidth: '90p
         </el-popover>
       </div>
 
-      <!-- 视频通话 -->
-      <div :title="$t('business.call.invite')" :class="['icon-box', { disabled: isInputDisabled }]" @click="handleCall">
-        <i class="iconfont icon-shipin1"></i>
+      <!-- 音视频通话（带下拉：点图标=视频通话，点小三角选视频/语音，逻辑同截图按钮） -->
+      <div :class="['icon-box', { disabled: isInputDisabled }]">
+        <i :title="$t('business.call.invite')" class="iconfont icon-shipin1" @click="handleCall('video')"></i>
+        <el-popover
+v-if="!isInputDisabled" :closeOnClickModal="true" :popperStyle="{ minWidth: '90px' }"
+          :showArrow="true" placement="top" trigger="click" width="90">
+          <el-row :gutter="5" align="middle" justify="center" style="margin-bottom: 8px" type="flex">
+            <el-button link size="default" @click="handleCall('video')">{{ $t("business.call.video") }}</el-button>
+          </el-row>
+          <el-row :gutter="5" align="middle" justify="center" type="flex">
+            <el-button link size="default" @click="handleCall('voice')">{{ $t("business.call.voice") }}</el-button>
+          </el-row>
+          <template #reference>
+            <el-icon :size="15" style="margin-left: 2px">
+              <ArrowDown />
+            </el-icon>
+          </template>
+        </el-popover>
       </div>
 
       <!-- 文件 -->
@@ -519,9 +534,9 @@ const handleRecord = () => {
   if (isInputDisabled.value) return;
   chatStore.handleShowRecord?.();
 };
-const handleCall = () => {
+const handleCall = (mediaType: "video" | "voice" = "video") => {
   if (isInputDisabled.value) return;
-  callStore.handleCreateCallMessage?.();
+  callStore.handleCreateCallMessage?.(mediaType);
 };
 const toggleHistoryDialog = () => {
   historyDialogVisible.value = !historyDialogVisible.value;

@@ -274,4 +274,4 @@ function isScreenShare(publication: any, track?: any): boolean {
   const source = publication?.source ?? track?.source;
   return typeof source === "string" && source.toLowerCase().includes("screen");
 }
-// 注：1:1 房间号统一用 rtc/types 的 buildP2PRoomId（与后端 p2pRoomId 同口径），此处不再重复定义。
+// 注：1:1 房间号由主叫用 rtc/types 的 newP2PRoomId 生成（不透明 uuid），此处不重复定义。

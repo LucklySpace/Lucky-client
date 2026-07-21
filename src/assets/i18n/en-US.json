@@ -834,7 +834,10 @@
         "newMessagesShort": "New message ({count})"
       },
       "call": {
-        "invite": "invites you to a video call"
+        "invite": "invites you to a video call",
+        "inviteVoice": "invites you to a voice call",
+        "video": "Video call",
+        "voice": "Voice call"
       }
     },
     "shortcut": {

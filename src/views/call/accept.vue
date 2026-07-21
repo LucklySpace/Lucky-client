@@ -13,7 +13,9 @@
         <div class="username">
           {{ callStore.friendInfo.name }}
         </div>
-        <div class="invitation">邀请您进行视频通话</div>
+        <div class="invitation">
+          {{ $t(callStore.calldata?.mediaType === "voice" ? "business.call.inviteVoice" : "business.call.invite") }}
+        </div>
       </div>
     </div>
     <!-- 下行：按钮组 -->

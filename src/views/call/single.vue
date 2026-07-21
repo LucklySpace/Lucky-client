@@ -55,18 +55,6 @@ v-if="!voiceMode" id="camera" :class="{ active: !cameraEnabled, 'with-slash': !c
           class="control-button" @click="toggleCamera">
           <i class="iconfont icon-shexiangtou_shiti"></i>
         </button>
-        <!-- 切到语音（对齐微信）：双方同步降级，仅视频模式可见 -->
-        <button
-v-if="!voiceMode" id="switch-voice" class="control-button" title="切到语音"
-          @click="switchToVoice">
-          <i class="iconfont icon-dianhua"></i>
-        </button>
-        <!-- 通话保持 / 恢复（接通后可用） -->
-        <button
-v-if="callEstablished" id="hold" :class="{ active: onHold }" class="control-button hold-btn"
-          :title="onHold ? '恢复通话' : '通话保持'" @click="toggleHold">
-          {{ onHold ? "▶" : "⏸" }}
-        </button>
       </div>
       <div class="hang-up-button">
         <!-- 挂断 -->
@@ -103,9 +91,6 @@ const {
   toggleMicrophone,
   toggleSpeaker,
   toggleCamera,
-  switchToVoice,
-  onHold,
-  toggleHold,
   handUp
 } = useSingleCall();
 </script>
@@ -255,11 +240,6 @@ const {
         &.active {
           background: rgba(255, 255, 255, 0.06);
           color: #fff;
-        }
-
-        &.hold-btn {
-          font-size: 22px;
-          line-height: 1;
         }
       }
     }

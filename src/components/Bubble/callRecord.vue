@@ -61,8 +61,11 @@ const text = computed(() => {
   }
 });
 
-/** 回拨：只有单聊记录能一键重拨（群通话得回到群里发起）。 */
-const canRedial = computed(() => String(body.value.roomId ?? "").startsWith("p2p-"));
+/** 回拨：只有单聊记录能一键重拨（群通话得回到群里发起）。兼容历史 p2p-<ids> 与新版 call-p2p-<uuid>。 */
+const canRedial = computed(() => {
+  const roomId = String(body.value.roomId ?? "");
+  return roomId.startsWith("call-p2p-") || roomId.startsWith("p2p-");
+});
 
 function formatDuration(seconds: number) {
   const s = Math.max(0, Math.floor(seconds));

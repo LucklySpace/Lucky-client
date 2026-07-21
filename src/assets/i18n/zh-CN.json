@@ -834,7 +834,10 @@
         "newMessagesShort": "新消息 ({count})"
       },
       "call": {
-        "invite": "邀请您进行视频通话"
+        "invite": "邀请您进行视频通话",
+        "inviteVoice": "邀请您进行语音通话",
+        "video": "视频通话",
+        "voice": "语音通话"
       }
     },
     "shortcut": {

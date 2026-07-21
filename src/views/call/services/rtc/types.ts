@@ -21,7 +21,23 @@ export interface MediaSession {
 
 export type RtcConnectionState = "connected" | "reconnecting" | "disconnected";
 
-/** 1:1 通话确定性房间号。须与后端 MessageServiceImpl.p2pRoomId 逐字一致。 */
-export function buildP2PRoomId(userA: string | number, userB: string | number): string {
-  return `p2p-${[String(userA), String(userB)].sort().join("-")}`;
+/**
+ * 新建 1:1 通话房间号：{@code call-p2p-<video|voice>-<uuid>}——自描述（看名即知私聊+视频/语音），uuid 不编码 userId。
+ * 由主叫生成一次，被叫从 INVITING 帧回读；入会鉴权改由服务端按会话参与者判定。
+ * 前缀须与后端 {@code Constants.P2P_ROOM_PREFIX} 逐字一致；媒体类型仅作可读标签。
+ */
+export function newP2PRoomId(mediaType: "video" | "voice"): string {
+  return `call-p2p-${mediaType}-${randomToken()}`;
+}
+
+/**
+ * 新建群通话房间号：{@code call-group-<groupId>-<uuid>}——自描述（看名即知群聊及所属群），uuid 保证每通唯一。
+ * 房间号只用于定位；能否入会由服务端按群成员身份校验。前缀须与后端 {@code Constants.GROUP_ROOM_PREFIX} 一致。
+ */
+export function newGroupRoomId(groupId: string | number): string {
+  return `call-group-${groupId}-${randomToken()}`;
+}
+
+function randomToken(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
