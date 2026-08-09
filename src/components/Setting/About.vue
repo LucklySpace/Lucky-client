@@ -12,7 +12,7 @@
     <div class="form-row">
       <div class="row-label">&nbsp;</div>
       <div class="row-control">
-        <el-button type="primary" @click="handleCheckUpdate">
+        <el-button type="primary" :loading="checking" :disabled="checking || installing" @click="handleCheckUpdate">
           {{ $t("pages.settings.about.checkUpdate") }}
         </el-button>
       </div>
@@ -54,7 +54,7 @@
         <el-button @click="showUpdateDialog = false">
           {{ $t("common.actions.cancel") }}
         </el-button>
-        <el-button type="primary" @click="handleDownloadUpdate">
+        <el-button type="primary" :loading="installing" :disabled="installing" @click="handleDownloadUpdate">
           {{ $t("pages.settings.about.update.download") }}
         </el-button>
       </span>
@@ -80,7 +80,7 @@ import { useI18n } from "vue-i18n";
   // 当前应用版本
   const version = ref(appVersion);
   // 从 hook 中获取检查、下载和更新信息
-  const { checkForUpdates, downloadAndInstall, updateInfo } = useUpdate();
+  const { checkForUpdates, downloadAndInstall, updateInfo, checking, installing } = useUpdate();
 
   // 控制弹窗显示
   const showUpdateDialog = ref(false);
@@ -90,12 +90,14 @@ import { useI18n } from "vue-i18n";
    */
   const handleCheckUpdate = async () => {
     ElMessage.info(t("pages.settings.about.update.checking"));
-    const hasUpdate = await checkForUpdates();
-    if (hasUpdate && updateInfo.value) {
+    const result = await checkForUpdates();
+    if (result === "available" && updateInfo.value) {
       // 有可用更新，打开弹窗
       showUpdateDialog.value = true;
-    } else {
+    } else if (result === "latest") {
       ElMessage.success(t("pages.settings.about.update.noUpdate"));
+    } else {
+      ElMessage.error(t("pages.settings.about.update.checkFailed"));
     }
   };
 
@@ -105,7 +107,11 @@ import { useI18n } from "vue-i18n";
   const handleDownloadUpdate = async () => {
     if (!updateInfo.value) return;
     ElMessage.info(t("pages.settings.about.update.downloading"));
-    await downloadAndInstall(true);
+    try {
+      await downloadAndInstall(true);
+    } catch {
+      ElMessage.error(t("pages.settings.about.update.installFailed"));
+    }
   };
 
   /**

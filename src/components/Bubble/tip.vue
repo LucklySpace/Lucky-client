@@ -10,7 +10,7 @@
 <script lang="ts" setup>
 import { Events, MessageContentType } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
-import { RECALL_WINDOW_MS } from "@/hooks/useMessageActions";
+import { getRecallWindowMs } from "@/hooks/useMessageActions";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
@@ -34,6 +34,13 @@ const displayText = computed(() => {
     const name = props.message?.name ?? "";
     return t("components.bubble.tip.recall.user", { name });
   }
+  // 实时位置共享信令(301)：body 是 {sessionId,status}，桌面端只提示、不参与共享（发起/查看在移动端）
+  if (props.message?.messageContentType === MessageContentType.LOCATION_SHARE.code) {
+    const status = props.message?.messageBody?.status;
+    return status === "end"
+      ? t("components.bubble.tip.locationShare.end")
+      : t("components.bubble.tip.locationShare.start");
+  }
   // 群操作消息体是 description（"X 将 Y 取消管理员"）；普通 TIP 是 text。后续可按 operationType 本地化。
   const desc = props.message?.messageBody?.description;
   if (typeof desc === "string" && desc) return desc;
@@ -47,7 +54,7 @@ const canReedit = computed(() => {
   const reeditText = props.message?.messageBody?.reeditText;
   if (typeof reeditText !== "string" || reeditText.length === 0) return false;
   const recallTime = Number(props.message?.messageBody?.recallTime ?? 0);
-  return recallTime > 0 && Date.now() - recallTime <= RECALL_WINDOW_MS;
+  return recallTime > 0 && Date.now() - recallTime <= getRecallWindowMs();
 });
 
 const onReedit = () => {

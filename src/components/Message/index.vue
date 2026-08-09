@@ -83,8 +83,8 @@ v-show="!message.isOwner" ref="leftAvatarRef" class="msg__avatar msg__avatar--le
             role="status"></span>
           <button
             v-else-if="isSendFailed"
-            :aria-label="$t('components.message.sendFailed')"
-            :title="$t('components.message.sendFailed')"
+            :aria-label="message?.failReason || $t('components.message.sendFailed')"
+            :title="message?.failReason || $t('components.message.sendFailed')"
             class="msg__status msg__status--failed"
             type="button"
             @click.stop="handleResend">
@@ -135,6 +135,7 @@ ref="avatarPopoverRef" :autoClose="5000" :offset="12"
 <script lang="ts" setup>
 import Avatar from "@/components/Avatar/index.vue";
 import ImageBubble from "@/components/Bubble/image.vue";
+import LocationBubble from "@/components/Bubble/location.vue";
 import TextBubble from "@/components/Bubble/text.vue";
 import VideoBubble from "@/components/Bubble/video.vue";
 import { MessageContentType } from "@/constants";
@@ -222,6 +223,8 @@ const componentMap: any = {
   [MessageContentType.RECALL_MESSAGE.code]: TipBubble,
   [MessageContentType.GROUP_OPERATION.code]: TipBubble,
   [MessageContentType.CALL_RECORD.code]: CallRecordBubble,
+  [MessageContentType.LOCATION.code]: LocationBubble,
+  [MessageContentType.LOCATION_SHARE.code]: TipBubble, // 实时共享信令:会话内提示行
 };
 
 const currentComponent = computed(() => componentMap[props.message?.messageContentType]);

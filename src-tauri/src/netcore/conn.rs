@@ -35,8 +35,8 @@ const HEARTBEAT_MISS_TOLERANCE: u32 = 2;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartConfig {
-    /// 完整 ws/wss URL（含 ?uid=&token=）
-    pub url: String,
+    /// 按优先级排序的完整 ws/wss URL（含 ?uid=&token=）
+    pub urls: Vec<String>,
     /// "proto" | "json"
     pub protocol: String,
     /// 心跳间隔（毫秒）
@@ -109,7 +109,10 @@ fn emit(app: &AppHandle, event: &str, payload: Json) {
 }
 
 fn log(app: &AppHandle, level: &str, msg: impl Into<String>) {
-    let _ = app.emit("netcore://log", json!({ "level": level, "msg": msg.into() }));
+    let _ = app.emit(
+        "netcore://log",
+        json!({ "level": level, "msg": msg.into() }),
+    );
 }
 
 // ---- Tauri 命令（作为 app 命令注册，无需插件权限文件）----
@@ -130,7 +133,11 @@ pub async fn netcore_start(
         run(app_task, config, stop_rx, out_rx).await;
     });
 
-    *state.inner.lock().unwrap() = Some(ConnCtl { stop_tx, out_tx, task });
+    *state.inner.lock().unwrap() = Some(ConnCtl {
+        stop_tx,
+        out_tx,
+        task,
+    });
     Ok(())
 }
 
@@ -189,7 +196,9 @@ fn deliver_inbound(app: &AppHandle, payload: Json, own_uid: &str, message_codes:
             }
         };
         if let Some(db) = &db {
-            if let Err(e) = data::message::persist_incoming(app, db, own_uid, code as i64, &payload["data"]) {
+            if let Err(e) =
+                data::message::persist_incoming(app, db, own_uid, code as i64, &payload["data"])
+            {
                 log(app, "warn", format!("消息落库失败：{e}"));
             }
         }
@@ -258,7 +267,9 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyServerCert {
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.provider.signature_verification_algorithms.supported_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
 
@@ -289,20 +300,34 @@ async fn run(
     mut stop_rx: watch::Receiver<bool>,
     mut out_rx: mpsc::UnboundedReceiver<Json>,
 ) {
-    let own_uid = parse_query_param(&cfg.url, "uid").unwrap_or_default();
+    if cfg.urls.is_empty() {
+        log(&app, "error", "没有可用的 WebSocket 路由");
+        return;
+    }
+    let own_uid = parse_query_param(&cfg.urls[0], "uid").unwrap_or_default();
     let mut attempt: u32 = 0;
+    let mut endpoint_index: usize = 0;
 
     while !*stop_rx.borrow() {
-        log(&app, "info", format!("连接中 {} [{}]", cfg.url, cfg.protocol));
+        let endpoint = &cfg.urls[endpoint_index];
+        log(
+            &app,
+            "info",
+            format!("连接中 {} [{}]", endpoint, cfg.protocol),
+        );
 
-        match connect_once(&app, &cfg, &mut stop_rx, &mut out_rx, &own_uid).await {
+        match connect_once(&app, &cfg, endpoint, &mut stop_rx, &mut out_rx, &own_uid).await {
             Ok(uptime) if uptime >= STABLE_AFTER => {
                 attempt = 0; // 连接曾稳定，快速重连
             }
-            Ok(_) => attempt = attempt.saturating_add(1),
+            Ok(_) => {
+                attempt = attempt.saturating_add(1);
+                endpoint_index = (endpoint_index + 1) % cfg.urls.len();
+            }
             Err(e) => {
                 log(&app, "warn", format!("连接错误：{e}"));
                 attempt = attempt.saturating_add(1);
+                endpoint_index = (endpoint_index + 1) % cfg.urls.len();
             }
         }
 
@@ -314,7 +339,11 @@ async fn run(
         let exp = attempt.min(BACKOFF_EXP_CAP);
         let capped = (BACKOFF_BASE_MS.saturating_mul(1u64 << exp)).min(BACKOFF_MAX_MS);
         let delay = capped / 2 + jitter(capped / 2);
-        log(&app, "info", format!("{delay}ms 后重连（第 {} 次）", attempt + 1));
+        log(
+            &app,
+            "info",
+            format!("{delay}ms 后重连（第 {} 次）", attempt + 1),
+        );
 
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_millis(delay)) => {}
@@ -330,14 +359,13 @@ async fn run(
 async fn connect_once(
     app: &AppHandle,
     cfg: &StartConfig,
+    endpoint: &str,
     stop_rx: &mut watch::Receiver<bool>,
     out_rx: &mut mpsc::UnboundedReceiver<Json>,
     own_uid: &str,
 ) -> Result<Duration, String> {
     // 携带子协议头（"proto" / "json"），与前端 new WebSocket(url, [protocol]) 一致
-    let mut request = cfg
-        .url
-        .as_str()
+    let mut request = endpoint
         .into_client_request()
         .map_err(|e| format!("非法 URL：{e}"))?;
     let proto_header =
@@ -366,7 +394,11 @@ async fn connect_once(
     let mut hb = tokio::time::interval(Duration::from_millis(cfg.interval_ms.max(1)));
     hb.tick().await; // 吃掉立即触发的首个 tick
     let mut last_inbound = Instant::now();
-    let idle_limit = Duration::from_millis(cfg.interval_ms.saturating_mul(HEARTBEAT_MISS_TOLERANCE as u64).max(1));
+    let idle_limit = Duration::from_millis(
+        cfg.interval_ms
+            .saturating_mul(HEARTBEAT_MISS_TOLERANCE as u64)
+            .max(1),
+    );
 
     loop {
         tokio::select! {

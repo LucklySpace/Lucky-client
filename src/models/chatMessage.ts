@@ -96,6 +96,8 @@ export interface ChatMessage {
   messageTempId?: string;
   /** 发送态；下行/历史消息恒为 sent，见 {@link MessageSendStatus} */
   sendStatus: MessageSendStatus;
+  /** 发送失败原因（业务 SEND_FAILED 回推的 reason，如「消息包含违禁内容」）；仅失败态占位持有。 */
+  failReason?: string;
   extra?: Record<string, unknown>;
   // ---- 派生的展示字段 ----
   /** 是否本人发送 */

@@ -11,7 +11,7 @@ import { useNativeWsClient } from "./useNativeWsClient";
 export interface WsClient {
   state: { status: string; connected: boolean; error?: unknown };
   connect: (
-    url: string,
+    urls: string[],
     options?: {
       payload?: IMessageEnvelope;
       heartbeat?: IMessageEnvelope | string;

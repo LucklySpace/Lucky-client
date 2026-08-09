@@ -44,6 +44,7 @@ export const MessageContentType = {
 
   // ========== 富媒体 / 结构化内容（300-399）==========
   LOCATION: { code: 300, desc: "位置 / 地理位置信息" },
+  LOCATION_SHARE: { code: 301, desc: "实时位置共享信令（发起/结束卡片，房间状态在 im-lbs）" },
   CONTACT_CARD: { code: 310, desc: "名片 / 联系人卡片" },
   URL_PREVIEW: { code: 320, desc: "链接预览（网页摘要）" },
   POLL: { code: 330, desc: "投票 / 问卷" },

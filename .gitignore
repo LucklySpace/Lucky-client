@@ -34,3 +34,4 @@ tsconfig.json
 tsconfig.node.json
 vite.config.ts
 coverage
+release/

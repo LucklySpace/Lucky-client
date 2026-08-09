@@ -2,6 +2,7 @@ import { Events } from "@/constants";
 import { MessageCode } from "@/constants/MessageCode";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { logger } from "@/hooks/useLogger";
+import { resolveDeviceType } from "@/utils/deviceType";
 import type {
   AuthUserIdQuery,
   ChangePasswordPayload,
@@ -211,8 +212,21 @@ export default {
 
   /** ================================================== 认证模块 (im-auth) =============================================================== */
 
-  /** 统一登录 form | sms | scan */
+  /** 统一登录 form | sms | scan；异地/新设备时响应 needVerify=true + verifyTicket，须走二次验证 */
   Login: (data: LoginPayload) => Http.post("/auth/api/v1/auth/login", data),
+
+  /** 登录二次验证-发码：凭票据向绑定手机发送验证码（客户端不接触明文手机号） */
+  LoginVerifySms: (ticket: string) => Http.post("/auth/api/v1/auth/login/verify/sms", { ticket }),
+
+  /** 登录二次验证-校验：验证码通过后返回完整登录结果（令牌+连接端点） */
+  LoginVerify: (ticket: string, code: string) => Http.post("/auth/api/v1/auth/login/verify", { ticket, code }),
+
+  /** ================================================== 定位/地图 (im-lbs) =============================================================== */
+
+  /** 静态地图缩略图 URL（位置消息气泡 <img> 直用；供应商无静态图能力时 404 → onerror 占位降级）。
+   *  桌面端只做位置消息的接收渲染与查看，选点发送/实时共享在移动端。 */
+  LbsStaticMapUrl: (lat: number, lng: number, zoom = 15, width = 400, height = 240) =>
+    `${import.meta.env.VITE_API_SERVER}/lbs/api/v1/lbs/map/staticmap?lat=${lat}&lng=${lng}&zoom=${zoom}&width=${width}&height=${height}`,
 
   /** 退出登录（GET，与 AuthController.logout 对齐） */
   Logout: () => Http.get("/auth/api/v1/auth/logout"),
@@ -277,13 +291,15 @@ export default {
   RecallMessage: (data: MessageActionPayload) =>
     Http.post("/message/api/v1/message/recall", data),
 
-  /** 消息送达确认；确认人由网关注入的 X-User-Id 决定，不随请求体上送 */
+  /** 消息送达确认；确认人由网关注入的 X-User-Id 决定。带 deviceType 供 per-device 同步队列自清（未开启无副作用） */
   AcknowledgeMessage: (data: { messageId: string }) =>
-    Http.post("/message/api/v1/message/ack", normalizeMessageAck(data)),
+    Http.post("/message/api/v1/message/ack", { ...normalizeMessageAck(data), deviceType: resolveDeviceType() }),
 
   /** 离线补发（服务端通过 WS 推送，HTTP 仅触发）；补发对象取自网关鉴权，无需请求体 */
+  // 带上本端 deviceType：服务端在 per-device 同步开启时据此「按槽推」同步批（P2 双写观察）。
+  // per-device 未开启时无副作用（服务端队列为空）；per-user 补投始终是权威主链路。
   ReplayOfflineMessages: () =>
-    Http.post<void>("/message/api/v1/message/offline/replay", {}),
+    Http.post<void>("/message/api/v1/message/offline/replay", {}, { params: { deviceType: resolveDeviceType() } }),
 
   /** 增量拉取私聊历史（返回 items 列表） */
   GetSingleMessageList: async (data: MessageHistoryQueryPayload) =>
@@ -556,10 +572,6 @@ export default {
   UploadAudio: (identifier: string, data: FormData) =>
     Http.upload(withOssIdentifier("/oss/api/v1/media/audio/upload", identifier), data),
 
-  /** 预签名上传 URL（文件） */
-  GetFilePresignedPutUrl: (params: OssIdentifierQuery) =>
-    Http.get("/oss/api/v1/file/getPresignedPutUrl", { params }),
-
   /** 预签名上传 URL（图片） */
   GetImagePresignedPutUrl: (params: OssIdentifierQuery) =>
     Http.get("/oss/api/v1/media/image-url", { params }),
@@ -588,9 +600,9 @@ export default {
   InitMultipartUpload: (data: OssFileInitPayload) =>
     Http.post("/oss/api/v1/file/multipart/init", data),
 
-  /** 合并分片 */
+  /** 合并分片（后端 @PostMapping，identifier 作 query 参数、无请求体） */
   MergeMultipartUpload: (params: OssIdentifierQuery) =>
-    Http.get("/oss/api/v1/file/multipart/merge", { params }),
+    Http.post("/oss/api/v1/file/multipart/merge", undefined, { params }),
 
   /** 计算上传文件 MD5 */
   GetFileMd5: (data: FormData) => Http.upload("/oss/api/v1/file/md5", data),

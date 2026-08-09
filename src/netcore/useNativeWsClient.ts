@@ -97,14 +97,14 @@ class NativeWsClient {
     return this.listenersReady;
   }
 
-  public connect(url: string, options?: ConnectOptions): void {
+  public connect(urls: string[], options?: ConnectOptions): void {
     const heartbeat =
       options?.heartbeat && typeof options.heartbeat === "object"
         ? (options.heartbeat as IMessageEnvelope)
         : ({ data: options?.heartbeat ?? "heartbeat" } as unknown as IMessageEnvelope);
 
     this.lastConfig = {
-      url,
+      urls,
       protocol: options?.protocol === "json" ? "json" : "proto",
       intervalMs: Number(options?.interval ?? 15000),
       register: (options?.payload ?? {}) as Record<string, unknown>,
@@ -138,17 +138,18 @@ class NativeWsClient {
   public updateToken(token: string): void {
     if (!this.lastConfig) return;
     const cfg = this.lastConfig;
-    let nextUrl = cfg.url;
-    try {
-      const u = new URL(cfg.url);
-      u.searchParams.set("token", token);
-      nextUrl = u.toString();
-    } catch {
-      /* 非法 URL 原样保留 */
-    }
+    const nextUrls = cfg.urls.map((value) => {
+      try {
+        const u = new URL(value);
+        u.searchParams.set("token", token);
+        return u.toString();
+      } catch {
+        return value;
+      }
+    });
     this.lastConfig = {
       ...cfg,
-      url: nextUrl,
+      urls: nextUrls,
       register: { ...cfg.register, token },
       heartbeat: { ...cfg.heartbeat, token },
     };

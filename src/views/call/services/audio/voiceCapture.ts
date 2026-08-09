@@ -47,9 +47,11 @@ export function buildAudioConstraints(deviceId?: string): MediaTrackConstraints 
 
 /** 摄像头采集约束：720p/30fps 为宜，再高对会议场景没有收益，只会挤占上行带宽。 */
 export function buildVideoConstraints(deviceId?: string): MediaTrackConstraints {
+  // 采集上限 1080p：网络好时发布 1080p，网差由 simulcast + 自适应策略逐档下降。
+  // ideal（而非 exact/min）保证摄像头不支持 1080p 时优雅回退到其最接近的分辨率。
   const constraints: MediaTrackConstraints = {
-    width: { ideal: 1280 },
-    height: { ideal: 720 },
+    width: { ideal: 1920 },
+    height: { ideal: 1080 },
     frameRate: { ideal: 30, max: 30 }
   };
   if (deviceId) {

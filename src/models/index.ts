@@ -285,6 +285,20 @@ class LocationMessageBody extends MessageBody {
   }
 }
 
+/** 实时位置共享信令（301）：会话内发起/结束卡片；房间权威状态在 im-lbs，实时坐标不进消息库 */
+class LocationShareMessageBody extends MessageBody {
+  sessionId: string;
+  status: "start" | "end";
+  operatorId?: string;
+
+  constructor(init: { sessionId: string; status: "start" | "end"; operatorId?: string }) {
+    super();
+    this.sessionId = init.sessionId;
+    this.status = init.status;
+    this.operatorId = init.operatorId;
+  }
+}
+
 /* -------------------------
    ComplexMessageBody
    ------------------------- */
@@ -728,6 +742,8 @@ function createMessageBody(raw: any, messageContentType: number): MessageBody {
       return new GroupInviteMessageBody(parsedRaw);
     case MessageContentType.LOCATION.code:
       return new LocationMessageBody(parsedRaw);
+    case MessageContentType.LOCATION_SHARE.code:
+      return new LocationShareMessageBody(parsedRaw);
     case MessageContentType.COMPLEX.code:
       return new ComplexMessageBody(parsedRaw);
     case MessageContentType.CALL_RECORD.code:

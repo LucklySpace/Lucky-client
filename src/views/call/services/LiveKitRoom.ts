@@ -1,6 +1,13 @@
 import { buildAudioConstraints, buildVideoConstraints } from "./audio/voiceCapture";
 import { applyVoiceProcessor } from "./audio/liveKitVoiceProcessor";
 import type { MediaSession, RtcConnectionState } from "./rtc/types";
+import {
+  VideoQualityPolicy,
+  VIDEO_QUALITY_PROFILES,
+  normalizeConnectionQuality,
+  type ConnectionQualityLevel,
+  type VideoQualityLevel,
+} from "./videoQualityPolicy";
 
 type TrackKind = "audio" | "video" | string;
 
@@ -20,6 +27,10 @@ export interface LiveKitConnectOptions {
   onScreenShareEnded?: () => void;
   /** 本端连接态（connected/disconnected）。 */
   onConnectionState?: (state: RtcConnectionState) => void;
+  /** 本端连接质量变化（excellent/good/poor/lost/unknown），供 UI 显示网络状况。 */
+  onConnectionQuality?: (quality: ConnectionQualityLevel) => void;
+  /** 本端视频画质档位变化（网络自适应升/降档后回调），供 UI 显示当前清晰度。 */
+  onVideoQuality?: (level: VideoQualityLevel) => void;
 }
 
 /**
@@ -37,6 +48,16 @@ export class LiveKitRoomClient {
   /** identity -> 屏幕共享流（含本人）。 */
   private screenStreams = new Map<string, MediaStream>();
   private onConnectionState?: (state: RtcConnectionState) => void;
+  private onConnectionQuality?: (quality: ConnectionQualityLevel) => void;
+  private onVideoQuality?: (level: VideoQualityLevel) => void;
+
+  // ---- 网络自适应画质（与移动端 CallVideoQualityPolicy 对齐）----
+  private readonly qualityPolicy = new VideoQualityPolicy();
+  private currentQualityLevel: VideoQualityLevel = "high";
+  private poorQualityEvents = 0;
+  private stableQualityEvents = 0;
+  private lastQualitySwitchAt: number | null = null;
+  private switchingQuality = false;
 
   async connect(session: MediaSession, options: LiveKitConnectOptions = {}) {
     if (this.room) {
@@ -46,21 +67,29 @@ export class LiveKitRoomClient {
       throw new Error("LiveKit 会话缺少连接参数");
     }
     this.onConnectionState = options.onConnectionState;
+    this.onConnectionQuality = options.onConnectionQuality;
+    this.onVideoQuality = options.onVideoQuality;
+    this.resetQualityState();
 
     const livekit = await import("livekit-client");
     const Room = (livekit as any).Room;
     const RoomEvent = (livekit as any).RoomEvent;
     const AudioPresets = (livekit as any).AudioPresets;
+    const VideoPresets = (livekit as any).VideoPresets;
 
     const room = new Room({
-      adaptiveStream: true,
-      dynacast: true,
+      adaptiveStream: true, // 订阅侧：按渲染尺寸自适应订阅分辨率，省流量
+      dynacast: true, // 无人订阅的 simulcast 层自动停发
       // 采集侧原生 3A（AEC/NS/AGC）：降噪的第一道，也是唯一能拿到扬声器回放参考信号的一道
       audioCaptureDefaults: buildAudioConstraints(),
-      videoCaptureDefaults: buildVideoConstraints(),
+      videoCaptureDefaults: buildVideoConstraints(), // 1080p 采集上限
       publishDefaults: {
         simulcast: true,
         videoCodec: "vp8",
+        // 顶层 1080p 编码；低层 180/360/720 供 SFU 与拥塞控制在弱网下逐层丢弃，
+        // 与主动切档策略互为兜底：即便主动 restartTrack 失败，仍能按带宽自动降级。
+        videoEncoding: VideoPresets?.h1080?.encoding,
+        videoSimulcastLayers: [VideoPresets?.h180, VideoPresets?.h360, VideoPresets?.h720].filter(Boolean),
         // 语音档：单声道 ~24kbps，Opus 会启用为语音优化的编码模式
         audioPreset: AudioPresets?.speech,
         // DTX：静音期不发音频包。配合噪声门效果显著——门压下去之后编码器认得出这是静音
@@ -140,6 +169,16 @@ export class LiveKitRoomClient {
     // 网络抖动：LiveKit 正在重连/已重连——上抛给调用方做「网络异常」提示与恢复
     room.on(RoomEvent.Reconnecting, () => options.onConnectionState?.("reconnecting"));
     room.on(RoomEvent.Reconnected, () => options.onConnectionState?.("connected"));
+
+    // 本端连接质量变化：驱动网络自适应画质（网好回 1080p，网差逐档下降）
+    room.on(RoomEvent.ConnectionQualityChanged, (quality: any, participant: any) => {
+      if (!participant?.isLocal) {
+        return;
+      }
+      const level = normalizeConnectionQuality(quality);
+      this.onConnectionQuality?.(level);
+      void this.adaptVideoQuality(level);
+    });
 
     await room.connect(session.livekit.serverUrl, session.livekit.token);
     await room.localParticipant.setMicrophoneEnabled(true);
@@ -229,7 +268,107 @@ export class LiveKitRoomClient {
       this.screenStreams.clear();
       this.onConnectionState?.("disconnected");
       this.onConnectionState = undefined;
+      this.onConnectionQuality = undefined;
+      this.onVideoQuality = undefined;
+      this.resetQualityState();
     }
+  }
+
+  /**
+   * 依本端连接质量做网络自适应画质：滞后计数（连续差/稳达阈值）后逐档升/降，最小间隔内不重复切换。
+   * 与移动端 CallVideoQualityPolicy 同一套判定，行为一致。
+   */
+  private async adaptVideoQuality(quality: ConnectionQualityLevel) {
+    if (!this.room) {
+      return;
+    }
+    switch (quality) {
+      case "lost":
+      case "poor":
+        this.poorQualityEvents += 1;
+        this.stableQualityEvents = 0;
+        break;
+      case "good":
+      case "excellent":
+        this.stableQualityEvents += 1;
+        this.poorQualityEvents = 0;
+        break;
+      default:
+        return; // unknown：不动
+    }
+
+    const target = this.qualityPolicy.targetLevel({
+      quality,
+      current: this.currentQualityLevel,
+      poorEvents: this.poorQualityEvents,
+      stableEvents: this.stableQualityEvents,
+    });
+    if (!target) {
+      return;
+    }
+    if (!this.qualityPolicy.canSwitch(this.lastQualitySwitchAt, Date.now())) {
+      return;
+    }
+    await this.applyVideoQuality(target);
+  }
+
+  private async applyVideoQuality(level: VideoQualityLevel) {
+    if (this.switchingQuality) {
+      return;
+    }
+    const track = this.localCameraTrack();
+    if (typeof track?.restartTrack !== "function") {
+      return; // 无本地摄像头轨（纯语音/未开摄像头）：交给 simulcast 自动降级即可
+    }
+    const profile = VIDEO_QUALITY_PROFILES[level];
+
+    this.switchingQuality = true;
+    try {
+      await track.restartTrack({
+        resolution: { width: profile.width, height: profile.height, frameRate: profile.frameRate },
+      });
+      this.currentQualityLevel = level;
+      this.lastQualitySwitchAt = Date.now();
+      // 切换后重置计数：每一档升/降都需重新累计足够证据，避免一次抖动连跳多档
+      this.poorQualityEvents = 0;
+      this.stableQualityEvents = 0;
+      this.refreshLocalStream();
+      this.onVideoQuality?.(level);
+    } catch {
+      // 主动切档失败不致命：simulcast + 拥塞控制仍会按可用带宽自动丢弃/恢复层
+    } finally {
+      this.switchingQuality = false;
+    }
+  }
+
+  /** 取本端摄像头视频轨（排除屏幕共享），供自适应 restartTrack 使用。 */
+  private localCameraTrack(): any {
+    const participant = this.room?.localParticipant;
+    if (!participant) {
+      return null;
+    }
+    for (const publication of participant.trackPublications?.values?.() ?? []) {
+      const track = publication.track ?? publication.videoTrack;
+      if (!track?.mediaStreamTrack) {
+        continue;
+      }
+      if (track.kind && track.kind !== "video") {
+        continue;
+      }
+      if (isScreenShare(publication, track)) {
+        continue;
+      }
+      return track;
+    }
+    return null;
+  }
+
+  private resetQualityState() {
+    this.currentQualityLevel = this.qualityPolicy.initialLevel;
+    this.poorQualityEvents = 0;
+    this.stableQualityEvents = 0;
+    this.lastQualitySwitchAt = null;
+    this.switchingQuality = false;
   }
 
   localIdentity(): string {

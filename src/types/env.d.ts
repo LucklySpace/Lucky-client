@@ -2,6 +2,9 @@
 
 // TypeScript 类型提示都为 string： https://github.com/vitejs/vite/issues/6930
 interface ImportMetaEnv {
+  /** Release API 发布渠道 */
+  VITE_RELEASE_CHANNEL?: string;
+
   VITE_BASE_API: string;
 
   VITE_API_SERVER: string;

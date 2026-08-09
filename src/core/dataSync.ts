@@ -165,6 +165,9 @@ export class DataSyncCoordinator {
     if (!ownerId) return;
 
     const chats: Chats[] = (await invoke<Chats[]>("chat_list", { ownerId: String(ownerId) })) ?? [];
+    // 诊断：本轮要历史同步的会话集合——若某会话「没同步」，先看它在不在这里（不在=会话列表没拉到它；在=看下面每会话的拉取条数）
+    this.log.prettyInfo("message", `历史同步：本地会话 ${chats.length} 个 → ` +
+      chats.map(c => `[chat=${c.chatId} to=${c.toId} type=${c.chatType} seq=${(c as any).sequence}]`).join(" "));
     if (!chats.length) {
       this.log.prettyDebug("message", boot.skip("无本地会话，历史消息"));
       return;

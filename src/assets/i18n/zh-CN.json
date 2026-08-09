@@ -123,7 +123,15 @@
           "codeSent": "验证码已发送",
           "codeSendFailed": "验证码发送失败",
           "captchaFailed": "滑动验证失败，请重试",
-          "phoneFormatError": "手机号格式不正确"
+          "phoneFormatError": "手机号格式不正确",
+          "verifySmsFailed": "验证码发送失败，请稍后重试",
+          "verifyPrompt": "本次登录来自新设备或异地，验证码已发送至 {mobile}，请输入验证码",
+          "verifyTitleDevice": "新设备登录验证",
+          "verifyTitleRegion": "异地登录验证",
+          "verifyConfirm": "验证",
+          "verifyCancel": "取消",
+          "verifyCodeInvalid": "请输入 4-8 位数字验证码",
+          "verifyFailed": "验证失败，请检查验证码后重试"
         }
       },
       "chat": {
@@ -340,8 +348,10 @@
           "update": {
             "title": "更新信息",
             "checking": "检查更新中",
+            "checkFailed": "检查更新失败，请确认网络与发布服务状态",
             "noUpdate": "没有更新",
             "downloading": "下载更新中",
+            "installFailed": "更新下载或安装失败，请稍后重试",
             "newVersion": "新版本",
             "releaseDate": "发布日期",
             "releaseNotes": "更新说明",
@@ -558,6 +568,10 @@
             "self": "你撤回了一条消息",
             "user": "{name} 撤回了一条消息",
             "reedit": "重新编辑"
+          },
+          "locationShare": {
+            "start": "发起了实时位置共享，请在手机上查看",
+            "end": "实时位置共享已结束"
           }
         },
         "reply": {
@@ -585,6 +599,9 @@
           "openLocation": "查看位置",
           "ariaPrefix": "混合消息"
         }
+      },
+      "map": {
+        "navigate": "导航"
       }
     },
     "business": {

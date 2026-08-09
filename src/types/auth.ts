@@ -9,6 +9,20 @@ export interface LoginPayload {
   authType: AuthType;
 }
 
+/** LoginVo（登录成功响应，节选常用字段；服务端为 @JsonInclude(NON_NULL)，字段按需出现） */
+export interface LoginResult {
+  userId: string;
+  accessToken: string;
+  refreshToken?: string;
+  accessExpiresAt?: number;
+  refreshExpiresAt?: number;
+  region?: string;
+  wsEndpoint?: string;
+  wsFallbackEndpoints?: string[];
+  /** 客户端可见配置（im_config 中 scope∈{CLIENT,BOTH} 的键值，裸串；平台专用配置绝不出现于此） */
+  clientConfig?: Record<string, string>;
+}
+
 /** QrCodeQueryDto */
 export interface QrCodeQuery {
   qrCode: string;

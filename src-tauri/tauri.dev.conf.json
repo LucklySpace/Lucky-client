@@ -1,0 +1,9 @@
+{
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "http://localhost:9191/system/api/v1/releases/lucky-desktop/tauri/{{target}}/{{arch}}/{{current_version}}"
+      ]
+    }
+  }
+}

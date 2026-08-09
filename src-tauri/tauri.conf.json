@@ -11,34 +11,48 @@
   "app": {
     "withGlobalTauri": false,
     "security": {
-      "capabilities": ["default", "desktop-capability"],
+      "capabilities": [
+        "default",
+        "desktop-capability"
+      ],
       "csp": {
         "default-src": "'self' customprotocol: asset:",
         "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' asset: http://asset.localhost https://asset.localhost blob: data:",
+        "img-src": "'self' asset: http://asset.localhost https://asset.localhost blob: data: https: http://localhost:* http://127.0.0.1:*",
         "font-src": "'self' data:",
         "media-src": "'self' asset: http://asset.localhost https://asset.localhost blob: data:",
         "connect-src": "ipc: http://ipc.localhost https://ipc.localhost http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https: wss:"
       },
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPCACHE/**", "$APPDATA/**", "$APPLOCALDATA/**", "$TEMP/**"]
+        "scope": [
+          "$APPCACHE/**",
+          "$APPDATA/**",
+          "$APPLOCALDATA/**",
+          "$TEMP/**"
+        ]
       }
     }
   },
   "bundle": {
-    "createUpdaterArtifacts": false,
+    "createUpdaterArtifacts": true,
     "active": true,
     "targets": "all",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
   },
   "plugins": {
     "updater": {
       "active": true,
       "dialog": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE3NUZBMENGNUMyQzlBNjgKUldSb21peGN6NkJmRitDRTNBVm0zc2ZFUzRBVTBJQXdYbXdnUWprTEFEejJnS3dKb1pKaGt2RFUK",
-      "endpoints": ["http://localhost:8090/api/v1/update/tauri/latest"]
+      "endpoints": []
     }
   }
 }

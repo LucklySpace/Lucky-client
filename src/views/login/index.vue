@@ -195,8 +195,9 @@ import svgIcon from "@/components/SvgIcon/index.vue";
 import { useSystemClose } from "@/hooks/useSystem";
 import { useUserStore } from "@/store/modules/user";
 import RSA from "@/utils/Auth";
+import { buildLoginDeviceProfile } from "@/utils/deviceProfile";
 import type { SliderCaptchaChallenge } from "@/types/auth";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 
 const { t, locale } = useI18n();
 const { currPlatform } = useSystemClose();
@@ -431,14 +432,52 @@ const login = async () => {
     const formData = {
       principal: loginForm.value.principal.trim(),
       credentials: password || rsa.rsaPublicData(loginForm.value.credentials.trim()),
-      authType: loginType.value
+      authType: loginType.value,
+      // 登录环境画像：换设备/异地登录识别的数据源（服务端 LoginDto 可选字段）
+      ...(await buildLoginDeviceProfile())
     };
-    await userStore.login(formData);
+    const challenge = await userStore.login(formData);
+    if (challenge?.needVerify) {
+      await handleLoginChallenge(challenge);
+    }
   } catch (error: any) {
     // Errors are surfaced by the store.
     log.error("login", "Login failed", error);
   } finally {
     loginLoading.value = false;
+  }
+};
+
+/**
+ * 异地/新设备登录挑战：自动向绑定手机发码 → 弹框输码 → 校验通过后由 store 完成落地。
+ * 验证码错误保留弹框重输（MessageBox 校验回调），票据过期由服务端 401 抛回、提示重新登录。
+ */
+const handleLoginChallenge = async (challenge: { ticket: string; reason?: string; maskedMobile?: string }) => {
+  try {
+    await api.LoginVerifySms(challenge.ticket);
+  } catch (error) {
+    log.error("login", "Failed to send verify sms", error);
+    ElMessage.error(t("pages.login.messages.verifySmsFailed"));
+    return;
+  }
+  try {
+    const { value: code } = await ElMessageBox.prompt(
+      t("pages.login.messages.verifyPrompt", { mobile: challenge.maskedMobile || "****" }),
+      t(challenge.reason === "NEW_REGION"
+        ? "pages.login.messages.verifyTitleRegion"
+        : "pages.login.messages.verifyTitleDevice"),
+      {
+        confirmButtonText: t("pages.login.messages.verifyConfirm"),
+        cancelButtonText: t("pages.login.messages.verifyCancel"),
+        inputPattern: /^\d{4,8}$/,
+        inputErrorMessage: t("pages.login.messages.verifyCodeInvalid")
+      }
+    );
+    await userStore.verifyLogin(challenge.ticket, code);
+  } catch (error: any) {
+    if (error === "cancel" || error?.action === "cancel") return; // 用户放弃
+    log.error("login", "Login verify failed", error);
+    ElMessage.error(t("pages.login.messages.verifyFailed"));
   }
 };
 

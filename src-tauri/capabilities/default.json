@@ -197,10 +197,16 @@
     },
     {
       "identifier": "opener:allow-open-path",
+      "comment": "最小权限：仅允许打开用户家目录/应用目录/临时目录下的文件，挡住 /etc、/System、C:\\Windows 等系统路径（openPath 会以默认程序打开，打开系统可执行文件=执行）。若需支持保存到外挂盘(/Volumes、D:\\)后的『在文件夹中显示』，再按需增补对应根。",
       "allow": [
-        {
-          "path": "**"
-        }
+        { "path": "$HOME/**" },
+        { "path": "$DOWNLOAD/**" },
+        { "path": "$DOCUMENT/**" },
+        { "path": "$DESKTOP/**" },
+        { "path": "$APPDATA/**" },
+        { "path": "$APPLOCALDATA/**" },
+        { "path": "$APPCACHE/**" },
+        { "path": "$TEMP/**" }
       ]
     }
   ]

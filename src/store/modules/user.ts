@@ -9,6 +9,8 @@ import router from "@/router";
 import { safeExecute, ValidationError } from "@/utils/ExceptionHandler";
 import { storage } from "@/utils/Storage";
 import { parseJwtSub } from "@/utils/jwt";
+import { clearConnectRouting, saveConnectRouting } from "@/utils/connectRouting";
+import { clearClientConfig, hydrateClientConfig, saveClientConfig } from "@/utils/clientConfig";
 import tokenManager from "@/utils/TokenManager"; // 导入刚才优化的管理器
 import { CreateMainWindow, SwitchMainWindowToLogin, SwitchMainWindowToMessage } from "@/windows/main";
 import { ElMessage } from "element-plus";
@@ -16,6 +18,14 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 
 // ==================== 类型定义 ====================
+
+/** 登录二次验证挑战（异地/新设备）：login 返回它时 UI 须走验证码流程，此时未签发令牌 */
+export interface LoginChallenge {
+  needVerify: true;
+  ticket: string;
+  reason?: string;
+  maskedMobile?: string;
+}
 
 export enum LoginStatus {
   IDLE = "idle",
@@ -88,6 +98,8 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
       userInfo.value.userId = resolvedUserId;
       // 回填 storage，保持 userId 与令牌主体一致（TokenManager 依赖 storage.userId 定位/解密令牌库）
       storage.set("userId", resolvedUserId);
+      // 会话恢复：userId 落定后再从持久化回填客户端配置（storage.getUser 按当前 userId 分桶）
+      hydrateClientConfig();
       // cached-first：先用本账号缓存的资料水合 UI，随后网络请求覆盖，避免首帧空资料
       const cached = loadCachedProfile(resolvedUserId);
       if (cached) userInfo.value = { ...cached, userId: resolvedUserId };
@@ -96,7 +108,7 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
   };
 
   /** 登录逻辑 */
-  const login = async (form: any) => {
+  const login = async (form: any): Promise<LoginChallenge | void> => {
     if (isLoading.value) return;
 
     status.value = LoginStatus.LOGGING_IN;
@@ -106,44 +118,77 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
       // 1. 网络请求
       const res: any = await api.Login(form);
 
-      // userId 以响应为主、令牌 sub 兜底，避免个别登录方式响应缺 userId 时初始化失败
-      const resolvedUserId = res?.userId || parseJwtSub(res?.accessToken);
-      if (!res?.accessToken || !resolvedUserId) {
-        throw new ValidationError("登录响应无效");
+      // 异地/新设备：服务端返回挑战而非令牌，交回 UI 走短信二次验证（verifyLogin）
+      if (res?.needVerify && res?.verifyTicket) {
+        status.value = LoginStatus.IDLE;
+        return {
+          needVerify: true,
+          ticket: res.verifyTicket,
+          reason: res.verifyReason,
+          maskedMobile: res.maskedMobile
+        };
       }
 
-      storage.set("userId", resolvedUserId);
-
-      // 2. 并行处理：安全存储 + 状态更新
-      await Promise.all([
-        tokenManager.set({
-          accessToken: res.accessToken,
-          refreshToken: res.refreshToken,
-          // 不再伪造 +2h：过期时间交由 TokenManager 依据 JWT exp 归一化
-          accessExpiresAt: res.accessExpiresAt,
-          refreshExpiresAt: res.refreshExpiresAt
-        }),
-        (async () => {
-          token.value = res.accessToken;
-          userInfo.value.userId = resolvedUserId;
-          wsUpdateToken(res.accessToken);
-        })()
-      ]);
-
-      status.value = LoginStatus.LOGGED_IN;
-
-      // 3. 初始化本地数据库（需 userId 已可用）
-      await initDatabase(resolvedUserId);
-
-      // 4. 界面流转 (非阻塞)
-      // 先加载数据，同时切换窗口，提升感知速度
-      handleGetUserInfo();
-      await switchWindowToMain();
-
+      await completeLogin(res);
     } catch (e: any) {
       status.value = LoginStatus.IDLE;
       throw e; // 让 UI 层处理具体的错误提示
     }
+  };
+
+  /**
+   * 登录二次验证（异地/新设备挑战第二步）：验证码通过后服务端补签令牌，
+   * 落地流程与常规登录完全一致（completeLogin 共用）。
+   */
+  const verifyLogin = async (ticket: string, code: string) => {
+    if (isLoading.value) return;
+    status.value = LoginStatus.LOGGING_IN;
+    try {
+      const res: any = await api.LoginVerify(ticket, code);
+      await completeLogin(res);
+    } catch (e: any) {
+      status.value = LoginStatus.IDLE;
+      throw e;
+    }
+  };
+
+  /** 登录成功统一落地：令牌存储 → 状态 → 本地库初始化 → 窗口流转（login / verifyLogin 共用）。 */
+  const completeLogin = async (res: any) => {
+    // userId 以响应为主、令牌 sub 兜底，避免个别登录方式响应缺 userId 时初始化失败
+    const resolvedUserId = res?.userId || parseJwtSub(res?.accessToken);
+    if (!res?.accessToken || !resolvedUserId) {
+      throw new ValidationError("登录响应无效");
+    }
+
+    storage.set("userId", resolvedUserId);
+    saveConnectRouting(res);
+    // 客户端可见配置随登录下发（im_config 中 scope∈{CLIENT,BOTH}），按用户持久化供消息类开关消费
+    saveClientConfig(res);
+
+    // 并行处理：安全存储 + 状态更新
+    await Promise.all([
+      tokenManager.set({
+        accessToken: res.accessToken,
+        refreshToken: res.refreshToken,
+        // 不再伪造 +2h：过期时间交由 TokenManager 依据 JWT exp 归一化
+        accessExpiresAt: res.accessExpiresAt,
+        refreshExpiresAt: res.refreshExpiresAt
+      }),
+      (async () => {
+        token.value = res.accessToken;
+        userInfo.value.userId = resolvedUserId;
+        wsUpdateToken(res.accessToken);
+      })()
+    ]);
+
+    status.value = LoginStatus.LOGGED_IN;
+
+    // 初始化本地数据库（需 userId 已可用）
+    await initDatabase(resolvedUserId);
+
+    // 界面流转 (非阻塞)：先加载数据，同时切换窗口，提升感知速度
+    handleGetUserInfo();
+    await switchWindowToMain();
   };
 
   /** 退出登录 */
@@ -167,6 +212,8 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
       }
 
       // 2. 清除本地凭证
+      clearConnectRouting();
+      clearClientConfig();
       token.value = "";
       userInfo.value = {};
       await tokenManager.clear();
@@ -324,6 +371,7 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
     // Actions
     initSession,
     login,
+    verifyLogin,
     logout,
     forceLogout,
     handleGetUserInfo,

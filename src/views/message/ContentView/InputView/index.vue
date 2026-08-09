@@ -106,6 +106,7 @@ v-if="!isInputDisabled" :closeOnClickModal="true" :popperStyle="{ minWidth: '90p
       </div>
     </div>
 
+
     <!-- 输入框：contenteditable -->
     <div
 ref="editorRef" :data-placeholder="chatStore.getCurrentType === MessageType.GROUP_MESSAGE.code
@@ -162,6 +163,7 @@ import { useGroupStore } from "@/store/modules/group";
 import { useMessageStore } from "@/store/modules/message";
 import { useSettingStore } from "@/store/modules/setting";
 import ClipboardManager from "@/utils/Clipboard";
+import { clientConfig } from "@/utils/clientConfig";
 import onPaste from "@/utils/Paste";
 import { storage } from "@/utils/Storage";
 import { preloadFavorites } from "@/utils/stickerRegistry";
@@ -377,6 +379,11 @@ const handlePaste = async (e: ClipboardEvent) => {
     // 检查剪贴板是否有图片
     const file = await ClipboardManager.readImageAsFile();
     if (file) {
+      // 图片消息开关（im.message.image.enabled，clientConfig 标 BOTH）：关闭时即时拦截（平台亦拒收）
+      if (!clientConfig.imageEnabled()) {
+        ElMessage.warning("图片消息已关闭");
+        return;
+      }
       if (file.size > MAX_PASTE_IMAGE_SIZE) {
         ElMessage.warning("文件大小超过 10MB 限制");
         return;
@@ -417,6 +424,12 @@ const handlePaste = async (e: ClipboardEvent) => {
     if (result.type === "file" || result.type === "image") {
       const file = result.data as File;
       if (!file) return;
+
+      // 图片消息开关（im.message.image.enabled，clientConfig 标 BOTH）：关闭时即时拦截粘贴的图片
+      if (result.type === "image" && !clientConfig.imageEnabled()) {
+        ElMessage.warning("图片消息已关闭");
+        return;
+      }
 
       // 大文件检查
       if (file.size > MAX_PASTE_IMAGE_SIZE) {
@@ -474,6 +487,17 @@ const handleSend = async () => {
   if (!canSend.value) return;
   const parts = editor.extractParts();
   if (!parts?.length) return;
+
+  // 单条消息最大长度：读服务端下发的 im.message.max-length（clientConfig，标 BOTH），
+  // 客户端即时拦截超长（平台亦强校验），文本部分字符数合计为准。
+  const maxLength = clientConfig.maxMessageLength();
+  const textLength = parts
+    .filter((p) => p.type === "text")
+    .reduce((sum, p) => sum + (p.content?.length ?? 0), 0);
+  if (textLength > maxLength) {
+    ElMessage.warning(`单条消息最大长度为 ${maxLength}`);
+    return;
+  }
 
   // 如果有引用消息，将引用信息添加到所有消息部分中
   if (replyMessage.value) {

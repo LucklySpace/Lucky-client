@@ -1,12 +1,12 @@
 import { useSettingStore } from "@/store/modules/setting";
 import { mediaCache } from "@/utils/mediaCache";
 import ObjectUtils from "@/utils/ObjectUtils";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { appCacheDir, join } from "@tauri-apps/api/path";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { exists, mkdir } from "@tauri-apps/plugin-fs";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { download as tauriDownload, upload as tauriUpload } from "@tauri-apps/plugin-upload";
+import { upload as tauriUpload } from "@tauri-apps/plugin-upload";
 import { ElMessage } from "element-plus";
 import { logger } from "./useLogger";
 import { ShowPreviewFileWindow } from "@/windows/preview";
@@ -212,14 +212,12 @@ export async function uploadFile(url: string, path: string): Promise<void> {
 }
 
 /**
- * 下载到指定本地路径（简单包装）
+ * 下载到指定本地路径（断点续传）。
+ * 走 Rust `media_download`：持久 `.part` + `Range: bytes=N-`，断网/重启后从断点续传，
+ * 完成后原子 rename 落地；目标已存在则幂等直接返回。
  */
 export async function downloadToPath(url: string, path: string): Promise<void> {
-  const progressHandler: any = (progress: any, total: any) => {
-    logger.debug("file", `已下载 ${progress}/${total} 字节`);
-  };
-  const headers: any = { "Content-Type": "multipart/form-data" };
-  await tauriDownload(url, path, progressHandler, headers);
+  await invoke("media_download", { url, dest: path });
 }
 
 /**
@@ -320,7 +318,7 @@ export function useFile() {
       if (ObjectUtils.isEmpty(localPath)) {
         return;
       }
-      await tauriDownload(remoteUrl, localPath);
+      await downloadToPath(remoteUrl, localPath);
       ElMessage.success(`文件已保存到：${localPath}`);
       return localPath;
     } catch (err: any) {
@@ -357,7 +355,7 @@ export function useFile() {
         if (ObjectUtils.isEmpty(previewPath)) {
           // 引擎失败兜底：退回原有的一次性预览缓存
           previewPath = await buildPreviewCachePath(name);
-          await tauriDownload(path, previewPath);
+          await downloadToPath(path, previewPath);
         }
       }
 
@@ -419,7 +417,7 @@ export function useFile() {
         return;
       }
       const localPath = await join(settingStore.file.path, name);
-      await tauriDownload(remoteUrl, localPath);
+      await downloadToPath(remoteUrl, localPath);
       return localPath;
     } catch (err: any) {
       logger.error("file", "自动下载失败", err);

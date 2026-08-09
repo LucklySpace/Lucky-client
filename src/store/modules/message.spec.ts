@@ -198,6 +198,45 @@ describe("message store · 乐观插入", () => {
     expect(store.messageList[0].sendStatus).toBe("sent");
   });
 
+  // connect 先回 ACK_RESP(sent)、im-message 后因敏感词/禁言/拉黑回 SEND_FAILED：
+  // 发送 Promise 已 resolve、reject 空操作，必须由 markSendFailed 直接落失败态，否则被拦消息静默停在“已发送”。
+  it("ACK 已回执(sent)后，业务 SEND_FAILED 仍按 requestId 置 failed 并记录原因", async () => {
+    const store = useMessageStore();
+    const payload = store.buildFormPayload({ text: "hi" }, chat(), MessageContentType.TEXT.code);
+    await store.sendSingle(payload, chat());
+    expect(store.messageList[0].sendStatus).toBe("sent");
+
+    const first = store.markSendFailed(payload.messageTempId, "消息包含违禁内容，发送失败");
+
+    expect(first).toBe(true);
+    expect(store.messageList[0].sendStatus).toBe("failed");
+    expect(store.messageList[0].failReason).toBe("消息包含违禁内容，发送失败");
+  });
+
+  it("占位已被下行回包认领(确已送达)后，迟到的 SEND_FAILED 不回退状态", async () => {
+    const store = useMessageStore();
+    const payload = store.buildFormPayload({ text: "hi" }, chat(), MessageContentType.TEXT.code);
+    await store.sendSingle(payload, chat());
+    store.handleCreateMessage(PEER, echoOf(payload.messageTempId), MessageType.SINGLE_MESSAGE.code);
+    await flush();
+    expect(store.messageList[0].messageId).toBe("90001");
+
+    const changed = store.markSendFailed(payload.messageTempId, "违禁");
+
+    expect(changed).toBe(false);
+    expect(store.messageList[0].sendStatus).toBe("sent");
+  });
+
+  it("重复 SEND_FAILED 只首次返回 true（供去重提示）", async () => {
+    const store = useMessageStore();
+    const payload = store.buildFormPayload({ text: "hi" }, chat(), MessageContentType.TEXT.code);
+    await store.sendSingle(payload, chat());
+
+    expect(store.markSendFailed(payload.messageTempId, "违禁")).toBe(true);
+    expect(store.markSendFailed(payload.messageTempId, "违禁")).toBe(false);
+    expect(store.messageList[0].sendStatus).toBe("failed");
+  });
+
   it("重发失败消息：替换旧占位为新的 sending 占位，沿用同一 messageTempId", async () => {
     const store = useMessageStore();
     wsTrack.mockImplementationOnce(() => Promise.reject(new Error("SEND_FAILED")));

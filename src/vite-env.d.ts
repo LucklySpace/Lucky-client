@@ -4,6 +4,9 @@ interface ImportMetaEnv {
   /** 环境：development 或 production 等 */
   readonly ENV: string;
 
+  /** Release API 发布渠道 */
+  readonly VITE_RELEASE_CHANNEL?: string;
+
   /** 后端接口公共路径，用于代理或拼接路径 */
   readonly VITE_BASE_API: string;
 

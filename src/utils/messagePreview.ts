@@ -35,6 +35,7 @@ const CODE_TO_KIND: Readonly<Record<number, PreviewKind>> = {
   [MessageContentType.AUDIO.code]: "audio",
   [MessageContentType.FILE.code]: "file",
   [MessageContentType.LOCATION.code]: "location",
+  [MessageContentType.LOCATION_SHARE.code]: "location",
   [MessageContentType.INVITE_TO_GROUP.code]: "groupInvite",
   [MessageContentType.CALL_RECORD.code]: "callRecord",
 };

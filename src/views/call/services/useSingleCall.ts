@@ -259,6 +259,15 @@ export function useSingleCall() {
         },
         // 决定通话记录气泡显示摄像机还是听筒
         mediaType: voiceMode.value ? "voice" : "video",
+        // 保活 /live 信令连接：通话中媒体走 LiveKit、信令连接会静默，不发心跳会被服务端 30s 空闲超时断开、通话被误杀。
+        // 与多人通话一致（此前 1:1 漏传，导致通话恰好 30s 被断）。10s 心跳留 3x 余量；断线走指数退避重连，耗尽才收尾。
+        heartbeatMs: 10000,
+        reconnect: { maxAttempts: 10, initialDelayMs: 1000 },
+        onReconnecting: (attempt: number) => log.warn("call", "/live 信令重连中", { attempt }),
+        onReconnectExhausted: () => {
+          log.warn("call", "/live 信令重连耗尽，结束通话");
+          void closeCallWindow(CallLeaveReason.HANGUP);
+        },
         handlers: {
           onJoin: markConnectedIfPeerPresent,
           onUpdate: markConnectedIfPeerPresent,

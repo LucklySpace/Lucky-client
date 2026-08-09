@@ -62,9 +62,9 @@ export interface MeetRoomOptions {
   /** 通话记录气泡图标口径：video / voice。默认 video。 */
   mediaType?: "video" | "voice";
   handlers: MeetRoomHandlers;
-  /** 心跳间隔（ms）；缺省 / ≤0 表示不发心跳（1:1 不需要）。 */
+  /** 心跳间隔（ms）；缺省 / ≤0 表示不发心跳。1:1 与多人都要传：否则通话中信令静默会被服务端空闲超时断开。 */
   heartbeatMs?: number;
-  /** 重连策略；缺省表示不自动重连（1:1 不需要）。 */
+  /** 重连策略；缺省表示不自动重连。1:1 与多人都建议传，短暂断线自愈、耗尽再收尾。 */
   reconnect?: MeetRoomReconnectOptions;
   /** 重连调度中（用于 UI 置「重连中」）。 */
   onReconnecting?: (attempt: number, delayMs: number) => void;

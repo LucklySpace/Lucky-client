@@ -123,7 +123,15 @@
           "codeSent": "Code sent",
           "codeSendFailed": "Failed to send code",
           "captchaFailed": "Slider verification failed, please try again",
-          "phoneFormatError": "Invalid phone number"
+          "phoneFormatError": "Invalid phone number",
+          "verifySmsFailed": "Failed to send verification code, please retry later",
+          "verifyPrompt": "This login is from a new device or unusual location. A code has been sent to {mobile}, please enter it",
+          "verifyTitleDevice": "New Device Verification",
+          "verifyTitleRegion": "Unusual Location Verification",
+          "verifyConfirm": "Verify",
+          "verifyCancel": "Cancel",
+          "verifyCodeInvalid": "Please enter a 4-8 digit code",
+          "verifyFailed": "Verification failed, please check the code and retry"
         }
       },
       "chat": {
@@ -340,8 +348,10 @@
           "update": {
             "title": "Update Info",
             "checking": "Checking for updates",
+            "checkFailed": "Update check failed. Check your network and release service.",
             "noUpdate": "No updates available",
             "downloading": "Downloading update",
+            "installFailed": "The update could not be downloaded or installed. Please try again.",
             "newVersion": "New Version",
             "releaseDate": "Release Date",
             "releaseNotes": "Release Notes",
@@ -558,6 +568,10 @@
             "self": "You recalled a message",
             "user": "{name} recalled a message",
             "reedit": "Re-edit"
+          },
+          "locationShare": {
+            "start": "Started live location sharing. View it on your phone.",
+            "end": "Live location sharing ended"
           }
         },
         "reply": {
@@ -585,6 +599,9 @@
           "openLocation": "View location",
           "ariaPrefix": "Mixed message"
         }
+      },
+      "map": {
+        "navigate": "Navigate"
       }
     },
     "business": {

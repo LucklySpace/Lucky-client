@@ -9,8 +9,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface NativeWsConfig {
-  /** 完整 ws/wss URL（含 ?uid=&token=） */
-  url: string;
+  /** 按优先级排序的完整 ws/wss URL（含 ?uid=&token=） */
+  urls: string[];
   /** "proto" | "json" */
   protocol: "proto" | "json";
   /** 心跳间隔（毫秒） */
@@ -114,7 +114,7 @@ export function buildNativeWsConfigFromEnv(userId: string, accessToken: string):
   const deviceType = resolveDeviceType();
 
   return {
-    url: url.toString(),
+    urls: [url.toString()],
     protocol,
     intervalMs,
     register: { code: 200, token: accessToken, data: "registrar", deviceType },

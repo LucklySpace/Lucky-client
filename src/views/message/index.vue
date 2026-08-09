@@ -20,7 +20,6 @@
 <script lang="ts" setup>
   import ContentView from "./ContentView/index.vue";
   import ChatView from "./ChatView/index.vue";
-  import DeviceBanner from "@/components/Device/Banner.vue";
 </script>
 
 

@@ -21,6 +21,7 @@ import { buildChatSessionPayload } from "@/utils/chatCommand";
 import { safeExecute } from "@/utils/ExceptionHandler";
 import { compressImage } from "@/utils/imageCompress";
 import { buildRecallActionPayload } from "@/utils/messageRecall";
+import { resumableUploadFile } from "@/utils/resumableUpload";
 import { upsertOrderedWindowed } from "@/utils/messageList";
 import { storage } from "@/utils/Storage";
 import { defineStore } from "pinia";
@@ -232,6 +233,7 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     await Promise.all(parts.map(p => sendOnePart(p, chat)));
   };
 
+
   /**
    * 提取可转发的消息体：保留内容字段，剔除回复/@/撤回等上下文元数据。
    * 转发媒体时复用已上传资源地址，避免二次上传、保证全类型保真。
@@ -383,6 +385,25 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
   };
 
   /**
+   * 按 requestId 直接把占位消息置为失败并记录原因。
+   *
+   * 用于业务 SEND_FAILED(304)：connect 在消息进 MQ 时就回 ACK_RESP(301)，而 im-message 的业务校验
+   * （敏感词拦截 / 禁言 / 拉黑）失败晚于 ACK，此时发送 Promise 已 resolve、reject 已空操作，
+   * 必须由此路径直接落失败态，否则被拦截的消息会静默停在「已发送」。
+   * 复用 {@link markSendStatus} 的守卫：仅当仍是未被下行回包认领的占位（messageId===tempId）才生效，
+   * 已送达的消息忽略迟到失败信令。返回是否为「首次由非失败转失败」，供调用方去重提示（304 会因服务端重试重复下发）。
+   */
+  const markSendFailed = (tempId: string, reason?: string) => {
+    const idx = state.messageList.findIndex(m => m.messageTempId === tempId);
+    if (idx === -1) return false;
+    const current = state.messageList[idx];
+    if (current.messageId !== tempId) return false;
+    const firstFailure = current.sendStatus !== "failed";
+    state.messageList[idx] = { ...current, sendStatus: "failed", failReason: reason ?? current.failReason };
+    return firstFailure;
+  };
+
+  /**
    * 重发一条失败的占位消息。沿用原 messageTempId，占位认领语义不变。
    *
    * 注意这是 at-least-once：若上次失败其实是「已入队但回执丢失」，重发会在服务端产生第二条消息
@@ -442,13 +463,17 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
       file = await compressImage(file);
     }
     const md5Str = String(await md5(file));
-    const formData = new FormData();
-    formData.append("file", file);
 
-    const uploadRes: any =
-      contentType === MessageContentType.IMAGE.code
-        ? await api.UploadImage(md5Str, formData)
-        : await api.UploadFile(md5Str, formData);
+    // 图片走单发媒体端点；其余（文件/视频等）走断点续传编排器：
+    // 小文件内部仍单发（含秒传），大文件分片直传 + 断网/重启可续传。
+    let uploadRes: any;
+    if (contentType === MessageContentType.IMAGE.code) {
+      const formData = new FormData();
+      formData.append("file", file);
+      uploadRes = await api.UploadImage(md5Str, formData);
+    } else {
+      uploadRes = await resumableUploadFile(file, md5Str, { contentType: file.type });
+    }
     if (!uploadRes || typeof uploadRes !== "object") {
       throw new Error("文件上传失败：服务端未返回文件信息");
     }
@@ -831,6 +856,7 @@ export const useMessageStore = defineStore(StoresEnum.MESSAGE, () => {
     handleSendMessageToSomeone: sendMessageToSomeone,
     handleResendMessage: resendMessage,
     handleRecoverPendingSends: recoverPendingSends,
+    markSendFailed,
     sendSingle: send,
     uploadAndSendFile: uploadAndSend,
     handleMoreMessage: loadMore,

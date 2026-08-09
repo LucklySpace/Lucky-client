@@ -53,6 +53,7 @@ import api from "@/api/index";
 import { boot, withBootTiming } from "@/utils/logMessage";
 import { resolveBusinessNotificationRoute } from "@/utils/businessNotification";
 import { resolveDeviceType } from "@/utils/deviceType";
+import { loadWsEndpoints } from "@/utils/connectRouting";
 import { downloadDir } from "@tauri-apps/api/path";
 import { exit } from "@tauri-apps/plugin-process";
 
@@ -179,11 +180,19 @@ class MainManager {
       const requestId = data?.requestId ?? msg?.requestId ?? msg?.request_id;
       if (requestId) wsRequestRegistry.resolve(String(requestId), data);
     },
-    // 上行业务失败：reject 对应发送 Promise，交由 UI 提示
-    [MessageType.SEND_FAILED.code]: (data, __, ___, msg) => {
+    // 上行业务失败：按 requestId 直接把气泡置为失败并提示原因。
+    // 关键：connect 在消息进 MQ 时即回 ACK_RESP(301)，而 im-message 的业务校验（敏感词拦截/禁言/拉黑）
+    // 失败晚于 ACK——此时发送 Promise 已 resolve、reject 为空操作。若只 reject，被拦消息会静默停在「已发送」，
+    // 用户毫不知情。故必须直接落失败态（markSendFailed 内部守卫已送达消息），并按首次失败去重提示。
+    [MessageType.SEND_FAILED.code]: (data, __, ctx, msg) => {
       const requestId = data?.requestId ?? msg?.requestId ?? msg?.request_id;
       const reason = data?.reason ?? msg?.message;
-      if (requestId) wsRequestRegistry.reject(String(requestId), reason);
+      if (!requestId) return;
+      const firstFailure = ctx.stores.message.markSendFailed(String(requestId), reason ? String(reason) : undefined);
+      wsRequestRegistry.reject(String(requestId), reason); // ACK 尚未到达时：兑现 send() 的失败分支
+      if (firstFailure && reason) {
+        ElNotification({ type: "warning", title: "发送失败", message: String(reason) });
+      }
     },
     // 业务实时通知（好友/群状态变更）：按 eventType 刷新对应本地列表
     [MessageType.BUSINESS_NOTIFICATION.code]: (data, __, ctx) => ctx.handleBusinessNotification(data),
@@ -582,9 +591,13 @@ class MainManager {
           throw new Error("无有效的 Token 或用户 ID");
         }
 
-        const url = new URL(import.meta.env.VITE_API_SERVER_WS);
-        url.searchParams.append("uid", currentUserId);
-        url.searchParams.append("token", accessToken);
+        const urls = loadWsEndpoints(import.meta.env.VITE_API_SERVER_WS).map((endpoint) => {
+          const url = new URL(endpoint);
+          url.searchParams.set("uid", currentUserId);
+          url.searchParams.set("token", accessToken);
+          return url.toString();
+        });
+        if (urls.length === 0) throw new Error("没有可用的 WebSocket 路由");
 
         // 保存取消订阅函数，避免事件泄漏
         this.wsUnsubscribe?.();
@@ -593,7 +606,7 @@ class MainManager {
           this.handleMessage(e);
         });
 
-        connect(url.toString(), {
+        connect(urls, {
           payload: {
             code: MessageType.REGISTER.code,
             token: accessToken,
@@ -723,7 +736,11 @@ class MainManager {
       if (!this.isSessionFresh(token)) return;
 
       this.transition(BootstrapState.SYNCING_CRITICAL_DATA);
-      await this.dataSync.syncChatSessions(token);
+      // 引导必须**全量**拉会话列表：多端追平要拿到「本人其他端新建 / 有活动」的会话。
+      // 增量游标是本地会话的 MAX(sequence)，而 sequence 是**会话内**序号（跨会话不可比）——
+      // 序号更低的会话会被 `sequence > 游标` 漏掉，那个会话在本地根本不出现，
+      // 后面的 syncHistory 只遍历本地会话，也就永远拉不到它的历史（多端不同步的根因）。
+      await this.dataSync.refreshChatSessions(token);
       await this.dataSync.syncFriendLists(token);
       if (!this.isSessionFresh(token)) return;
 
