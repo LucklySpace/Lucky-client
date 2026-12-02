@@ -43,7 +43,8 @@
         "saveAs": "另存为…",
         "preview": "预览",
         "showInFolder": "在文件夹中显示",
-        "recall": "撤回"
+        "recall": "撤回",
+        "report": "举报"
       },
       "time": {
         "justNow": "刚刚",
@@ -240,7 +241,8 @@
           "file": "文件管理",
           "plugins": "插件",
           "about": "关于",
-          "devices": "已登录设备"
+          "devices": "已登录设备",
+          "risk": "账号限制"
         },
         "general": {
           "title": "通用",
@@ -640,7 +642,8 @@
           "updateFailed": "更新失败，请重试",
           "avatarTooLarge": "头像图片大小不能超过 2MB",
           "notImage": "请上传图片文件",
-          "uploadFailed": "头像上传失败"
+          "uploadFailed": "头像上传失败",
+          "avatarUpdated": "头像已更新"
         }
       },
       "friend": {
@@ -866,6 +869,52 @@
         "message": "快捷键 {combo} 不可用，已恢复至 {prev}"
       },
       "registerFail": "快捷键 {combo} 注册失败，请重试"
+    },
+    "risk": {
+      "report": {
+        "title": "举报",
+        "reason": "举报原因",
+        "reasonPlaceholder": "请选择举报原因",
+        "reasonRequired": "请选择举报原因",
+        "reasons": {
+          "SPAM": "垃圾广告",
+          "FRAUD": "诈骗",
+          "HARASSMENT": "骚扰",
+          "ILLEGAL_CONTENT": "违法违规内容",
+          "IMPERSONATION": "冒充他人",
+          "OTHER": "其他"
+        },
+        "description": "补充描述",
+        "descriptionPlaceholder": "补充说明（选填）",
+        "ok": "提交举报",
+        "success": "举报已提交，感谢反馈",
+        "reportGroup": "举报群"
+      },
+      "appeal": {
+        "title": "账号限制",
+        "hint": "这里列出你账号收到的处罚，可对未申诉的处罚发起申诉。",
+        "empty": "暂无处罚记录",
+        "action": "申诉",
+        "dialogTitle": "提交申诉",
+        "reasonPlaceholder": "请填写申诉理由",
+        "reasonRequired": "请填写申诉理由",
+        "ok": "提交申诉",
+        "success": "申诉已提交，请等待审核",
+        "loadFailed": "获取处罚列表失败"
+      },
+      "punishment": {
+        "unknownType": "未知处罚",
+        "action": "处置",
+        "reason": "原因",
+        "permanent": "永久",
+        "expireAt": "到期时间：{time}"
+      },
+      "status": {
+        "NONE": "未申诉",
+        "PENDING": "申诉审核中",
+        "APPROVED": "申诉通过",
+        "REJECTED": "申诉驳回"
+      }
     }
   }
 }

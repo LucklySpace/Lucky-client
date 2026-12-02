@@ -39,6 +39,7 @@ import { useFile } from "@/hooks/useFile";
 import { useLogger } from "@/hooks/useLogger";
 import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { useMessageReport } from "@/hooks/useMessageReport";
 import type { ReplyMessageInfo } from "@/models";
 import { useChatStore } from "@/store/modules/chat";
 import { useMessageStore } from "@/store/modules/message";
@@ -224,10 +225,13 @@ function handleReply(msg: MessageItem): void {
   });
 }
 
+const { reportEnabled, reportOption, reportMessage } = useMessageReport();
+
 const actionHandlers: Record<string, (target: MessageItem) => void | Promise<void>> = {
   reply: (target) => handleReply(target),
   saveAs: (target) => handleSaveAs(target),
   delete: (target) => handleDelete(target),
+  report: (target) => reportMessage(target),
   recall: (target) => {
     globalEventBus.emit(Events.MESSAGE_RECALL, target);
   }
@@ -243,6 +247,9 @@ const { menuConfig, setTarget } = useMessageContextMenu<MessageItem>({
     ];
     if (canRecallMessage(target)) {
       options.splice(2, 0, { label: t("common.actions.recall"), value: "recall" });
+    }
+    if (reportEnabled.value) {
+      options.push(reportOption());
     }
     return options;
   },

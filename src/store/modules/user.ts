@@ -329,6 +329,36 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
     return res;
   };
 
+  /**
+   * 仅更换头像（选完立即生效，与移动端一致的主流 IM 设计——头像是独立即时操作，不挂在「保存」上）。
+   *
+   * 后端 UserUpdateDto 的 gender 等字段必填，不能只发头像——把当前资料整份带上、只替换 avatar。
+   * 乐观更新 userInfo（头部/资料页全局响应式即时刷新），服务端确认后以权威值覆盖；失败回滚。
+   */
+  const updateAvatar = async (avatarUrl: string): Promise<boolean> => {
+    if (!avatarUrl) return false;
+    const current = { ...userInfo.value };
+    userInfo.value = { ...userInfo.value, avatar: avatarUrl };
+
+    const res = await safeExecute(() =>
+      api.UpdateUserInfo({
+        userId: userId.value,
+        name: current.name,
+        avatar: avatarUrl,
+        gender: current.gender,
+        birthday: current.birthday,
+        location: current.location,
+        selfSignature: current.selfSignature,
+      })
+    );
+    if (res) {
+      await handleGetUserInfo(true); // 以服务端为准确认，并刷新按用户分键的资料缓存
+      return true;
+    }
+    userInfo.value = current; // 更新失败回滚，避免展示未真正保存的头像
+    return false;
+  };
+
   // ==================== 辅助逻辑 ====================
 
   const disconnectWebSocket = () => {
@@ -377,6 +407,7 @@ export const useUserStore = defineStore(StoresEnum.USER, () => {
     handleGetUserInfo,
     updateUserInfo,
     uploadAvatar,
+    updateAvatar,
 
     // Low-level Access (如果拦截器需要)
     getAccess: () => tokenManager.getAccess(),

@@ -43,7 +43,8 @@
         "saveAs": "Save As…",
         "preview": "Preview",
         "showInFolder": "Show in Folder",
-        "recall": "Recall"
+        "recall": "Recall",
+        "report": "Report"
       },
       "time": {
         "justNow": "Just now",
@@ -240,7 +241,8 @@
           "file": "File",
           "plugins": "Plugins",
           "about": "About",
-          "devices": "Devices"
+          "devices": "Devices",
+          "risk": "Restrictions"
         },
         "general": {
           "title": "General",
@@ -640,7 +642,8 @@
           "updateFailed": "Update failed, please try again",
           "avatarTooLarge": "Avatar image must not exceed 2MB",
           "notImage": "Please upload an image file",
-          "uploadFailed": "Failed to upload avatar"
+          "uploadFailed": "Failed to upload avatar",
+          "avatarUpdated": "Avatar updated"
         }
       },
       "friend": {
@@ -866,6 +869,52 @@
         "message": "Shortcut {combo} is unavailable; restored to {prev}."
       },
       "registerFail": "Failed to register shortcut {combo}, please try again"
+    },
+    "risk": {
+      "report": {
+        "title": "Report",
+        "reason": "Reason",
+        "reasonPlaceholder": "Select a reason",
+        "reasonRequired": "Please select a reason",
+        "reasons": {
+          "SPAM": "Spam",
+          "FRAUD": "Fraud",
+          "HARASSMENT": "Harassment",
+          "ILLEGAL_CONTENT": "Illegal content",
+          "IMPERSONATION": "Impersonation",
+          "OTHER": "Other"
+        },
+        "description": "Details",
+        "descriptionPlaceholder": "Add details (optional)",
+        "ok": "Submit",
+        "success": "Report submitted. Thank you for your feedback.",
+        "reportGroup": "Report group"
+      },
+      "appeal": {
+        "title": "Account restrictions",
+        "hint": "Punishments on your account are listed here. You can appeal any that haven't been appealed yet.",
+        "empty": "No punishment records",
+        "action": "Appeal",
+        "dialogTitle": "Submit appeal",
+        "reasonPlaceholder": "Enter your appeal reason",
+        "reasonRequired": "Please enter a reason",
+        "ok": "Submit appeal",
+        "success": "Appeal submitted. Please wait for review.",
+        "loadFailed": "Failed to load punishments"
+      },
+      "punishment": {
+        "unknownType": "Unknown",
+        "action": "Action",
+        "reason": "Reason",
+        "permanent": "Permanent",
+        "expireAt": "Expires: {time}"
+      },
+      "status": {
+        "NONE": "Not appealed",
+        "PENDING": "Under review",
+        "APPROVED": "Approved",
+        "REJECTED": "Rejected"
+      }
     }
   }
 }

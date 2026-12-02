@@ -19,6 +19,7 @@ import { globalEventBus } from "@/hooks/useEventBus";
 import { useLogger } from "@/hooks/useLogger";
 import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { useMessageReport } from "@/hooks/useMessageReport";
 import { mediaCache } from "@/utils/mediaCache";
 import { ElMessageBox } from "element-plus";
 import { ref, watch } from "vue";
@@ -112,9 +113,12 @@ const handleDelete = async (target: MessageItem) => {
   globalEventBus.emit(Events.MESSAGE_DELETE, target);
 };
 
+const { reportEnabled, reportOption, reportMessage } = useMessageReport();
+
 const actionHandlers: Record<string, (target: MessageItem) => void | Promise<void>> = {
   forward: (target) => globalEventBus.emit(Events.MESSAGE_FORWARD, { messages: [target] }),
   delete: (target) => handleDelete(target),
+  report: (target) => reportMessage(target),
   recall: (target) => {
     globalEventBus.emit(Events.MESSAGE_RECALL, target);
   }
@@ -129,6 +133,9 @@ const { menuConfig, setTarget } = useMessageContextMenu<MessageItem>({
     ];
     if (canRecallMessage(target)) {
       options.push({ label: t("common.actions.recall"), value: "recall" });
+    }
+    if (reportEnabled.value) {
+      options.push(reportOption());
     }
     return options;
   },

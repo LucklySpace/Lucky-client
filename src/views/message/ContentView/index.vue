@@ -7,6 +7,14 @@
     <Teleport to="body">
       <Forward :visible="forwardDialogVisible" />
     </Teleport>
+
+    <!-- 举报对话框：气泡经 globalEventBus 发 MESSAGE_REPORT，稳定父层统一承接（避免每个气泡各挂一个弹窗） -->
+    <Teleport to="body">
+      <ReportDialog
+        v-model="reportDialogVisible"
+        :targetType="reportTarget.targetType"
+        :targetId="reportTarget.targetId" />
+    </Teleport>
     <!-- 上半区：消息列表（EffectsManager 填满此区域） -->
     <div ref="topRef" class="message-content">
       <!-- 群公告横幅（限制在消息内容区域内渲染） -->
@@ -51,11 +59,13 @@ import EffectsManager from "@/components/EffectsManager/index.vue";
 import FilePreview from "@/components/FilePreview/index.vue";
 import Forward from '@/components/Forward/index.vue';
 import SelectionBar from "@/components/Message/SelectionBar.vue";
+import ReportDialog from "@/components/Report/ReportDialog.vue";
 import { Events } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { useMessageSelection } from "@/hooks/useMessageSelection";
 import { useChatStore } from "@/store/modules/chat";
 import { useMessageStore } from "@/store/modules/message";
+import type { ReportTargetType } from "@/types/risk";
 import { onBeforeUnmount, ref } from "vue";
 import InputView from "./InputView/index.vue";
 import MessageView from "./MessageView/index.vue";
@@ -98,6 +108,19 @@ globalEventBus.on(Events.MESSAGE_FORWARD, (msg) => {
 
 globalEventBus.on(Events.MESSAGE_FORWARD_CANCEL, () => {
   forwardDialogVisible.value = false
+})
+
+/* ----- 举报逻辑：气泡发 MESSAGE_REPORT，父层挂 ReportDialog 承接 ----- */
+const reportDialogVisible = ref(false)
+const reportTarget = ref<{ targetType: ReportTargetType; targetId: string }>({
+  targetType: "PRIVATE_MESSAGE",
+  targetId: "",
+})
+
+globalEventBus.on(Events.MESSAGE_REPORT, (payload: { targetType: ReportTargetType; targetId: string }) => {
+  if (!payload?.targetId) return
+  reportTarget.value = { targetType: payload.targetType, targetId: String(payload.targetId) }
+  reportDialogVisible.value = true
 })
 /* ----- 拖拽调整上下区域高度（带 RAF 节流，保持 EffectsManager 同步） ----- */
 let startY = 0;

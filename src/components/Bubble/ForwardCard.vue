@@ -40,6 +40,7 @@ import { Events, MessageContentType } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { useMessageReport } from "@/hooks/useMessageReport";
 import type { ForwardRecord } from "@/models/chatMessage";
 import { ElMessageBox } from "element-plus";
 import { computed, ref } from "vue";
@@ -78,10 +79,13 @@ function formatTime(ts?: number): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-// ===================== 右键菜单：转发 / 撤回 / 删除 =====================
+// ===================== 右键菜单：转发 / 撤回 / 删除 / 举报 =====================
+const { reportEnabled, reportOption, reportMessage } = useMessageReport();
+
 const actionHandlers: Record<string, (msg: typeof props.message) => void> = {
   forward: (msg) => globalEventBus.emit(Events.MESSAGE_FORWARD, { messages: [msg] }),
   recall: (msg) => globalEventBus.emit(Events.MESSAGE_RECALL, msg),
+  report: (msg) => reportMessage(msg),
   delete: async (msg) => {
     await ElMessageBox.confirm(
       t("components.dialog.deleteMessage.confirm"),
@@ -106,6 +110,9 @@ const { menuConfig, setTarget } = useMessageContextMenu<typeof props.message>({
     ];
     if (canRecallMessage(target)) {
       options.splice(1, 0, { label: t("common.actions.recall"), value: "recall" });
+    }
+    if (reportEnabled.value) {
+      options.push(reportOption());
     }
     return options;
   },

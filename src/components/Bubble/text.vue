@@ -45,6 +45,7 @@ import { fetchLinkMeta, isPureUrl, type LinkMeta } from "@/hooks/useLinkPreview"
 import { useLogger } from "@/hooks/useLogger";
 import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { useMessageReport } from "@/hooks/useMessageReport";
 import { useMessageSelection } from "@/hooks/useMessageSelection";
 import { useChatStore } from "@/store/modules/chat";
 import ClipboardManager from "@/utils/Clipboard";
@@ -123,12 +124,14 @@ const processedText = computed(() => {
 
 const canRecall = computed(() => canRecallMessage(props.message));
 const { enter: enterSelection } = useMessageSelection();
+const { reportEnabled, reportOption, reportMessage } = useMessageReport();
 
 const actionHandlers: Record<string, (msg: Message) => void | Promise<void>> = {
   reply: (msg) => handleReply(msg),
   forward: (msg) => handleForward(msg),
   multiSelect: (msg) => enterSelection(msg as never),
   copy: (msg) => handleCopy(msg),
+  report: (msg) => reportMessage(msg),
   copyLink: async () => {
     const url = linkMeta.value?.url;
     if (!url) return;
@@ -161,6 +164,10 @@ const { menuConfig, setTarget } = useMessageContextMenu<Message>({
 
     if (canRecall.value) {
       options.splice(options.length - 1, 0, { label: t("common.actions.recall"), value: "recall" });
+    }
+
+    if (reportEnabled.value) {
+      options.push(reportOption());
     }
 
     return options;

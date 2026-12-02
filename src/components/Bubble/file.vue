@@ -24,6 +24,7 @@ import { Events, MessageContentType } from "@/constants";
 import { globalEventBus } from "@/hooks/useEventBus";
 import { fileIcon, formatFileSize, useFile } from "@/hooks/useFile";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { useMessageReport } from "@/hooks/useMessageReport";
 import { useMessageSelection } from "@/hooks/useMessageSelection";
 import type { ReplyMessageInfo } from "@/models";
 import { useChatStore } from "@/store/modules/chat";
@@ -132,11 +133,13 @@ function handleForward(msg: typeof props.message): void {
 }
 
 const { enter: enterSelection } = useMessageSelection();
+const { reportEnabled, reportOption, reportMessage } = useMessageReport();
 
 const actionHandlers: Record<string, (target: typeof props.message) => void | Promise<void>> = {
   reply: (target) => handleReply(target),
   forward: (target) => handleForward(target),
   multiSelect: (target) => enterSelection(target as never),
+  report: (target) => reportMessage(target),
   delete: async (target) => {
     await ElMessageBox.confirm(
       t("components.dialog.deleteMessage.confirm"),
@@ -166,6 +169,9 @@ const { menuConfig, setTarget } = useMessageContextMenu<typeof props.message>({
     ];
     if (normalizedBody.value.local) {
       options.splice(options.length - 1, 0, { label: t("common.actions.showInFolder"), value: "openPath" });
+    }
+    if (reportEnabled.value) {
+      options.push(reportOption());
     }
     return options;
   },

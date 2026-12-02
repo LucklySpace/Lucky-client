@@ -40,6 +40,8 @@ export const Events = {
   MESSAGE_REEDIT: "message:reedit",
   /** 消息删除事件 */
   MESSAGE_DELETE: "message:delete",
+  /** 举报消息事件（气泡发出，稳定父层挂 ReportDialog 承接），payload: { targetType, targetId } */
+  MESSAGE_REPORT: "message:report",
   /** 消息更新事件 */
   MESSAGE_UPDATE: "message:update",
   /** 群邀请审批事件 */

@@ -22,6 +22,10 @@ export const ClientConfigKeys = {
   RECALL_TIMEOUT_SEC: "message.recall.timeout-sec",
   READ_RECEIPT_ENABLED: "im.message.read-receipt.enabled",
   GROUP_MAX_MEMBERS: "im.group.max-members",
+  /** 是否开放「举报」入口（默认 true）。 */
+  REPORT_ENABLED: "im.risk.report.enabled",
+  /** 是否开放「处罚申诉」入口（默认 true）。 */
+  APPEAL_ENABLED: "im.risk.appeal.enabled",
 } as const;
 
 const STORAGE_KEY = "clientConfig";
@@ -104,4 +108,8 @@ export const clientConfig = {
   readReceiptEnabled: (): boolean => getConfigBoolean(ClientConfigKeys.READ_RECEIPT_ENABLED, true),
   /** 群最大人数（默认 500，用于创建/邀请提示）。 */
   groupMaxMembers: (): number => getConfigInt(ClientConfigKeys.GROUP_MAX_MEMBERS, 500),
+  /** 是否开放举报入口（默认 true）。 */
+  reportEnabled: (): boolean => getConfigBoolean(ClientConfigKeys.REPORT_ENABLED, true),
+  /** 是否开放处罚申诉入口（默认 true）。 */
+  appealEnabled: (): boolean => getConfigBoolean(ClientConfigKeys.APPEAL_ENABLED, true),
 };

@@ -131,6 +131,17 @@ const handleFileChange = async (file: File) => {
       persistedAvatar.value = path;
       userAvatar.value = path;
       revokeLocalAvatarPreview();
+      // 选完立即生效（与移动端统一的主流 IM 设计）：上传成功即提交资料，
+      // 不再等「保存」——此前不点保存就关窗，头像上传了却没绑定到资料。
+      const committed = await userStore.updateAvatar(path);
+      if (committed) {
+        ElMessage.success(t("business.profile.messages.avatarUpdated"));
+      } else {
+        // 提交失败：预览与暂存都回退到权威值，后续「保存」不会把失败的头像偷偷带上
+        persistedAvatar.value = getPersistableAvatarUrl(userStore.userInfo.avatar as string) ?? "";
+        userAvatar.value = persistedAvatar.value;
+        ElMessage.error(t("business.profile.messages.updateFailed"));
+      }
       return false;
     }
     userAvatar.value = persistedAvatar.value || userStore.userInfo.avatar || "";

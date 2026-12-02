@@ -116,6 +116,7 @@ v-else :key="`p-unknown-${idx}`" class="mixed-bubble__part mixed-bubble__part--u
 import Avatar from "@/components/Avatar/index.vue";
 import { getPartTypePlaceholder } from "@/utils/messagePreview";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { useMessageReport } from "@/hooks/useMessageReport";
 import { ElMessage } from "element-plus";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
@@ -187,7 +188,9 @@ const avatarUrl = computed(() => props.avatarUrl ?? props.message?.avatar ?? "")
 type MenuTarget = { type: string; part: any; idx: string | number } | null;
 const promiseTry = <T>(fn: () => T | Promise<T>) => Promise.resolve().then(fn);
 
-function buildMenuOptions(target: MenuTarget) {
+const { reportEnabled, reportOption, reportMessage } = useMessageReport();
+
+function baseMenuOptions(target: MenuTarget) {
   if (!target) {
     return [{ label: t("components.bubble.mixed.copyAll"), value: "copyAll" }];
   }
@@ -214,7 +217,16 @@ function buildMenuOptions(target: MenuTarget) {
   }
 }
 
+function buildMenuOptions(target: MenuTarget) {
+  const options = baseMenuOptions(target);
+  if (reportEnabled.value) {
+    options.push(reportOption());
+  }
+  return options;
+}
+
 const actionHandlers: Record<string, (target: MenuTarget) => void | Promise<void>> = {
+  report: () => reportMessage(props.message),
   copyText: (target) => {
     if (!target?.part?.content?.text) return;
     const text = String(target.part.content.text);

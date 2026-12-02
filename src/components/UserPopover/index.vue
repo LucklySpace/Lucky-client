@@ -50,23 +50,37 @@ v-else ref="remarkInputRef" v-model="remark" size="small" class="remark-input" @
       </div>
 
       <!-- 底部操作栏：自己不显示操作 -->
-      <div v-if="!isMe && contact?.flag === 1" class="profile-actions">
-        <el-button type="primary" class="action-btn" @click="handleSend">
-          {{ $t("pages.contacts.actions.sendMessage") }}
-        </el-button>
-        <el-button class="action-btn" @click="handleCall">
-          {{ $t("pages.contacts.actions.videoCall") }}
+      <div v-if="!isMe" class="profile-actions">
+        <!-- 发消息 / 视频通话仅对好友开放 -->
+        <template v-if="contact?.flag === 1">
+          <el-button type="primary" class="action-btn" @click="handleSend">
+            {{ $t("pages.contacts.actions.sendMessage") }}
+          </el-button>
+          <el-button class="action-btn" @click="handleCall">
+            {{ $t("pages.contacts.actions.videoCall") }}
+          </el-button>
+        </template>
+        <!-- 举报：任意非本人用户均可，受后端开关控制 -->
+        <el-button
+          v-if="reportEnabled && contact?.userId"
+          class="action-btn action-btn--report"
+          @click="openReport">
+          {{ $t("common.actions.report") }}
         </el-button>
       </div>
     </template>
+
+    <ReportDialog v-model="reportVisible" targetType="USER" :targetId="reportTargetId" />
   </div>
 </template>
 
 <script lang="ts" setup>
 import defaultImg from "@/assets/avatar/default.jpg";
 import Avatar from "@/components/Avatar/index.vue";
+import ReportDialog from "@/components/Report/ReportDialog.vue";
 import { MAX_REMARK_LEN } from "@/constants";
 import { useFriendsStore } from "@/store/modules/friends";
+import { clientConfig } from "@/utils/clientConfig";
 import { Edit, Female, Male } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { computed, nextTick, ref, watch } from "vue";
@@ -174,6 +188,14 @@ const saveRemark = async () => {
 
 const handleSend = () => emit("handleSend", props.contact!);
 const handleCall = () => emit("call", props.contact!);
+
+// 举报：受后端开关控制，目标为该用户
+const reportEnabled = computed(() => clientConfig.reportEnabled());
+const reportVisible = ref(false);
+const reportTargetId = computed(() => String(props.contact?.userId ?? ""));
+const openReport = () => {
+  reportVisible.value = true;
+};
 </script>
 
 <style lang="scss" scoped>

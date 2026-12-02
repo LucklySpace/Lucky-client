@@ -42,6 +42,7 @@ import type {
   MessageSendPayload,
 } from "@/types/message";
 import type { OssFileInitPayload, OssIdentifierQuery } from "@/types/oss";
+import type { CreateAppealPayload, CreateReportPayload, Punishment } from "@/types/risk";
 import { normalizeApiIds } from "@/utils/apiIds";
 import { extractListItems } from "@/utils/apiList";
 import { normalizeChatCommand } from "@/utils/chatCommand";
@@ -132,9 +133,17 @@ type Response = {
 
 // 添加响应拦截器（全局错误处理）
 Http.interceptors.response.use(async (data: Response) => {
-  const code = data.code;
-  const msg = data.message;
+  const code = data?.code;
+  const msg = data?.message;
   const rejectWithError = () => Promise.reject(new Error(msg));
+
+  // 0. 无 {code,data} 信封的裸响应：原样透传。
+  //    im-business 的接口是 Mono<VO> 直出（如 chat/list → {items:[...]}、好友/群列表等），
+  //    不带 {code,data,message} 信封；而 im-auth 等返回 Result 才有信封。旧逻辑只认 code===SUCCESS，
+  //    裸响应落到末尾 return null → 会话/好友/群全被吞成空。裸响应交由调用方/extractListItems 解析。
+  if (code == null) {
+    return data;
+  }
 
   // 1. 成功
   if (code === MessageCode.SUCCESS) {
@@ -545,6 +554,25 @@ export default {
   /** 取消收藏图片 */
   RemoveFavoriteSticker: (id: string, userId: string) =>
     Http.delete(`/business/api/v1/sticker/favorite/${id}`, { params: { userId } }),
+
+
+  /** ================================================== 风控：举报 / 处罚申诉 (im-business) =============================================================== */
+
+  /**
+   * 提交举报。reporter 身份由后端从 token 取。
+   * requestId 必须是纯数字串（请求拦截器会规范化 requestId，非数字串会被丢弃）；
+   * targetId 不在 ID 白名单，按字符串原样上送。
+   */
+  CreateReport: (data: CreateReportPayload) =>
+    Http.post("/business/api/v1/risk/reports", data),
+
+  /** 提交处罚申诉。appellant 身份由后端从 token 取；punishmentId 按字符串原样上送。 */
+  CreateAppeal: (data: CreateAppealPayload) =>
+    Http.post("/business/api/v1/risk/appeals", data),
+
+  /** 我收到的处罚列表（响应拦截器已解包为裸数组）。 */
+  GetMyPunishments: () =>
+    Http.get<Punishment[]>("/business/api/v1/risk/punishments/mine"),
 
 
   /** ================================================== 平台模块 =============================================================== */

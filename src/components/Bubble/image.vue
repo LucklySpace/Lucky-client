@@ -24,6 +24,7 @@ import { useFile } from "@/hooks/useFile";
 import { useLogger } from "@/hooks/useLogger";
 import { canRecallMessage } from "@/hooks/useMessageActions";
 import { useMessageContextMenu } from "@/hooks/useMessageContextMenu";
+import { useMessageReport } from "@/hooks/useMessageReport";
 import { useMessageSelection } from "@/hooks/useMessageSelection";
 import type { ReplyMessageInfo } from "@/models";
 import { useChatStore } from "@/store/modules/chat";
@@ -140,6 +141,7 @@ const handleCopy = async (target: MessageItem) => {
 };
 
 const { enter: enterSelection } = useMessageSelection();
+const { reportEnabled, reportOption, reportMessage } = useMessageReport();
 
 const actionHandlers: Record<string, (target: MessageItem) => void | Promise<void>> = {
   reply: (target) => handleReply(target),
@@ -148,6 +150,7 @@ const actionHandlers: Record<string, (target: MessageItem) => void | Promise<voi
   copy: (target) => handleCopy(target),
   saveAs: (target) => handleSaveAs(target),
   delete: (target) => handleDelete(target),
+  report: (target) => reportMessage(target),
   recall: (target) => {
     globalEventBus.emit(Events.MESSAGE_RECALL, target);
   }
@@ -166,6 +169,9 @@ const { menuConfig, setTarget } = useMessageContextMenu<typeof props.message>({
     ];
     if (canRecallMessage(target)) {
       opts.splice(opts.length - 1, 0, { label: t("common.actions.recall"), value: "recall" });
+    }
+    if (reportEnabled.value) {
+      opts.push(reportOption());
     }
     return opts;
   },

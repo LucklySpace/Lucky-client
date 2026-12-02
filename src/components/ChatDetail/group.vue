@@ -146,11 +146,17 @@
           <div class="danger-item clickable" @click="handleClearGroupMessage">
             {{ $t("components.dialog.clearChat.title") }}
           </div>
+          <div v-if="reportEnabled" class="danger-item clickable" @click="openReportGroup">
+            {{ $t("risk.report.reportGroup") }}
+          </div>
           <div class="danger-item clickable" @click="handleQuitGroup">
             {{ isOwner ? $t("business.group.actions.dissolve") : $t("business.group.actions.leave") }}
           </div>
         </div>
       </el-form>
+
+      <!-- 举报群弹窗 -->
+      <ReportDialog v-model="reportGroupVisible" targetType="GROUP" :targetId="reportGroupTargetId" />
 
       <!-- 邀请成员弹窗 -->
       <el-dialog v-model="ui.dialogs.invite" :destroyOnClose="true" class="invite-dialog"
@@ -334,9 +340,11 @@
 <script lang="ts" setup>
 import Avatar from "@/components/Avatar/index.vue";
 import HistoryDialog from "@/components/History/index.vue";
+import ReportDialog from "@/components/Report/ReportDialog.vue";
 import SelectContact from "@/components/SelectContact/index.vue";
 import UserPopover from "@/components/UserPopover/index.vue";
 import { Events, GroupJoinMode, GroupMemberRole, GroupMuteStatus, MessageType } from "@/constants";
+import { clientConfig } from "@/utils/clientConfig";
 import { resolveMemberName } from "@/utils/displayName";
 import type Chats from "@/database/entity/Chats";
 import { globalEventBus } from "@/hooks/useEventBus";
@@ -421,6 +429,14 @@ const hasAdminPermission = computed(() => groupStore.getHasAdminPermission);
 const canEditNotice = computed(() => groupStore.getHasAdminPermission);
 // 所有成员都可邀请
 const canInvite = computed(() => true);
+
+// ==================== 举报群 ====================
+const reportEnabled = computed(() => clientConfig.reportEnabled());
+const reportGroupVisible = ref(false);
+const reportGroupTargetId = computed(() => String(chatStore.currentChat?.toId ?? ""));
+const openReportGroup = () => {
+  reportGroupVisible.value = true;
+};
 
 // ==================== 成员列表 ====================
 const filteredMembers = computed(() => {
