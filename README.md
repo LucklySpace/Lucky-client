@@ -1011,9 +1011,8 @@ http {
 
 ## 📞 联系我们
 
-- **项目主页**: [https://github.com/Luckly-XYZ](https://github.com/dennis9486/Lynk)
-- **问题反馈**: [Issues](https://github.com/Luckly-XYZ/Lucky-client/issues)
-- **邮箱**: 
+- **项目主页**: [https://github.com/LucklySpace/Lucky-client](https://github.com/LucklySpace/Lucky-client)
+- **问题反馈**: [Issues](https://github.com/LucklySpace/Lucky-client/issues)
 
 ## 💬 项目状态
 
